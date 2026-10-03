@@ -10,9 +10,9 @@
 | 웹 | Vue 3, Vite, Vue Router, Pinia, PrimeVue + OUTFOOT 테마 | 확정 D25 | 기존 화면·테스트 유지 |
 | 웹 배포 | Cloudflare Workers Static Assets, 정적 전용(`main` 없음) | 제안 P17 | 아래 [Cloudflare 정적 제공](#cloudflare-정적-제공) |
 | 업무 API | Supabase Edge Functions(Deno) 함수 `api` 하나 | 확정 D25·제안 P18 | 서버 처리 경로 하나 |
-| 서버 코어 | `packages/api-core` — 웹 표준 Request/Response, Zod | 제안 P18 | Node.js 이전 시 재사용 |
-| DB | Supabase PostgreSQL, SQL 마이그레이션 `supabase/migrations` | 확정 D25 | RDS PostgreSQL로 이전 가능 |
-| 직원 인증 | Supabase Auth(비밀번호), 업무 사용자와 명시적 매핑 | 확정 D25·제안 P20·보류 O13 | [인증](13_SECURITY_OPERATIONS.md#직원-인증과-계정-상태) |
+| 서버 코어 | `packages/api-core` — 웹 표준 Request/Response, Zod, `jose`(JWT 검증, Web Crypto만 사용) | 제안 P18·P25 | Node.js 이전 시 재사용 |
+| DB | Supabase PostgreSQL, SQL 마이그레이션 `supabase/migrations`. 함수는 직접 연결(`postgres` 패키지) + 서버 전용 역할 `outfoot_api` | 확정 D25·제안 P23 | RDS PostgreSQL로 이전 가능 |
+| 직원 인증 | Supabase Auth(비밀번호), 업무 사용자와 명시적 매핑. 웹은 `@supabase/auth-js`만, 함수는 JWKS로 토큰 검증 후 업무 DB 현재 값 확인 | 확정 D25·제안 P20·P24~P26·보류 O13 | [인증](13_SECURITY_OPERATIONS.md#직원-인증과-계정-상태) |
 | 파일 | Supabase Storage 비공개 버킷, 짧게 만료되는 서명 URL | 확정 D25 | S3로 이전 가능 |
 | 비동기 작업 | DB 작업 테이블 + 원자적 선점 + 1분 주기 회수 | 제안 P21 | [작업 처리](#분석ai-작업-처리) |
 | 검증 | Zod(공용 계약), Vitest, Node 내장 테스트(스크립트·경계 규칙), ESLint 경계 규칙, Deno 타입 검사 | 제안 | 실행환경별 호환 확인 |
@@ -25,14 +25,15 @@ flowchart LR
   B -->|로그인·토큰 갱신| AUTH[Supabase Auth]
   B -->|/functions/v1/api/v1/*| FN[Edge Function api]
   FN --> CORE[packages/api-core 업무 규칙]
-  FN -->|서버 권한, 요청자 검사 후| DB[(Supabase PostgreSQL)]
+  FN -->|JWKS 공개키 조회| AUTH
+  FN -->|직접 연결, 요청자 검사 후 outfoot_api 역할| DB[(Supabase PostgreSQL)]
   FN -->|서명 URL 발급| ST[Supabase Storage 비공개 버킷]
   B -->|서명 URL로 업로드·조회| ST
   CRON[pg_cron 1분] -->|작업 회수 호출| FN
   FN -.->|O06·O07 이후| AI[외부 AI 공급자]
 ```
 
-브라우저는 업무 데이터를 Data API로 직접 읽고 쓰지 않습니다(P19). Supabase SDK는 웹에서 로그인·세션 갱신에만 쓰고, 업무 요청은 `apps/web/src/services`를 거쳐 함수로 보냅니다. Cloudflare에는 서버 처리 경로가 없습니다.
+브라우저는 업무 데이터를 Data API로 직접 읽고 쓰지 않습니다(P19). Supabase SDK는 웹에서 로그인·세션 갱신에만 쓰고(`@supabase/auth-js`, Data API·Storage 클라이언트 없음, T03), 업무 요청은 `apps/web/src/services`를 거쳐 직원 접근 토큰과 함께 함수로 보냅니다. Cloudflare에는 서버 처리 경로가 없습니다.
 
 ## 코드 경계
 
@@ -40,11 +41,11 @@ flowchart LR
 | --- | --- | --- | --- |
 | `apps/web` | 화면·라우터·스토어, `services/`(설정·HTTP·기능별 서비스) | `@outfoot/contracts`, Vue·PrimeVue, Supabase SDK(`services/` 안에서만, T03) | `@outfoot/api-core`, 함수 코드(패키지명·상대경로, 정적·재수출·일반 문자열·표현식 없는 템플릿 동적 import), 서버 비밀값 |
 | `packages/contracts` | Zod 계약·enum, 응답 형식 | `zod` | 플랫폼 SDK |
-| `packages/api-core` | 라우팅, 설정 검증, 업무 규칙(상태 전이·입력 검증·확정 조건), 플랫폼 경계 타입(`ports.ts`) | `@outfoot/contracts`, `zod`, 웹 표준 API | Supabase SDK, Node 내장 모듈(접두사 유무 무관), `npm:`·`jsr:`·URL import, 실행환경 진입점(`supabase/functions`) 상대경로 import, 동적 import, `Deno`·`process`·`EdgeRuntime`·`Bun`·`Buffer`·`require`·`__dirname` 등 플랫폼·Node 전용 전역과 `globalThis`·`self`·`window`·`global` 경유 접근 (ESLint로 차단, 재수출 포함, `scripts/eslint-boundaries.test.mjs`로 허용·차단 사례 확인). 전역 객체 접근은 로컬 규칙 `outfoot/no-platform-global-access`가 확인합니다: 타입 단언을 두 겹까지 벗긴 식별자의 실제 값 참조를 파서의 참조 해석(`reference.resolved`)으로 확인해, 코드 안의 값 선언(지역 매개변수·변수·import·바깥 함수 값)으로 해석되지 않는 실제 전역일 때만 점 표기의 속성 이름과 대괄호 안 문자열 리터럴을 검사합니다. 매개변수 기본값은 함수 본문의 같은 이름 선언을 가리키지 않으므로 전역으로 검사하고, `type`·`interface` 같은 타입 전용 선언은 런타임 전역을 가리지 않습니다. 같은 이름의 지역 객체(예: 매개변수 `window`)와 일반 객체의 `process` 같은 속성은 허용합니다. 린트는 흔한 유입 경로를 막는 장치이며 별칭 변수, 계산된 속성명(`globalThis[name]`, 대괄호 안 템플릿 문자열 포함), 세 겹 이상 단언, 웹의 문자열 조합·표현식이 든 동적 import 경로까지 증명하지 않음 |
-| `supabase/functions/api` | 실행환경 연동: 환경변수 읽기, 로그, Supabase SDK·DB 연결·요청 인증·저장소 구현(후속) | `@outfoot/api-core`, Deno·`npm:` | 업무 규칙 재구현 |
+| `packages/api-core` | 라우팅(경로별 접근 방식), 설정 검증, 업무 규칙(상태 전이·입력 검증·확정 조건, 직원 인증 판단), 플랫폼 경계 타입(`ports.ts`) | `@outfoot/contracts`, `zod`, `jose`(T03, Web Crypto·fetch만 쓰는 런타임 중립 JWT 라이브러리), 웹 표준 API | Supabase SDK, Node 내장 모듈(접두사 유무 무관), `npm:`·`jsr:`·URL import, 실행환경 진입점(`supabase/functions`) 상대경로 import, 동적 import, `Deno`·`process`·`EdgeRuntime`·`Bun`·`Buffer`·`require`·`__dirname` 등 플랫폼·Node 전용 전역과 `globalThis`·`self`·`window`·`global` 경유 접근 (ESLint로 차단, 재수출 포함, `scripts/eslint-boundaries.test.mjs`로 허용·차단 사례 확인). 전역 객체 접근은 로컬 규칙 `outfoot/no-platform-global-access`가 확인합니다: 타입 단언을 두 겹까지 벗긴 식별자의 실제 값 참조를 파서의 참조 해석(`reference.resolved`)으로 확인해, 코드 안의 값 선언(지역 매개변수·변수·import·바깥 함수 값)으로 해석되지 않는 실제 전역일 때만 점 표기의 속성 이름과 대괄호 안 문자열 리터럴을 검사합니다. 매개변수 기본값은 함수 본문의 같은 이름 선언을 가리키지 않으므로 전역으로 검사하고, `type`·`interface` 같은 타입 전용 선언은 런타임 전역을 가리지 않습니다. 같은 이름의 지역 객체(예: 매개변수 `window`)와 일반 객체의 `process` 같은 속성은 허용합니다. 린트는 흔한 유입 경로를 막는 장치이며 별칭 변수, 계산된 속성명(`globalThis[name]`, 대괄호 안 템플릿 문자열 포함), 세 겹 이상 단언, 웹의 문자열 조합·표현식이 든 동적 import 경로까지 증명하지 않음 |
+| `supabase/functions/api` | 실행환경 연동: 환경변수 읽기, 로그, DB 연결(`database.ts`: `postgres` 패키지, `withApiRole`), 토큰 검증 키 주소·발급자 설정(T03), 저장소 구현(후속) | `@outfoot/api-core`, Deno·`npm:` | 업무 규칙 재구현 |
 | `supabase/migrations` | 테이블·인덱스·DB 함수·RLS·권한(GRANT) | SQL | 대시보드 수동 변경만으로 끝내기 |
 
-- 함수는 `deno.json` import map으로 `@outfoot/api-core`·`@outfoot/contracts`를 상대 경로로 읽고 `zod`를 `npm:zod@4.6.5`로 고정합니다. Deno lockfile은 끕니다(루트 npm lockfile 하나 원칙, Edge Runtime의 Deno 버전 차이).
+- 함수는 `deno.json` import map으로 `@outfoot/api-core`·`@outfoot/contracts`를 상대 경로로 읽고 `zod`(`npm:zod@4.6.5`), `jose`(`npm:jose@6.2.12`), `postgres`(`npm:postgres@3.4.9`)를 고정합니다. 루트 lockfile의 해석 버전과 같게 맞춥니다. Deno lockfile은 끕니다(루트 npm lockfile 하나 원칙, Edge Runtime의 Deno 버전 차이).
 - 공용 코드는 `zod`와 웹 표준 API만 씁니다. Node 전용·Deno 전용 패키지를 공용 코드에 넣지 않습니다. 새 의존성을 공용 코드에 넣을 때는 Node(Vitest)와 Deno(`npm run functions:check`) 양쪽에서 확인합니다.
 - `supabase/functions` 밖 파일 import는 2026-10-02 로컬 Supabase(OrbStack)에서 `npm run functions:serve`로 실제 Edge Runtime 실행을 확인했습니다(AT-40 로컬). CLI는 함수의 import를 따라가 실제로 쓰는 `packages/api-core/src`의 4개 파일과 `packages/contracts/src/index.ts`만 컨테이너의 같은 경로에 연결했고, 실행 로그는 `supabase-edge-runtime-1.77.1 (compatible with Deno v2.1.4)`였습니다. 그 전에는 Deno 타입 검사·실행(2.9.6, 이후 2.1.4)으로만 확인했습니다. 고정된 Supabase CLI 2.119.0은 Edge Runtime `v1.77.1`(소스 기준 Deno 2.1.4)을 쓰므로 `npm run functions:check`도 Deno 2.1.4로 검사합니다. CLI를 올리면 Edge Runtime의 Deno 버전을 확인해 함께 맞춥니다. 원격 번들·배포(`functions deploy`)는 T18에서 따로 확인합니다. `_shared` 복사 구조는 쓰지 않습니다.
 - 함수 앞 게이트웨이의 CORS(2026-10-02 재측정·문서 정정). 환경마다 근거가 다르므로 나눠 기록합니다.
@@ -88,9 +89,9 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 
 ## 모듈 경계
 
-업무 모듈은 `packages/api-core/src/modules/<이름>`(후속 작업에서 생성)에 두고, 저장소·인증·파일 구현은 진입점에서 주입합니다.
+업무 모듈은 `packages/api-core/src/modules/<이름>`에 두고(T03에서 `auth`부터 생성), 저장소·인증·파일 구현은 진입점에서 주입합니다.
 
-- `auth`: 직원 인증 결과 확인, 업무 사용자 매핑, 역할·기관·활성 상태 확인
+- `auth`(T03 1단계 구현): Bearer 토큰 추출, JWKS 기반 접근 토큰 검증(`accessToken.ts`), 업무 사용자 매핑과 역할·기관·활성 상태 확인(`staffAuthenticator.ts`), `/me` 응답. 경로 표(`app.ts` `apiRoutes`)는 경로마다 `public`·`staff` 접근 방식을 반드시 지정하고, `staff` 경로는 인증을 통과해야 처리기가 실행되며 `roles`로 업무 DB 현재 역할을 제한합니다
 - `patients`: 환자 기본정보와 검색
 - `consultations`: 회차, 담당자, 상태, 수정 버전
 - `questionnaires`: 고정 정의, 링크 토큰, 제출 스냅샷
@@ -104,7 +105,7 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 
 ## 환경
 
-로컬·스테이징·운영은 Supabase 프로젝트와 비밀값을 분리합니다. 환경변수 예시는 웹 공개값 `.env.example`(VITE_*), 함수 비밀값 `supabase/functions/.env.example`에 두고 실제 값은 Git에 넣지 않습니다. 함수에는 `SUPABASE_URL`·키·`SUPABASE_DB_URL`이 자동 주입되며 `SUPABASE_` 접두사 이름은 직접 만들 수 없습니다. 웹 빌드는 `scripts/check-web-bundle.mjs`로 번들과 `VITE_` 환경변수를 검사합니다. 형식이 알려진 비밀값(Supabase `sb_secret_` 키, role이 `service_role`인 JWT, `sk-` 형식 키, DB 접속 문자열, 개인 키)과 비밀값으로 보이는 `VITE_` 이름만 찾을 수 있고, 형식이 없는 값은 찾지 못합니다. 공개 키(`sb_publishable_`, role이 `anon`인 JWT)는 허용합니다. 타입 선언(`env.d.ts`)은 오타를 줄이는 장치일 뿐 유출 방지 장치가 아닙니다.
+로컬·스테이징·운영은 Supabase 프로젝트와 비밀값을 분리합니다. 환경변수 예시는 웹 공개값 `.env.example`(VITE_*), 함수 비밀값 `supabase/functions/.env.example`에 두고 실제 값은 Git에 넣지 않습니다. 함수에는 `SUPABASE_URL`·키·`SUPABASE_DB_URL`이 자동 주입되며 `SUPABASE_` 접두사 이름은 직접 만들 수 없습니다. T03부터 함수는 `SUPABASE_URL`(JWKS 주소 `…/auth/v1/.well-known/jwks.json`)·`SUPABASE_DB_URL`(직접 연결)과 함수 비밀값 `AUTH_JWT_ISSUER`(토큰 발급자. 로컬은 함수 안의 내부 주소와 공개 주소가 달라 `http://127.0.0.1:54321/auth/v1`로 따로 둠)를 읽고, 하나라도 없거나 형식이 틀리면 변수 이름만 로그에 남기고 직원 경로를 `CONFIG_INVALID`로 답합니다. 웹은 `VITE_SUPABASE_URL`·`VITE_SUPABASE_PUBLISHABLE_KEY`(공개 키만, secret·service_role 형식은 설정 단계에서 거부)·`VITE_AUTH_EMAIL_DOMAIN`을 씁니다. 웹 빌드는 `scripts/check-web-bundle.mjs`로 번들과 `VITE_` 환경변수를 검사합니다. 형식이 알려진 비밀값(Supabase `sb_secret_` 키, role이 `service_role`인 JWT, `sk-` 형식 키, DB 접속 문자열, 개인 키)과 비밀값으로 보이는 `VITE_` 이름만 찾을 수 있고, 형식이 없는 값은 찾지 못합니다. 공개 키(`sb_publishable_`, role이 `anon`인 JWT)는 허용합니다. 타입 선언(`env.d.ts`)은 오타를 줄이는 장치일 뿐 유출 방지 장치가 아닙니다.
 
 로컬 Supabase(`npx supabase start`, `npm run functions:serve`)는 컨테이너 런타임(OrbStack·Docker Desktop·Rancher Desktop·Podman·Colima 중 하나)이 필요합니다. 실행 순서는 README를 따릅니다. 운영 배포 전에 Cloudflare·Supabase 계정·도메인 소유자, 요금제·월 예산, 데이터 리전·보관 요구, 복구 목표를 확인합니다(O08).
 

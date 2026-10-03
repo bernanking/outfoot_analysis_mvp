@@ -1,23 +1,50 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 
 import UiButton from "../components/ui/UiButton.vue";
 import UiNotice from "../components/ui/UiNotice.vue";
-import UiPreviewTools from "../components/ui/UiPreviewTools.vue";
 import UiTextField from "../components/ui/UiTextField.vue";
+import { safeRedirect } from "../app/redirect";
+import { useSessionStore, type LoginFailure, type SessionNotice } from "../stores/session";
 
-type PreviewState = "DEFAULT" | "LOADING" | "INVALID" | "INACTIVE";
-const previewState = ref<PreviewState>("DEFAULT");
+// 직원 로그인(실제 인증, T03). 아이디는 공용 규칙(P20 제안, O13 전)으로 정규화해 Supabase Auth에 보내고,
+// 로그인 뒤 /me로 업무 사용자·활성 상태를 확인합니다. 업무 화면 내용은 아직 합성 데이터 시안입니다.
+const session = useSessionStore();
+const route = useRoute();
+const router = useRouter();
 const loginId = ref("");
 const password = ref("");
 const showPassword = ref(false);
 const showRequired = ref(false);
+const submitting = ref(false);
+const failure = ref<Exclude<LoginFailure, "SUPERSEDED"> | null>(null);
 const loginIdError = computed(() => showRequired.value && !loginId.value.trim() ? "아이디를 입력해 주세요." : "");
 const passwordError = computed(() => showRequired.value && !password.value ? "비밀번호를 입력해 주세요." : "");
 
-async function previewSubmit(): Promise<void> {
-  previewState.value = "DEFAULT";
+const failureMessages: Record<Exclude<LoginFailure, "SUPERSEDED">, { title: string; body: string; tone: "danger" | "warning" }> = {
+  INVALID_CREDENTIALS: { title: "로그인하지 못했습니다", body: "아이디 또는 비밀번호를 확인해 주세요.", tone: "danger" },
+  ACCOUNT_DISABLED: { title: "사용 중지된 계정입니다", body: "관리자에게 계정 상태 확인을 요청해 주세요.", tone: "warning" },
+  UNMAPPED: { title: "업무 계정이 연결되지 않았습니다", body: "로그인 정보는 맞지만 사용할 업무 계정이 없습니다. 관리자에게 문의해 주세요.", tone: "warning" },
+  RATE_LIMITED: { title: "로그인 시도가 많습니다", body: "잠시 후 다시 시도해 주세요.", tone: "warning" },
+  NETWORK: { title: "서버에 연결하지 못했습니다", body: "네트워크 상태를 확인한 뒤 다시 시도해 주세요.", tone: "danger" },
+  CONFIG: { title: "로그인 설정이 없습니다", body: "로그인 연결 설정을 확인해야 합니다. 관리자에게 문의해 주세요.", tone: "danger" },
+  UNAVAILABLE: { title: "일시적으로 로그인할 수 없습니다", body: "잠시 후 다시 시도해 주세요.", tone: "danger" },
+  INTERRUPTED: { title: "로그인 확인 중 세션이 끝났습니다", body: "다른 창에서 로그아웃했을 수 있습니다. 다시 로그인해 주세요.", tone: "warning" },
+};
+const noticeMessages: Record<SessionNotice, { title: string; body: string; tone: "info" | "warning" | "danger" }> = {
+  EXPIRED: { title: "로그인이 만료되었습니다", body: "다시 로그인해 주세요.", tone: "info" },
+  DISABLED: { title: "사용 중지된 계정입니다", body: "관리자에게 계정 상태 확인을 요청해 주세요.", tone: "warning" },
+  UNMAPPED: { title: "업무 계정이 연결되지 않았습니다", body: "관리자에게 문의해 주세요.", tone: "warning" },
+  SIGNED_OUT: { title: "로그아웃했습니다", body: "공용 기기라면 브라우저를 닫아 주세요.", tone: "info" },
+  CONFIG: failureMessages.CONFIG,
+  NETWORK: { title: "로그인 상태를 확인하지 못했습니다", body: "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.", tone: "danger" },
+  UNAVAILABLE: { title: "로그인 상태를 확인하지 못했습니다", body: "잠시 후 다시 시도해 주세요.", tone: "danger" },
+};
+const message = computed(() => failure.value ? failureMessages[failure.value] : session.notice ? noticeMessages[session.notice] : null);
+
+async function submit(): Promise<void> {
+  failure.value = null;
   showRequired.value = true;
   await nextTick();
   if (!loginId.value.trim()) {
@@ -28,7 +55,17 @@ async function previewSubmit(): Promise<void> {
     document.getElementById("password")?.focus();
     return;
   }
-  previewState.value = "INVALID";
+  submitting.value = true;
+  const result = await session.login(loginId.value, password.value);
+  submitting.value = false;
+  if (result.ok) {
+    password.value = "";
+    await router.replace(safeRedirect(route.query.redirect));
+    return;
+  }
+  // 더 새 로그인·로그아웃에 밀려 버린 결과(SUPERSEDED)는 화면에 표시하지 않습니다.
+  if (result.reason !== "SUPERSEDED") failure.value = result.reason;
+  password.value = "";
 }
 </script>
 
@@ -41,27 +78,16 @@ async function previewSubmit(): Promise<void> {
       <p>시술자와 관리자를 위한 업무 화면입니다. 환자는 상담별 질문지 링크로 접근합니다.</p>
     </div>
     <section class="auth-card" aria-labelledby="login-title">
-      <span class="preview-pill">화면 시안 · 인증 기능 미연결</span>
       <h2 id="login-title">로그인</h2>
       <p class="muted">계정 발급과 초기화는 관리자에게 요청해 주세요.</p>
-      <form class="login-form" novalidate @submit.prevent="previewSubmit">
+      <form class="login-form" novalidate @submit.prevent="submit">
         <UiTextField id="login-id" v-model="loginId" label="아이디" autocomplete="username" :error="loginIdError" />
         <UiTextField id="password" v-model="password" label="비밀번호" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" :error="passwordError" />
         <label class="checkbox-row"><input v-model="showPassword" type="checkbox"> 비밀번호 표시</label>
-        <UiNotice v-if="previewState === 'INVALID'" live title="로그인 실패 상태 예시" tone="danger">입력 정보를 확인해 주세요. 실제 인증은 기능 개발 단계에서 연결됩니다.</UiNotice>
-        <UiNotice v-if="previewState === 'INACTIVE'" live title="사용 중지된 계정 상태 예시" tone="warning">관리자에게 계정 상태 확인을 요청해 주세요.</UiNotice>
-        <UiNotice v-if="previewState === 'LOADING'" live title="로그인 처리 중 상태 예시">로그인 요청 상태를 표시하는 화면 시안입니다.</UiNotice>
-        <UiButton class="full-width" type="submit" label="로그인" :loading="previewState === 'LOADING'" />
+        <UiNotice v-if="message" live :title="message.title" :tone="message.tone">{{ message.body }}</UiNotice>
+        <UiButton class="full-width" type="submit" :label="submitting ? '확인 중' : '로그인'" :loading="submitting" />
       </form>
-      <UiPreviewTools class="login-preview-tools">
-        <label class="preview-tools-field" for="login-preview-state">로그인 상태 예시
-          <select id="login-preview-state" v-model="previewState">
-            <option value="DEFAULT">기본</option><option value="LOADING">처리 중</option><option value="INVALID">로그인 실패</option><option value="INACTIVE">비활성 계정</option>
-          </select>
-        </label>
-      </UiPreviewTools>
-      <RouterLink class="text-link" to="/consultations">직원 화면 시안 보기 →</RouterLink>
-      <p class="auth-footnote">운영기관·개인정보 안내 문구는 확정 전입니다.</p>
+      <p class="auth-footnote">로그인 후 업무 화면은 아직 합성 데이터 시안이며 업무 기능은 연결 전입니다. 운영기관·개인정보 안내 문구는 확정 전입니다.</p>
     </section>
   </main>
 </template>

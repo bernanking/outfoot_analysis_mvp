@@ -3,13 +3,13 @@ import { computed, ref } from "vue";
 import { RouterLink } from "vue-router";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import { resultRevisions, type PreviewConsultation } from "../../data/preview";
-import { usePreviewStore } from "../../stores/preview";
+import { useSessionStore } from "../../stores/session";
 import { useWorkDraftStore } from "../../stores/workDraft";
 
 // 시술자 최종본을 먼저 두고 AI 원본은 접이식 참고로 둡니다. 초안·현재 확정본·이전 결과는 보기 상태로 구분합니다.
 // 결론별 입력 자리만 정하며 임상 판단 기준이나 안내 문구는 만들지 않습니다.
 const props = defineProps<{ consultation: PreviewConsultation; base: string; editable: boolean; canFinalize: boolean }>();
-const preview = usePreviewStore();
+const session = useSessionStore();
 // 초안 입력은 상담별 로컬 상태에 두어 결과 보기(초안·현재 확정본·이전 결과)를 바꿔도 사라지지 않습니다.
 // 보기 전환 자체는 입력 변경이 아닙니다.
 const drafts = useWorkDraftStore();
@@ -20,7 +20,7 @@ const closesWithoutCare = computed(() => draft.value.conclusion === "의료기�
 const draftEditable = computed(() => props.editable && view.value === "DRAFT");
 const finalizeReason = computed(() => {
   if (props.consultation.deleted) return "삭제된 상담은 확정할 수 없습니다.";
-  if (preview.role === "ADMIN") return "관리자의 최종확정 권한은 O11 결정 전까지 제공하지 않습니다.";
+  if (session.isAdmin) return "관리자의 최종확정 권한은 O11 결정 전까지 제공하지 않습니다.";
   if (!props.canFinalize) return "담당 시술자만 최종확정할 수 있습니다.";
   return "확정 전 확인 대화상자를 거칩니다. 확정 후에는 새 결과로만 고칠 수 있습니다.";
 });

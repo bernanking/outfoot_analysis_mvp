@@ -18,6 +18,8 @@ export interface PreviewConsultation {
   status: ConsultationStatus;
   questionnaire: string;
   owner: string;
+  /** 담당자의 합성 업무 사용자 ID(supabase/seed.sql과 같은 값). 화면의 '수정 가능 예시' 표시에만 쓰며 실제 권한이 아닙니다. */
+  ownerId: string;
   safety: string;
   link: "미발급" | "활성" | "만료" | "제출 완료";
   image: string;
@@ -64,15 +66,15 @@ export const patients: PreviewPatient[] = [
 ];
 
 export const consultations: PreviewConsultation[] = [
-  { id: "c-106-deleted", patientId: "p-a", date: "2026-09-24", round: 2, types: [], status: "INTAKE", questionnaire: "미제출", owner: "시술자 김", safety: "미확인", link: "만료", image: "미등록", analysis: "미구성", result: "미작성", deleted: true, deletionReason: "합성 중복 접수 정리 예시", deletedBy: "관리자 박", deletedAt: "2026-09-24 11:00" },
-  { id: "c-101", patientId: "p-a", date: "2026-09-23", round: 1, types: [], status: "INTAKE", questionnaire: "미제출", owner: "시술자 김", safety: "미확인", link: "활성", image: "미등록", analysis: "미구성", result: "미작성" },
-  { id: "c-102", patientId: "p-b", date: "2026-09-22", round: 2, types: ["PAIN_INSOLE"], status: "QUESTIONNAIRE", questionnaire: "제출 완료", owner: "시술자 김", safety: "확인 필요", link: "제출 완료", image: "왼쪽만 등록", analysis: "입력 부족", result: "미작성" },
-  { id: "c-103", patientId: "p-c", date: "2026-09-21", round: 1, types: ["NAIL", "PAIN_INSOLE"], status: "IN_VISIT", questionnaire: "제출 완료", owner: "시술자 이", safety: "확인 완료", link: "제출 완료", image: "좌우 등록 예시", analysis: "미구성", result: "미작성", visitRecord: { state: "IN_PROGRESS", savedAt: "2026-09-21 15:10 · 합성 예시", safety: noSignalChecks, v02: "합성 예시 · 오늘 주호소", v04: "3" } },
-  { id: "c-104", patientId: "p-d", date: "2026-09-17", round: 3, types: ["PAIN_INSOLE"], status: "ANALYSIS_REVIEW", questionnaire: "제출 완료", owner: "시술자 김", safety: "확인 완료", link: "제출 완료", image: "품질 확인 필요", analysis: "오래됨", result: "임시 초안", confirmedTypes: ["PAIN_INSOLE", "NAIL"], visitRecord: { state: "IN_PROGRESS", savedAt: "2026-09-17 14:20 · 합성 예시", safety: noSignalChecks, v02: "합성 예시 · 오늘 주호소" } },
-  { id: "c-105", patientId: "p-e", date: "2026-09-12", round: 1, types: ["NAIL"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 이", safety: "확인 완료", link: "제출 완료", image: "선택 사진 없음", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
-  { id: "c-102-prev", patientId: "p-b", date: "2026-08-25", round: 1, types: ["NAIL"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 김", safety: "없음", link: "제출 완료", image: "선택 사진 없음", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
-  { id: "c-104-prev-2", patientId: "p-d", date: "2026-08-18", round: 2, types: ["PAIN_INSOLE"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 김", safety: "확인 완료", link: "제출 완료", image: "미등록", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
-  { id: "c-104-prev-1", patientId: "p-d", date: "2026-07-19", round: 1, types: ["NAIL"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 이", safety: "없음", link: "제출 완료", image: "선택 사진 없음", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
+  { id: "c-106-deleted", patientId: "p-a", date: "2026-09-24", round: 2, types: [], status: "INTAKE", questionnaire: "미제출", owner: "시술자 김", ownerId: "00000000-0000-4000-8000-000000000011", safety: "미확인", link: "만료", image: "미등록", analysis: "미구성", result: "미작성", deleted: true, deletionReason: "합성 중복 접수 정리 예시", deletedBy: "관리자 박", deletedAt: "2026-09-24 11:00" },
+  { id: "c-101", patientId: "p-a", date: "2026-09-23", round: 1, types: [], status: "INTAKE", questionnaire: "미제출", owner: "시술자 김", ownerId: "00000000-0000-4000-8000-000000000011", safety: "미확인", link: "활성", image: "미등록", analysis: "미구성", result: "미작성" },
+  { id: "c-102", patientId: "p-b", date: "2026-09-22", round: 2, types: ["PAIN_INSOLE"], status: "QUESTIONNAIRE", questionnaire: "제출 완료", owner: "시술자 김", ownerId: "00000000-0000-4000-8000-000000000011", safety: "확인 필요", link: "제출 완료", image: "왼쪽만 등록", analysis: "입력 부족", result: "미작성" },
+  { id: "c-103", patientId: "p-c", date: "2026-09-21", round: 1, types: ["NAIL", "PAIN_INSOLE"], status: "IN_VISIT", questionnaire: "제출 완료", owner: "시술자 이", ownerId: "00000000-0000-4000-8000-000000000012", safety: "확인 완료", link: "제출 완료", image: "좌우 등록 예시", analysis: "미구성", result: "미작성", visitRecord: { state: "IN_PROGRESS", savedAt: "2026-09-21 15:10 · 합성 예시", safety: noSignalChecks, v02: "합성 예시 · 오늘 주호소", v04: "3" } },
+  { id: "c-104", patientId: "p-d", date: "2026-09-17", round: 3, types: ["PAIN_INSOLE"], status: "ANALYSIS_REVIEW", questionnaire: "제출 완료", owner: "시술자 김", ownerId: "00000000-0000-4000-8000-000000000011", safety: "확인 완료", link: "제출 완료", image: "품질 확인 필요", analysis: "오래됨", result: "임시 초안", confirmedTypes: ["PAIN_INSOLE", "NAIL"], visitRecord: { state: "IN_PROGRESS", savedAt: "2026-09-17 14:20 · 합성 예시", safety: noSignalChecks, v02: "합성 예시 · 오늘 주호소" } },
+  { id: "c-105", patientId: "p-e", date: "2026-09-12", round: 1, types: ["NAIL"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 이", ownerId: "00000000-0000-4000-8000-000000000012", safety: "확인 완료", link: "제출 완료", image: "선택 사진 없음", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
+  { id: "c-102-prev", patientId: "p-b", date: "2026-08-25", round: 1, types: ["NAIL"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 김", ownerId: "00000000-0000-4000-8000-000000000011", safety: "없음", link: "제출 완료", image: "선택 사진 없음", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
+  { id: "c-104-prev-2", patientId: "p-d", date: "2026-08-18", round: 2, types: ["PAIN_INSOLE"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 김", ownerId: "00000000-0000-4000-8000-000000000011", safety: "확인 완료", link: "제출 완료", image: "미등록", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
+  { id: "c-104-prev-1", patientId: "p-d", date: "2026-07-19", round: 1, types: ["NAIL"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 이", ownerId: "00000000-0000-4000-8000-000000000012", safety: "없음", link: "제출 완료", image: "선택 사진 없음", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
 ];
 
 export const users = [

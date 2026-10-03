@@ -6,12 +6,14 @@
 // - RPC: 404 PGRST202(비노출)일 때만 차단 확인. 실행 권한 회수는 pgTAP(npm run db:test)에서 확인.
 // - 그 밖의 결과(인증 실패·형식 오류·제약 오류·서버 오류·네트워크 실패·상태 불일치)는 검사 미완료, 2xx는 접근 허용, 사용자 삭제 실패는 정리 실패.
 // - 키·토큰·비밀번호·응답 본문은 출력하지 않습니다.
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const expectedTableStatus = { anon: 401, authenticated: 403, service_role: 403 };
+// outfoot_api(T03 서버 전용 역할)는 로컬 서명 비밀로 role 클레임을 위조해도 PostgREST 연결 역할(authenticator)이 그 역할로 바꿀 수 없어
+// 403·42501(permission denied to set role)이어야 합니다. 함수는 Data API가 아니라 DB 직접 연결로 이 역할을 씁니다.
+export const expectedTableStatus = { anon: 401, authenticated: 403, service_role: 403, outfoot_api: 403 };
 
 export function classifyTableResponse(roleKind, response) {
   if (response.networkError) return { outcome: "INCOMPLETE", reason: "네트워크 실패" };
@@ -84,6 +86,7 @@ async function main() {
   const records = [];
   const notes = [];
   let setupComplete = false;
+  let setupMissingForgedRole = false;
   let cleanupOk = true;
   const admin = { apikey: env.SERVICE_ROLE_KEY, authorization: `Bearer ${env.SERVICE_ROLE_KEY}` };
   const email = `t02-dataapi-${randomUUID().slice(0, 8)}@example.test`;
@@ -107,6 +110,17 @@ async function main() {
           ["service_role(레거시 키)", "service_role", admin],
           ["service_role(secret 키)", "service_role", { apikey: env.SECRET_KEY }],
         ];
+        // 서버 전용 역할(outfoot_api)을 role 클레임으로 요청하는 위조 JWT(로컬 레거시 서명 비밀 사용, 값은 출력하지 않음)
+        if (env.JWT_SECRET) {
+          const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+          const now = Math.floor(Date.now() / 1000);
+          const unsigned = `${part({ alg: "HS256", typ: "JWT" })}.${part({ role: "outfoot_api", iat: now, exp: now + 300 })}`;
+          const forged = `${unsigned}.${createHmac("sha256", env.JWT_SECRET).update(unsigned).digest("base64url")}`;
+          roles.push(["outfoot_api(role 클레임 위조 JWT)", "outfoot_api", { apikey: env.ANON_KEY, authorization: `Bearer ${forged}` }]);
+        } else {
+          notes.push("검사 미완료: 로컬 JWT 서명 비밀이 없어 서버 전용 역할 위조 검사를 하지 못했습니다.");
+          setupMissingForgedRole = true;
+        }
         const unknownId = "00000000-0000-4000-8000-000000000000";
         for (const [label, roleKind, headers] of roles) {
           for (const table of tables) {
@@ -125,7 +139,7 @@ async function main() {
           const rpc = await call(apiUrl, "/rest/v1/rpc/set_updated_at", { method: "POST", headers, body: {} });
           records.push({ label, target: "rpc/set_updated_at", action: "실행", status: rpc.status, code: rpc.code, ...classifyRpcResponse(rpc) });
         }
-        setupComplete = true;
+        setupComplete = !setupMissingForgedRole;
       }
     }
   } finally {

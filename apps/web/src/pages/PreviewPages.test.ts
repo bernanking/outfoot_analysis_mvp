@@ -8,7 +8,7 @@ import ConsultationsPage from "./ConsultationsPage.vue";
 import IntakePage from "./IntakePage.vue";
 import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
-import { usePreviewStore } from "../stores/preview";
+import { signInForTest } from "../test/session";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -16,7 +16,7 @@ afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.lengt
 async function open(component: Parameters<typeof mount>[0], path: string, role: "PRACTITIONER" | "ADMIN" = "PRACTITIONER") {
   const pinia = createPinia();
   setActivePinia(pinia);
-  usePreviewStore(pinia).role = role;
+  await signInForTest(pinia, role);
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();

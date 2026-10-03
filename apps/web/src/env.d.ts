@@ -9,12 +9,20 @@ declare global {
   interface ImportMetaEnv {
     readonly VITE_APP_NAME?: string;
     readonly VITE_API_BASE_URL?: string;
+    /** Supabase 프로젝트 주소(로그인·세션 갱신에만 사용). */
+    readonly VITE_SUPABASE_URL?: string;
+    /** publishable(공개) 키만. secret·service_role 키를 넣지 않습니다. */
+    readonly VITE_SUPABASE_PUBLISHABLE_KEY?: string;
+    /** 로그인 아이디를 내부 인증 이메일로 바꿀 때 쓰는 도메인(P20 제안, O13 전). 서버·준비 스크립트와 같은 값. */
+    readonly VITE_AUTH_EMAIL_DOMAIN?: string;
   }
 }
 
 declare module "vue-router" {
   interface RouteMeta {
     title?: string;
+    /** 직원 로그인(실제 인증)과 업무 사용자 확인(/me)이 필요한 화면 */
+    requiresStaff?: boolean;
     requiresAdmin?: boolean;
     /** 상세 화면에서도 활성으로 표시할 전역 메뉴 */
     nav?: "consultations" | "consultation-new" | "patients" | "patient-new" | "admin-users" | "admin-consultation-records" | "admin-audit-records";

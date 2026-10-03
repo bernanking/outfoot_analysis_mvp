@@ -1,4 +1,5 @@
-import { createRouter, createWebHistory, type RouterHistory } from "vue-router";
+import { watch } from "vue";
+import { createRouter, createWebHistory, type Router, type RouterHistory } from "vue-router";
 
 import StaffLayout from "../layouts/StaffLayout.vue";
 import ConsultationsPage from "../pages/ConsultationsPage.vue";
@@ -10,9 +11,14 @@ import ConsultationWorkPage from "../pages/ConsultationWorkPage.vue";
 import QuestionnairePage from "../pages/QuestionnairePage.vue";
 import AdminPage from "../pages/AdminPage.vue";
 import PrintPage from "../pages/PrintPage.vue";
-import { usePreviewStore } from "../stores/preview";
+import { ADMIN_REVALIDATE_MAX_AGE_MS, STAFF_REVALIDATE_MAX_AGE_MS, useSessionStore } from "../stores/session";
 import { consultationFor } from "../data/preview";
 import { scrollBehavior } from "../app/navigation";
+import { onAuthFailure } from "../services/http";
+import { safeRedirect } from "../app/redirect";
+
+export { safeRedirect };
+
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   const router = createRouter({
@@ -21,13 +27,19 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
     routes: [
       { path: "/", name: "root", redirect: "/consultations" },
       { path: "/login", name: "login", component: LoginPage },
+      // 사용자 로그아웃은 이 경로로 이동해 처리합니다. 화면의 이탈 가드(저장하지 않은 입력 확인)가 먼저 실행되므로
+      // 취소하면 로그인 상태와 입력이 그대로 남고, 확인한 뒤에만 인증을 해제합니다. 화면을 그리지 않고 로그인 화면으로 보냅니다.
+      { path: "/logout", name: "logout", component: LoginPage, beforeEnter: async () => {
+        await useSessionStore().logout();
+        return { name: "login" };
+      } },
       { path: "/403", name: "forbidden", component: ErrorPage, props: { kind: "403" } },
       { path: "/404", name: "not-found", component: ErrorPage, props: { kind: "404" } },
       { path: "/error", name: "error", component: ErrorPage, props: { kind: "error" } },
       { path: "/q/:token", name: "public-questionnaire", component: QuestionnairePage },
       { path: "/q/:token/complete", name: "public-questionnaire-complete", component: QuestionnairePage },
       {
-        path: "/", name: "staff-layout", component: StaffLayout, children: [
+        path: "/", name: "staff-layout", component: StaffLayout, meta: { requiresStaff: true }, children: [
           { path: "consultations", name: "consultations", component: ConsultationsPage, meta: { nav: "consultations" } },
           { path: "consultations/new", name: "consultation-new", component: IntakePage, meta: { nav: "consultation-new" } },
           { path: "patients", name: "patients", component: PatientsPage, meta: { nav: "patients" } },
@@ -49,12 +61,48 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/:pathMatch(.*)*", name: "unknown-path", redirect: "/404" },
     ],
   });
-  router.beforeEach((to) => {
-    if (to.meta.requiresAdmin && usePreviewStore().role !== "ADMIN") return "/403";
-    // 논리삭제된 상담은 관리자 기록 조회에서만 열 수 있습니다. 시술자에게는 존재를 드러내지 않습니다.
-    if (consultationFor(to.params.consultationId)?.deleted && usePreviewStore().role !== "ADMIN") return "/404";
+  // 직원 화면은 실제 로그인과 업무 사용자 확인(/me)이 필요합니다. 역할은 /me의 업무 DB 현재 값만 씁니다.
+  // 환자 질문지(/q/...)·로그인·오류 화면은 직원 로그인을 요구하지 않습니다.
+  // 로그인 뒤에도 /me를 다시 확인합니다(P27): 관리자 경로는 진입할 때마다, 그 밖의 직원 경로는 마지막 확인 뒤 60초가 지났으면.
+  // 확인 결과 세션이 끝났으면 로그인 화면, 장애로 확인하지 못하면 관리자 경로만 오류 화면으로 보내고 세션은 유지합니다.
+  router.beforeEach(async (to) => {
+    const requiresStaff = to.matched.some((record) => record.meta.requiresStaff);
+    if (!requiresStaff && to.name !== "login") return;
+    const session = useSessionStore();
+    const verifiedNow = await session.ensureRestored();
+    if (to.name === "login") return session.status === "authenticated" ? safeRedirect(to.query.redirect) : undefined;
+    if (session.status !== "authenticated") return { name: "login", query: { redirect: to.fullPath } };
+    if (!verifiedNow) {
+      const result = await session.revalidate(to.meta.requiresAdmin ? ADMIN_REVALIDATE_MAX_AGE_MS : STAFF_REVALIDATE_MAX_AGE_MS);
+      if (session.status !== "authenticated") return { name: "login", query: { redirect: to.fullPath } };
+      if (result === "UNAVAILABLE" && to.meta.requiresAdmin) return "/error";
+    }
+    if (to.meta.requiresAdmin && !session.isAdmin) return "/403";
+    // 논리삭제된 상담(합성 시안 데이터)은 관리자 기록 조회에서만 열 수 있습니다. 시술자에게는 존재를 드러내지 않습니다.
+    if (consultationFor(to.params.consultationId)?.deleted && !session.isAdmin) return "/404";
   });
   return router;
+}
+
+/**
+ * 세션이 화면 밖에서 끝났을 때(업무 API의 AUTH_INVALID·ACCOUNT_DISABLED, 다른 탭 로그아웃·사용자 교체) 직원 화면을 로그인 화면으로 돌립니다.
+ * 이 이동은 강제 이동이라 화면의 이탈 가드가 막지 않습니다(가드는 로그인 상태에서만 동작). 사용자 로그아웃(/logout)은 직접 이동하므로 제외합니다.
+ * 역할이 바뀌어 관리자 화면을 벗어나야 하는 경우는 StaffLayout이 처리합니다.
+ * Pinia를 설치한 뒤 한 번 호출합니다(main.ts). 해제 함수를 돌려줍니다.
+ */
+export function installSessionRedirect(router: Router): () => void {
+  const session = useSessionStore();
+  const stopAuthFailure = onAuthFailure((code, usedAccessToken) => session.expire(code, usedAccessToken));
+  const stopWatch = watch(() => session.status, (status) => {
+    const current = router.currentRoute.value;
+    if (status === "anonymous" && session.notice !== "SIGNED_OUT" && current.matched.some((record) => record.meta.requiresStaff)) {
+      void router.replace({ name: "login", query: { redirect: current.fullPath } });
+    }
+  });
+  return () => {
+    stopAuthFailure();
+    stopWatch();
+  };
 }
 
 export const router = createAppRouter();

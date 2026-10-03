@@ -77,5 +77,9 @@ export const useWorkDraftStore = defineStore("workDraft", () => {
     if (checked) next.add(type); else next.delete(type);
     draft.confirmedTypes = typeOrder.filter((item) => next.has(item));
   }
-  return { drafts, ensure, isDirty, reset, toggleConfirmedType };
+  /** 로그인 세션이 끝날 때 모든 상담 초안을 지웁니다(다음 사용자에게 남지 않게). 저장하지 않은 입력은 저장되지 않고 사라집니다. */
+  function clearAll(): void {
+    for (const id of Object.keys(drafts)) delete drafts[id];
+  }
+  return { drafts, ensure, isDirty, reset, toggleConfirmedType, clearAll };
 });

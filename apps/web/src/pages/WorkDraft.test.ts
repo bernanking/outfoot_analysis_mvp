@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory, RouterView } from "vue-router";
 import { createAppRouter } from "../router";
-import { usePreviewStore } from "../stores/preview";
+import { signInForTest } from "../test/session";
 import { useWorkDraftStore } from "../stores/workDraft";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
@@ -13,7 +13,7 @@ afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.lengt
 async function openApp(path: string, options: { role?: "PRACTITIONER" | "ADMIN"; pinia?: Pinia } = {}) {
   const pinia = options.pinia ?? createPinia();
   setActivePinia(pinia);
-  usePreviewStore(pinia).role = options.role ?? "PRACTITIONER";
+  await signInForTest(pinia, options.role ?? "PRACTITIONER");
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();

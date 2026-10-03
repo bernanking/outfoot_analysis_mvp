@@ -9,6 +9,9 @@ describe("check-data-api-access 판정", () => {
     assert.equal(classifyTableResponse("anon", { status: 401, code: "42501" }).outcome, "BLOCKED");
     assert.equal(classifyTableResponse("authenticated", { status: 403, code: "42501" }).outcome, "BLOCKED");
     assert.equal(classifyTableResponse("service_role", { status: 403, code: "42501" }).outcome, "BLOCKED");
+    // T03 서버 전용 역할: 위조 JWT로 역할 전환을 요청해도 403·42501(역할 전환 거부)
+    assert.equal(classifyTableResponse("outfoot_api", { status: 403, code: "42501" }).outcome, "BLOCKED");
+    assert.equal(classifyTableResponse("outfoot_api", { status: 401, code: "42501" }).outcome, "INCOMPLETE");
     // 상태가 기대와 다르면 권한 오류여도 검사 미완료
     assert.equal(classifyTableResponse("anon", { status: 403, code: "42501" }).outcome, "INCOMPLETE");
     assert.equal(classifyTableResponse("authenticated", { status: 401, code: "42501" }).outcome, "INCOMPLETE");
@@ -33,7 +36,7 @@ describe("check-data-api-access 판정", () => {
       ["테이블 없음", { status: 404, code: "PGRST205" }, "요청 형식 오류"],
     ];
     for (const [name, response, reason] of cases) {
-      for (const role of ["anon", "authenticated", "service_role"]) {
+      for (const role of ["anon", "authenticated", "service_role", "outfoot_api"]) {
         const result = classifyTableResponse(role, response);
         assert.equal(result.outcome, "INCOMPLETE", `${name}(${role})`);
         assert.equal(result.reason, reason, `${name}(${role})`);

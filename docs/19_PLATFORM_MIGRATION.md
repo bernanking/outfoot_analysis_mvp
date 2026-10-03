@@ -10,7 +10,7 @@
 | Supabase PostgreSQL | AWS RDS PostgreSQL | `supabase/migrations`의 표준 SQL(테이블·인덱스·제약·DB 함수), 데이터 | Supabase 전용 스키마·확장 의존 부분, 백업·복구 방식, 접속 정보 |
 | Supabase Storage(비공개 버킷) | AWS S3(비공개 버킷) | `StoredObjectRef`(저장소·버킷·객체 경로) 기준 메타데이터, 권한 확인 후 짧은 URL 발급 흐름 | `ObjectStorage` 구현(Storage SDK → S3 SDK·사전 서명 URL), 객체 복사, `storageProvider` 값 |
 | Supabase Edge Functions(Deno) | Node.js API 서버 + 분석 작업 프로세스 | `packages/api-core`(웹 표준 Request/Response 처리기, 업무 규칙, 설정 검증), `packages/contracts` | 진입점(`Deno.serve` → Node HTTP 서버 어댑터), 환경변수 읽기, 로그 전송, 작업 실행 주기(pg_cron → Node 스케줄러·워커) |
-| Supabase Auth | 유지(외부 인증으로 계속 사용) 또는 별도 인증 체계 | 업무 사용자 ID·권한·기관·활성 상태(업무 DB), `StaffAuthenticator` 경계 | 토큰 검증 구현, 로그인 화면의 SDK 호출, 사용자 이전(아래 쟁점) |
+| Supabase Auth | 유지(외부 인증으로 계속 사용) 또는 별도 인증 체계 | 업무 사용자 ID·권한·기관·활성 상태(업무 DB), `StaffAuthenticator`·`AccessTokenVerifier`·`StaffDirectory` 경계, JWKS 기반 토큰 검증(`packages/api-core`, 표준 JWT) | JWKS 주소·발급자 설정, 로그인 화면의 SDK 호출(`apps/web/src/services/auth.ts`), 사용자 이전(아래 쟁점) |
 
 ## 유지할 코드와 교체할 코드
 
@@ -33,7 +33,10 @@
 | Vault | T10A(작업 실행 키 보관) | cron 호출 키 비밀 보관 | AWS Secrets Manager 등 |
 | pgTAP·`supabase test db` | T02 DB 검사(`supabase/tests/database`) | RLS·권한·제약 회귀 검사 | pgTAP은 PostgreSQL 확장이므로 RDS 지원 여부를 이전 시 확인하고, 실행은 `pg_prove` 등 일반 도구로 대체 |
 | Data API(PostgREST) 접근 검사 스크립트 | T02(`scripts/check-data-api-access.mjs`) | Supabase Data API로 업무 테이블에 접근할 수 없음을 확인 | Data API가 없는 RDS에서는 불필요(DB 권한 검사는 pgTAP으로 유지) |
-| Edge Function 자동 주입 변수 | `SUPABASE_URL`, `SUPABASE_*_KEY(S)`, `SUPABASE_DB_URL` | 연결 정보 | 진입점에서 일반 환경변수로 대체(`EnvReader`) |
+| Edge Function 자동 주입 변수 | `SUPABASE_URL`(T03: JWKS 주소), `SUPABASE_DB_URL`(T03: 직접 연결). `SUPABASE_*_KEY(S)`는 쓰지 않음 | 연결 정보 | 진입점에서 일반 환경변수로 대체(`EnvReader`), JWKS 주소·DB 접속 정보 직접 지정 |
+| 서버 전용 DB 역할 `outfoot_api`(T03) | 함수가 트랜잭션 안에서 `SET LOCAL ROLE`로 전환, 필요한 열 조회·조회 정책만 | 직접 연결의 최소 권한 | 표준 PostgreSQL 기능이라 RDS에서도 같은 마이그레이션. 연결 계정(`grant outfoot_api to postgres`)만 RDS 마스터·앱 계정으로 바꿈 |
+| Supabase Auth JWKS·토큰 형식(T03) | `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, 대상 `authenticated`, 발급자 `AUTH_JWT_ISSUER` | 직원 토큰 서명 검증 | Supabase Auth를 유지하면 그대로, 바꾸면 새 체계의 JWKS·발급자·대상으로 설정만 교체(검증 코드는 표준 JWT) |
+| `auth.users` 직접 조회(로컬 준비 스크립트만) | `scripts/setup-local-staff-auth.mjs`가 이메일로 기존 인증 사용자를 찾음(재실행 대비) | 로컬 합성 계정 준비 | 앱 실행 경로에는 없음. 이전 시 새 인증 체계의 관리 API로 대체 |
 
 ## 인증 이전 쟁점
 

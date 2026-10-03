@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
-import { storeToRefs } from "pinia";
 
-import UiPreviewTools from "../components/ui/UiPreviewTools.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
-import { usePreviewStore } from "../stores/preview";
+import { useSessionStore } from "../stores/session";
 import { installStickyFocusGuard } from "../app/stickyFocus";
 import { consultationFor } from "../data/preview";
 
 const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
-const { role: previewRole, currentUser } = storeToRefs(usePreviewStore());
-const isAdmin = computed(() => previewRole.value === "ADMIN");
+// 현재 사용자·역할·기관은 실제 로그인 세션의 /me(업무 DB 현재 값)입니다. 업무 화면 내용은 합성 데이터 시안입니다.
+const session = useSessionStore();
+const isAdmin = computed(() => session.isAdmin);
+const loggingOut = ref(false);
+
+// 로그아웃은 /logout으로 이동해 처리합니다. 저장하지 않은 입력이 있으면 화면의 이탈 확인이 먼저 열리고, 취소하면 로그인 상태가 유지됩니다.
+async function logout(): Promise<void> {
+  loggingOut.value = true;
+  await router.push({ name: "logout" });
+  loggingOut.value = false;
+}
 const navSection = computed(() => route.meta.nav);
 // 768~1279px에서는 본문 공간을 위해 좌측 메뉴를 축소 상태로 시작합니다. 1280px 이상에는 영향이 없습니다.
 const compactMenu = ref(true);
@@ -51,8 +58,9 @@ function onResize(): void {
 watch(() => route.fullPath, () => {
   if (menuOpen.value) void closeMenu("main");
 });
-watch(previewRole, (role) => {
-  if (role === "ADMIN") return;
+// 역할이 바뀌어(/me 재확인 등) 관리자가 아니게 되면 관리자 화면·삭제된 상담 화면을 벗어납니다.
+watch(() => session.role, (role) => {
+  if (role === null || role === "ADMIN") return;
   if (route.meta.requiresAdmin) void router.replace("/403");
   else if (consultationFor(route.params.consultationId)?.deleted) void router.replace("/404");
 });
@@ -96,7 +104,10 @@ onUnmounted(() => {
           <RouterLink to="/admin/records/audit" class="nav-link nav-link--child" :class="{ 'nav-link--active': navSection === 'admin-audit-records' }" @click="onSidebarNavigation">감사 기록</RouterLink>
         </template>
       </nav>
-      <div class="sidebar-foot"><RouterLink to="/login" @click="onSidebarNavigation">로그인 화면으로</RouterLink><p>화면 시안 · 합성 데이터</p></div>
+      <div class="sidebar-foot">
+        <button class="sidebar-logout" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
+        <p>로그인: 실제 인증 연결</p><p>업무 화면: 합성 데이터 시안 · 기능 미연결</p>
+      </div>
     </aside>
 
     <div class="staff-content" :inert="menuOpen || undefined">
@@ -104,21 +115,13 @@ onUnmounted(() => {
       <header class="staff-topbar">
         <button ref="menuToggle" class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="staff-menu" aria-label="메뉴 열기" @click="openMenu()">☰</button>
         <div class="topbar-organization">
-          <span class="organization-name">OUTFOOT 시안 기관</span><span class="organization-short">OUTFOOT</span>
-          <UiStatusBadge class="desktop-preview-badge" label="화면 시안 · 합성 데이터" tone="info" />
+          <span class="organization-name">{{ session.me?.organization.name }}</span><span class="organization-short">OUTFOOT</span>
+          <UiStatusBadge class="desktop-preview-badge" label="업무 화면 시안 · 합성 데이터" tone="info" />
           <UiStatusBadge class="mobile-preview-badge" label="시안" tone="info" />
         </div>
         <div class="topbar-user">
-          <span class="current-user">{{ currentUser.name }} · {{ currentUser.roleLabel }}</span>
-          <UiPreviewTools class="preview-tools--popover" short-label="시안 도구">
-            <label class="preview-tools-field" for="preview-role">미리보기 역할
-              <select id="preview-role" v-model="previewRole">
-                <option value="PRACTITIONER">시술자</option>
-                <option value="ADMIN">관리자</option>
-              </select>
-            </label>
-          </UiPreviewTools>
-          <RouterLink class="logout-link" to="/login">로그인 화면</RouterLink>
+          <span class="current-user" title="로그인한 계정(업무 DB 기준 역할)">{{ session.displayName }} · {{ session.roleLabel }}</span>
+          <button class="logout-link" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
         </div>
       </header>
       <main id="main-content" ref="mainContent" class="staff-main" tabindex="-1"><RouterView /></main>

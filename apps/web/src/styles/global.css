@@ -104,7 +104,10 @@ h1, h2, h3 { line-height: 1.3; }
 .organization-short { display: none; }
 .topbar-user { display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); }
 .current-user { color: var(--color-brand); font-weight: 700; white-space: nowrap; }
-.logout-link { display: inline-flex; min-height: var(--control-height); align-items: center; margin-left: 4px; color: var(--color-brand); font-weight: 600; white-space: nowrap; }
+.logout-link { display: inline-flex; min-height: var(--control-height); align-items: center; margin-left: 4px; padding: 0; border: 0; background: none; color: var(--color-brand); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.logout-link:disabled { cursor: progress; opacity: 0.6; }
+/* 1080px 이하에서는 상단 로그아웃이 숨으므로 메뉴 안에서 로그아웃합니다. */
+.sidebar-logout { display: none; min-height: var(--control-height); align-items: center; padding: 0; border: 0; background: none; color: #eaf2f5; font: inherit; font-size: var(--text-md); font-weight: 600; text-align: left; cursor: pointer; }
 .menu-toggle { display: none; width: 44px; height: 44px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: white; color: var(--color-brand); cursor: pointer; }
 .staff-main { width: min(1360px, 100%); min-width: 0; margin: 0 auto; padding: 32px 40px 80px; }
 
@@ -312,8 +315,6 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
 .preview-tools-body { display: grid; gap: var(--space-3); margin-top: var(--space-2); padding: 14px 16px; border: 1px dashed var(--color-control-border); border-radius: var(--radius-control); background: #fbfcfd; }
 .preview-tools-body p { margin: 0; }
 .preview-tools-field select { min-width: 160px; }
-.preview-tools--popover { position: relative; }
-.preview-tools--popover .preview-tools-body { position: absolute; z-index: 15; right: 0; top: 100%; width: max-content; min-width: 200px; box-shadow: var(--shadow-float); }
 
 /* 상담 작업 */
 .context-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: 10px var(--space-4); border-radius: var(--radius-control); background: var(--color-surface-subtle); font-size: var(--text-md); }
@@ -440,16 +441,14 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
   .sidebar-compact-toggle { display: none; }
   .mobile-scrim { position: fixed; z-index: 20; inset: 0; background: rgb(0 0 0 / 45%); }
   .menu-toggle { display: inline-grid; place-items: center; flex: none; }
-  /* 상단은 한 줄: 메뉴 · 시안 표시 ─ 현재 사용자 · 시안 도구 */
+  /* 상단은 한 줄: 메뉴 · 시안 표시 ─ 현재 사용자(로그아웃은 메뉴 안) */
   .staff-topbar { min-height: 60px; gap: 8px; padding: 8px 12px; }
   .topbar-organization { flex-wrap: nowrap; gap: 6px; font-size: var(--text-sm); }
   .organization-name, .organization-short, .desktop-preview-badge, .logout-link { display: none; }
+  .sidebar-logout { display: inline-flex; }
   .status-badge.mobile-preview-badge { display: inline-flex; }
   .topbar-user { gap: 6px; }
   .current-user { font-size: var(--text-sm); }
-  .preview-tools--popover > summary { padding: 0 10px; }
-  .preview-tools--popover .preview-tools-label-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
-  .preview-tools--popover .preview-tools-label-short { display: inline; }
   .staff-main { padding: 16px 16px 48px; }
   .page-stack { gap: var(--space-4); }
   .page-heading { flex-direction: column; gap: var(--space-3); }

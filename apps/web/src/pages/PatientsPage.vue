@@ -8,8 +8,10 @@ import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import { useQueryFilters } from "../app/useQueryFilters";
 import { consultations, patientById, patients, statusLabel, statusTone, typeLabel, workPath } from "../data/preview";
 import { usePreviewStore } from "../stores/preview";
+import { usePreviewAccess } from "../composables/usePreviewAccess";
 
 const preview = usePreviewStore();
+const access = usePreviewAccess();
 const route = useRoute();
 const state = ref("READY");
 const person = computed(() => patientById(route.params.patientId));
@@ -73,7 +75,7 @@ const history = computed(() => person.value ? [...activeConsultations(person.val
         <div v-else class="table-scroll">
           <table class="data-table">
             <thead><tr><th>회차·상담일</th><th>유형</th><th>담당자</th><th>진행 상태</th><th>결과</th><th><span class="sr-only">이동</span></th></tr></thead>
-            <tbody><tr v-for="item in history" :key="item.id"><td class="nowrap num">{{ item.round }}회 · {{ item.date }}</td><td>{{ typeLabel(item.types) }}</td><td>{{ item.owner }}<small>{{ preview.canEdit(item.owner) ? '수정 가능 예시' : '조회 전용' }}</small></td><td><UiStatusBadge :label="statusLabel[item.status]" :tone="statusTone[item.status]" /></td><td>{{ item.result }}</td><td class="nowrap"><RouterLink class="text-link" :to="workPath(item)">상담 열기</RouterLink></td></tr></tbody>
+            <tbody><tr v-for="item in history" :key="item.id"><td class="nowrap num">{{ item.round }}회 · {{ item.date }}</td><td>{{ typeLabel(item.types) }}</td><td>{{ item.owner }}<small>{{ access.canEdit(item) ? '수정 가능 예시' : '조회 전용' }}</small></td><td><UiStatusBadge :label="statusLabel[item.status]" :tone="statusTone[item.status]" /></td><td>{{ item.result }}</td><td class="nowrap"><RouterLink class="text-link" :to="workPath(item)">상담 열기</RouterLink></td></tr></tbody>
           </table>
         </div>
       </section>

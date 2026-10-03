@@ -6,9 +6,9 @@ import UiPreviewTools from "../components/ui/UiPreviewTools.vue";
 import UiBreadcrumb from "../components/ui/UiBreadcrumb.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import { consultationFor, consultations, patientById, patients, patientFor, statusLabel, statusTone, typeLabel } from "../data/preview";
-import { usePreviewStore } from "../stores/preview";
+import { useSessionStore } from "../stores/session";
 
-const preview = usePreviewStore();
+const session = useSessionStore();
 const route = useRoute();
 const isNew = computed(() => route.path === "/consultations/new");
 const consultation = computed(() => consultationFor(route.params.consultationId));
@@ -21,8 +21,9 @@ const patientQuery = ref("");
 const patientMatches = computed(() => patients.filter((item) => `${item.name} ${item.phone.slice(-4)}`.includes(patientQuery.value.trim())));
 const chosen = computed(() => patientById(selectedPatient.value));
 const nextRound = computed(() => chosen.value ? consultations.filter((item) => item.patientId === chosen.value!.id && !item.deleted).length + 1 : null);
-const owner = ref(preview.role === "ADMIN" ? "시술자 김" : preview.currentUser.name);
-watch(() => preview.role, (role) => { owner.value = role === "ADMIN" ? "시술자 김" : preview.currentUser.name; });
+// 담당 시술자 기본값(합성 시안 표시). 시술자는 본인, 관리자는 담당자를 고릅니다. 실제 상담 생성·담당 지정은 T06입니다.
+const owner = ref(session.isAdmin ? "시술자 김" : session.displayName);
+watch(() => session.role, (role) => { owner.value = role === "ADMIN" ? "시술자 김" : session.displayName; });
 
 // 접수 상세: 질문지 링크 상태마다 주요 행동을 하나로 정합니다.
 type LinkState = "NONE" | "ACTIVE" | "EXPIRED" | "REVOKED" | "SUBMITTED";
@@ -57,7 +58,7 @@ const linkInfo: Record<LinkState, { label: string; tone: "neutral" | "info" | "w
       </section>
       <section class="surface-card form-stack" aria-labelledby="intake-owner-title">
         <h2 id="intake-owner-title">담당자</h2>
-        <label v-if="preview.role === 'ADMIN'" class="stacked-label">담당 시술자<select v-model="owner"><option>시술자 김</option><option>시술자 이</option></select></label>
+        <label v-if="session.isAdmin" class="stacked-label">담당 시술자<select v-model="owner"><option>시술자 김</option><option>시술자 이</option></select></label>
         <p v-else>{{ owner }} <span class="muted">· 로그인한 시술자가 담당합니다.</span></p>
       </section>
       <div class="action-bar">

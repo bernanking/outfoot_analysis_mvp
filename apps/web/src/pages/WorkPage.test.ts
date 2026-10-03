@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import ConsultationWorkPage from "./ConsultationWorkPage.vue";
 import { createAppRouter } from "../router";
-import { usePreviewStore } from "../stores/preview";
+import { signInForTest } from "../test/session";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -12,7 +12,7 @@ afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.lengt
 async function open(path: string, role: "PRACTITIONER" | "ADMIN" = "PRACTITIONER") {
   const pinia = createPinia();
   setActivePinia(pinia);
-  usePreviewStore(pinia).role = role;
+  await signInForTest(pinia, role);
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();

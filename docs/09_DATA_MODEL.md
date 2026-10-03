@@ -71,10 +71,29 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 - 회차 번호는 삭제되지 않은 상담 사이에서만 유일합니다(부분 유일 인덱스). 삭제 후 번호 재사용 여부는 T06에서 정하며 이 제약은 두 정책을 모두 허용합니다.
 - `updated_at`은 표준 PL/pgSQL 트리거(`set_updated_at`)로 갱신하고, 이 함수는 Data API RPC로 실행할 수 없게 권한을 회수했습니다.
 - 다섯 테이블 모두 RLS를 켜고 정책을 두지 않았으며, `anon`·`authenticated`·`service_role` 권한을 회수했습니다(`auto_expose_new_tables = false`에 기대지 않고 마이그레이션에서 직접). `service_role`은 RLS를 우회하지만 테이블 권한이 없어 Data API로도 접근하지 못합니다.
-- 서버(Edge Function)의 DB 접근 방식은 아직 정하지 않았습니다. 후보는 (1) 함수가 PostgreSQL에 직접 연결해 SQL로 접근(RDS로 옮기기 쉬움), (2) secret 키로 Data API를 쓰는 방식(해당 테이블에 `service_role` 권한을 다시 열어야 함)입니다. 첫 DB 사용 작업(T03)에서 정하고 필요한 권한은 그 마이그레이션에서 엽니다.
+- 서버(Edge Function)의 DB 접근 방식은 T02에서 정하지 않았고 T03 1단계에서 직접 연결 + 서버 전용 역할로 정했습니다(아래 [서버 DB 접근 방식](#서버-db-접근-방식-t03-1단계-2026-10-03), P23).
 - 연결 테이블 예외: `consultation_concern_types`는 (상담, 출처, 유형) 복합 기본키로 한 상담의 유형 집합을 나타내며 공통 원칙의 `id`·`updated_at`을 두지 않습니다. 행은 수정하지 않고 추가·삭제로 바꾸며, 기록 시각(`created_at`)과 기록자(`recorded_by`)를 남깁니다. 환자 원선택 행은 제출 후 바꾸지 않는 것(T07에서 구현)과 시술자 확인 유형 변경 이력의 감사 기록(T16)을 전제로 하며, 행 단위 수정 추적이 필요해지면 그때 열을 더합니다.
-- 합성 seed는 `supabase/seed.sql`(기관 1, 직원 4, 환자 5, 상담 7 중 논리삭제 1, 상담 유형 8). 직원의 인증 연결은 T03에서 합니다.
-- 검사: `npm run db:test`(pgTAP 55개: 업무 테이블별 RLS, 정책 없음, 세 역할의 실효 테이블 권한(조회·추가·수정·삭제·비우기·참조·트리거·PostgreSQL 17의 MAINTAIN)과 열 권한(PUBLIC·상속 포함), 세 역할의 트리거 함수 실행 권한, 역할별 직접 조회·변경 거부, 기관 경계, 상담 유형·논리삭제·회차 제약), `npm run db:check-access`(Data API HTTP로 anon·publishable·authenticated·service_role·secret 키의 조회·추가·수정·삭제와 RPC를 시도해, 역할별 기대 상태와 `42501`이 함께 맞거나 RPC가 `404 PGRST202`일 때만 차단 확인으로 판정. 그 밖의 결과는 검사 미완료, 합성 인증 사용자 삭제 실패는 정리 실패로 전체 실패. 합성 사용자 비밀번호는 로컬 Auth 정책(10자 이상·영문+숫자)을 항상 만족하도록 만듦. 기준은 [PostgREST 오류 표](https://docs.postgrest.org/en/stable/references/errors.html)).
+- 합성 seed는 `supabase/seed.sql`(기관 1, 직원 4, 환자 5, 상담 7 중 논리삭제 1, 상담 유형 8). 직원의 인증 연결은 seed가 아니라 로컬 준비 스크립트(`npm run auth:setup-local`, T03)로 합니다.
+- 검사: `npm run db:test`(pgTAP 55개: 업무 테이블별 RLS, Data API 역할 대상 정책 없음(T03부터 서버 역할 `outfoot_api` 조회 정책만 허용), 세 역할의 실효 테이블 권한(조회·추가·수정·삭제·비우기·참조·트리거·PostgreSQL 17의 MAINTAIN)과 열 권한(PUBLIC·상속 포함), 세 역할의 트리거 함수 실행 권한, 역할별 직접 조회·변경 거부, 기관 경계, 상담 유형·논리삭제·회차 제약), `npm run db:check-access`(Data API HTTP로 anon·publishable·authenticated·service_role·secret 키의 조회·추가·수정·삭제와 RPC를 시도해, 역할별 기대 상태와 `42501`이 함께 맞거나 RPC가 `404 PGRST202`일 때만 차단 확인으로 판정. 그 밖의 결과는 검사 미완료, 합성 인증 사용자 삭제 실패는 정리 실패로 전체 실패. 합성 사용자 비밀번호는 로컬 Auth 정책(10자 이상·영문+숫자)을 항상 만족하도록 만듦. 기준은 [PostgREST 오류 표](https://docs.postgrest.org/en/stable/references/errors.html)).
+
+## 서버 DB 접근 방식 (T03 1단계, 2026-10-03)
+
+구현 제안 P23입니다(고객 확정 아님). 함수 `api`가 **PostgreSQL에 직접 연결**하고, 업무 쿼리는 모두 트랜잭션 안에서 `SET LOCAL ROLE outfoot_api`로 바꾼 뒤 실행합니다. 마이그레이션 `20261003081839_t03_api_role.sql`.
+
+| 비교 | PostgreSQL 직접 연결(선택) | secret 키로 Data API(PostgREST) |
+| --- | --- | --- |
+| 권한 | 로그인할 수 없는 서버 전용 역할 `outfoot_api`에 필요한 열 조회만 부여. T02의 Data API 역할 권한 회수·RLS 기본 차단을 그대로 유지 | 업무 테이블에 `service_role` 권한을 다시 열어야 하고 `service_role`은 RLS를 우회함. secret 키가 새면 공개 HTTP 경로로 전 테이블 접근 가능, Data API 검사 기대값도 "허용"으로 바뀜 |
+| 연결 관리 | 함수 인스턴스마다 DB 연결이 생김. Supabase 권장대로 트랜잭션 모드 풀러에서 `prepare: false`, 인스턴스당 최대 2개·유휴 20초(제안값). 원격 풀러 주소·연결 수 한도는 T18 확인 | HTTP 호출이라 연결 풀은 PostgREST가 관리 |
+| 트랜잭션 | 여러 문장을 한 트랜잭션으로 처리 가능(T10A 원자적 선점, T15 원자적 확정에 필요) | 요청 하나가 한 문장. 여러 단계는 DB 함수를 RPC로 노출해야 해 노출면이 늘어남 |
+| AWS 이전 | 같은 `postgres` 패키지·SQL을 Node에서 그대로 쓰고 접속 정보만 교체(RDS) | RDS에는 PostgREST가 없어 데이터 접근 코드를 다시 쓰거나 PostgREST를 직접 운영해야 함 |
+| Supabase 전용 의존 | 자동 주입 `SUPABASE_DB_URL`만 | Data API·secret 키·PostgREST 오류 형식 |
+
+- 연결 계정(`SUPABASE_DB_URL`의 `postgres`)은 권한이 넓으므로, 업무 쿼리는 `supabase/functions/api/database.ts`의 `withApiRole`(트랜잭션 + `SET LOCAL ROLE outfoot_api`) 안에서만 실행합니다. 역할 전환을 빠뜨린 코드는 DB가 막지 못하므로 이 함수 밖에서 쿼리하지 않는 것을 코드 규칙으로 두고, 연결 계정 자체를 전용 로그인 역할로 바꿀지는 원격 비밀값 관리와 함께 T18에서 재검토합니다.
+- `outfoot_api` 권한(T03 1단계): `public` 스키마 사용, `app_users`의 `id·organization_id·auth_user_id·login_id·display_name·role·status·password_change_required` 조회, `organizations`의 `id·name·status` 조회, 두 테이블의 `outfoot_api` 대상 조회 정책(`using (true)`)뿐입니다. 쓰기·다른 테이블·함수 실행 권한은 없습니다. 기관·역할·담당자 판단은 함수 코드(`packages/api-core`)가 하며, 정책은 "어떤 DB 역할이 읽을 수 있는가"만 정합니다. 이후 작업은 필요한 권한을 각자의 마이그레이션에서 엽니다.
+- 역할 전환 경로: `outfoot_api`의 구성원은 `postgres`뿐입니다. Data API 역할(anon·authenticated·service_role)과 PostgREST 연결 역할(authenticator)은 구성원이 아니어서, 로컬 서명 비밀로 `role: outfoot_api` JWT를 위조해도 Data API는 `403 42501 permission denied to set role`로 거부합니다(`npm run db:check-access`).
+- 로그인 아이디 형식 CHECK(`app_users_login_id_format`): 3~32자, `^[a-z0-9]+([._-][a-z0-9]+)*$`. 공용 계약 `loginIdSchema`와 같은 규칙(P24)이며 O13에서 바뀔 수 있습니다. 기존 합성 seed는 규칙을 만족합니다.
+- 업무 테이블의 `auth_user_id` 연결은 로컬에서는 준비 스크립트가, 운영에서는 T03 후속 단계의 관리자 계정 생성 API가 합니다. 이 스크립트는 연결할 때 `version`을 1 올립니다.
+- 검사: `npm run db:test`(pgTAP 86개 = T02 55 + T03 31: 역할 속성·구성원, 실효 권한이 지정 열 조회뿐인지, 정책 범위, `outfoot_api`로 바꿔 조회 성공·허용하지 않은 열·다른 테이블·변경 거부, 로그인 아이디 형식), `npm run db:check-access`(Data API 126건 차단: 기존 105건 + 위조 `outfoot_api` JWT 21건).
 
 ## 개인정보
 

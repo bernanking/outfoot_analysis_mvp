@@ -13,18 +13,21 @@ import AnalysisTab from "../components/work/AnalysisTab.vue";
 import ResultTab from "../components/work/ResultTab.vue";
 import { consultationFor, consultations, patientFor, safetyTone, statusLabel, statusTone, tabProgress, typeLabel, workTabs, type WorkTab } from "../data/preview";
 import { usePreviewStore } from "../stores/preview";
+import { usePreviewAccess } from "../composables/usePreviewAccess";
 import { useWorkDraftStore } from "../stores/workDraft";
+import { useSessionStore } from "../stores/session";
 
 const route = useRoute();
 const router = useRouter();
 const preview = usePreviewStore();
+const access = usePreviewAccess();
 const consultation = computed(() => consultationFor(route.params.consultationId));
 const tab = computed(() => (route.path.split("/").at(-1) || "questionnaire") as WorkTab);
 const tabIndex = computed(() => workTabs.findIndex((item) => item.key === tab.value));
 const nextTab = computed(() => workTabs[tabIndex.value + 1]);
 const base = computed(() => `/consultations/${route.params.consultationId}`);
-const editable = computed(() => consultation.value && !consultation.value.deleted ? preview.canEdit(consultation.value.owner) : false);
-const canFinalize = computed(() => consultation.value && !consultation.value.deleted ? preview.canFinalize(consultation.value.owner) : false);
+const editable = computed(() => consultation.value && !consultation.value.deleted ? access.canEdit(consultation.value) : false);
+const canFinalize = computed(() => consultation.value && !consultation.value.deleted ? access.canFinalize(consultation.value) : false);
 const previousRounds = computed(() => consultation.value ? consultations.filter((item) => item.patientId === consultation.value!.patientId && !item.deleted && item.round < consultation.value!.round).length : 0);
 
 // 입력은 상담별 로컬 초안(workDraft)에 두고, 초기값과 달라지면 "저장하지 않은 변경"으로 표시합니다.
@@ -52,12 +55,15 @@ function discardChanges(): void {
 }
 const confirmedTypes = computed(() => drafts.drafts[consultationId.value]?.confirmedTypes ?? []);
 
-// 저장하지 않은 변경이 있으면 탭·다음 단계·경로 안내·목록으로 이동하기 전에 확인합니다.
+// 저장하지 않은 변경이 있으면 탭·다음 단계·경로 안내·목록·로그아웃(/logout)으로 이동하기 전에 확인합니다.
 // 가드는 이 화면이 떠 있는 동안에만 등록되고, 이 상담 경로에서 떠날 때만 동작합니다.
+// 인증 만료·계정 비활성·다른 탭 로그아웃으로 세션이 이미 끝난 뒤의 강제 이동은 막지 않습니다(초안은 세션 종료 때 지워짐).
+const session = useSessionStore();
 const pendingRoute = ref<RouteLocationRaw | null>(null);
 let removeGuard: (() => void) | null = null;
 onMounted(() => {
   removeGuard = router.beforeEach((to, from) => {
+    if (session.status !== "authenticated") return;
     if (!isDirty.value || to.fullPath === from.fullPath || !from.path.startsWith(base.value)) return;
     pendingRoute.value = to.fullPath;
     return false;
@@ -144,5 +150,5 @@ const summaryOpen = ref(typeof window.matchMedia === "function" ? window.matchMe
       </div>
     </UiDialog>
   </div>
-  <div v-else class="page-stack"><div class="page-heading"><h1>상담을 찾을 수 없습니다</h1></div><RouterLink class="text-link" to="/consultations">상담 목록으로</RouterLink></div>
+  <div v-else-if="session.status === 'authenticated'" class="page-stack"><div class="page-heading"><h1>상담을 찾을 수 없습니다</h1></div><RouterLink class="text-link" to="/consultations">상담 목록으로</RouterLink></div>
 </template>

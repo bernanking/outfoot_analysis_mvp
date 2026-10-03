@@ -5,6 +5,7 @@ import { createMemoryHistory, RouterView } from "vue-router";
 import ConsultationsPage from "./ConsultationsPage.vue";
 import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
+import { signInForTest } from "../test/session";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -12,6 +13,7 @@ afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.lengt
 async function open(component: Parameters<typeof mount>[0], path: string) {
   const pinia = createPinia();
   setActivePinia(pinia);
+  await signInForTest(pinia);
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
@@ -69,6 +71,7 @@ describe("patient list return path (R5)", () => {
   async function openApp(path: string) {
     const pinia = createPinia();
     setActivePinia(pinia);
+    await signInForTest(pinia);
     const router = createAppRouter(createMemoryHistory());
     await router.push(path);
     await router.isReady();

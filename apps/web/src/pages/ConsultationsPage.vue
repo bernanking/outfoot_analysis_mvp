@@ -8,8 +8,12 @@ import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import { useQueryFilters } from "../app/useQueryFilters";
 import { consultations, patientFor, safetyTone, statusLabel, statusTone, typeLabel, workPath } from "../data/preview";
 import { usePreviewStore } from "../stores/preview";
+import { useSessionStore } from "../stores/session";
+import { usePreviewAccess } from "../composables/usePreviewAccess";
 
 const preview = usePreviewStore();
+const session = useSessionStore();
+const access = usePreviewAccess();
 const route = useRoute();
 watch(() => route.fullPath, (path) => { if (route.path === "/consultations") preview.lastConsultationListPath = path; }, { immediate: true });
 const previewState = ref("READY");
@@ -20,7 +24,7 @@ const statusOptions = [
   ...Object.entries(statusLabel).filter(([key]) => key !== "FINALIZED").map(([value, label]) => ({ value, label })),
 ];
 const ownerOptions = computed(() => [
-  { value: "ALL", label: "전체" }, { value: "MINE", label: `내 담당 (${preview.currentUser.name})` },
+  { value: "ALL", label: "전체" }, { value: "MINE", label: `내 담당 (${session.displayName})` },
   { value: "시술자 김", label: "시술자 김" }, { value: "시술자 이", label: "시술자 이" },
 ]);
 const typeOptions = [{ value: "ALL", label: "전체" }, { value: "UNSELECTED", label: "환자 미선택" }, { value: "NAIL", label: "발톱" }, { value: "PAIN_INSOLE", label: "통증·인솔" }];
@@ -40,10 +44,9 @@ const active = computed(() => consultations.filter((item) => !item.deleted));
 const visible = computed(() => active.value.filter((item) => {
   const patient = patientFor(item);
   const term = filters.q.trim().toLowerCase();
-  const owner = filters.owner === "MINE" ? preview.currentUser.name : filters.owner;
   return (!term || `${patient.name} ${patient.phone.slice(-4)}`.toLowerCase().includes(term))
     && (filters.status === "ALL" || (filters.status === "OPEN" ? item.status !== "FINALIZED" : filters.status === "CLOSED" ? item.status === "FINALIZED" : item.status === filters.status))
-    && (owner === "ALL" || item.owner === owner)
+    && (filters.owner === "ALL" || (filters.owner === "MINE" ? item.ownerId === session.userId : item.owner === filters.owner))
     && (filters.type === "ALL" || (filters.type === "UNSELECTED" ? item.types.length === 0 : item.types.includes(filters.type as "NAIL" | "PAIN_INSOLE")))
     && (filters.safety === "ALL" || item.safety === filters.safety);
 }));
@@ -86,7 +89,7 @@ const hasNoRecords = computed(() => previewState.value === "EMPTY");
                 <td class="nowrap num">{{ item.date }}</td>
                 <td><UiStatusBadge :label="statusLabel[item.status]" :tone="statusTone[item.status]" /></td>
                 <td><UiStatusBadge :label="`주의신호 ${item.safety}`" :tone="safetyTone(item.safety)" /><small>질문지 {{ item.questionnaire }}</small></td>
-                <td>{{ item.owner }}<small>{{ preview.canEdit(item.owner) ? '수정 가능 예시' : '조회 전용 예시' }}</small></td>
+                <td>{{ item.owner }}<small>{{ access.canEdit(item) ? '수정 가능 예시' : '조회 전용 예시' }}</small></td>
                 <td class="nowrap"><RouterLink class="text-link" :to="workPath(item)">상담 열기</RouterLink></td>
               </tr>
             </tbody>
@@ -97,7 +100,7 @@ const hasNoRecords = computed(() => previewState.value === "EMPTY");
             <div class="record-card-head"><RouterLink class="text-link" :to="`/patients/${item.patientId}`">{{ patientFor(item).name }}</RouterLink><UiStatusBadge :label="statusLabel[item.status]" :tone="statusTone[item.status]" /></div>
             <p class="muted"><span class="num">{{ item.date }}</span> · {{ item.round }}회 · {{ typeLabel(item.types) }}</p>
             <p><UiStatusBadge :label="`주의신호 ${item.safety}`" :tone="safetyTone(item.safety)" /> <span class="muted">질문지 {{ item.questionnaire }}</span></p>
-            <p class="muted">담당 {{ item.owner }} · {{ preview.canEdit(item.owner) ? '수정 가능 예시' : '조회 전용 예시' }}</p>
+            <p class="muted">담당 {{ item.owner }} · {{ access.canEdit(item) ? '수정 가능 예시' : '조회 전용 예시' }}</p>
             <RouterLink class="secondary-link" :to="workPath(item)">상담 열기</RouterLink>
           </li>
         </ul>

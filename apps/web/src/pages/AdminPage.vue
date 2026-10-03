@@ -5,9 +5,9 @@ import UiBreadcrumb from "../components/ui/UiBreadcrumb.vue";
 import UiDialog from "../components/ui/UiDialog.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import { consultationFor, consultations, patientFor, statusLabel, statusTone, typeLabel, users, workPath } from "../data/preview";
-import { usePreviewStore } from "../stores/preview";
+import { useSessionStore } from "../stores/session";
 
-const preview = usePreviewStore();
+const session = useSessionStore();
 const route = useRoute();
 const section = computed(() => route.path.endsWith("/users") ? "users" : route.path.endsWith("/audit") ? "audit" : "records");
 const sectionLabel = computed(() => section.value === "users" ? "사용자 관리" : section.value === "audit" ? "감사 기록" : "상담 기록");
@@ -24,7 +24,8 @@ watch(deletionFilter, () => { selected.value = null; });
 const userList = computed(() => users.filter((item) => `${item.name} ${item.login}`.includes(query.value)
   && (userFilter.value === "ALL" || (userFilter.value === "INACTIVE" ? item.status === "비활성" : item.role === (userFilter.value === "ADMIN" ? "관리자" : "시술자")))));
 const selectedUser = computed(() => users.find((item) => item.id === selected.value));
-const isSelf = computed(() => selectedUser.value?.name === preview.currentUser.name);
+// 본인 계정 여부는 로그인 아이디(/me)로 판단합니다(합성 사용자 목록의 표시용, 실제 계정관리는 T03 후속 단계).
+const isSelf = computed(() => selectedUser.value !== undefined && selectedUser.value.login === session.me?.user.loginId);
 
 const recordList = computed(() => consultations.filter((item) => `${patientFor(item).name} ${item.owner}`.includes(query.value)
   && (deletionFilter.value === "ALL" || (deletionFilter.value === "DELETED" ? item.deleted === true : !item.deleted))));

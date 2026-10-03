@@ -2,8 +2,11 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import { createPinia } from "pinia";
+import type { StaffRole } from "@outfoot/contracts";
 
 import { createAppRouter } from "../router";
+import { useSessionStore } from "../stores/session";
+import { signInForTest, syntheticMe } from "../test/session";
 import StaffLayout from "./StaffLayout.vue";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
@@ -14,19 +17,21 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-async function mountLayout(path = "/consultations") {
+async function mountLayout(path = "/consultations", role: StaffRole = "PRACTITIONER") {
+  const pinia = createPinia();
+  const auth = await signInForTest(pinia, role);
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
   const wrapper = mount(StaffLayout, {
     attachTo: document.body,
-    global: { plugins: [createPinia(), router], stubs: { RouterView: true } },
+    global: { plugins: [pinia, router], stubs: { RouterView: true } },
   });
   mounted.push(wrapper);
-  return wrapper;
+  return { wrapper, router, pinia, auth };
 }
 
-describe("staff preview layout", () => {
+describe("staff layout with a signed-in session", () => {
   it.each([
     ["/consultations/c-103/visit", "/consultations"],
     ["/consultations/c-101/print", "/consultations"],
@@ -34,34 +39,47 @@ describe("staff preview layout", () => {
     ["/consultations/new", "/consultations/new"],
     ["/patients/new", "/patients/new"],
   ])("keeps the parent menu active on %s", async (path, activeHref) => {
-    const wrapper = await mountLayout(path);
+    const { wrapper } = await mountLayout(path);
     const active = wrapper.findAll(".nav-link.nav-link--active");
     expect(active).toHaveLength(1);
     expect(active[0].attributes("href")).toBe(activeHref);
   });
 
-  it("keeps preview tools collapsed by default and separate from the current user", async () => {
-    const wrapper = await mountLayout();
-    const tools = wrapper.get<HTMLDetailsElement>(".topbar-user details.preview-tools");
-    expect(tools.element.open).toBe(false);
-    expect(tools.get(".preview-tools-label-full").text()).toBe("시안 검토 도구");
-    expect(tools.get(".preview-tools-label-short").attributes("aria-hidden")).toBe("true");
-    expect(wrapper.get(".current-user").isVisible()).toBe(true);
+  it("shows the signed-in user and organization from /me, without a preview role switcher", async () => {
+    const { wrapper } = await mountLayout();
+    expect(wrapper.get(".current-user").text()).toBe("시술자 김 · 시술자");
+    expect(wrapper.get(".organization-name").text()).toBe("OUTFOOT 합성 기관");
+    expect(wrapper.find("#preview-role").exists()).toBe(false);
+    expect(wrapper.find(".topbar-user details.preview-tools").exists()).toBe(false);
+    // 실제 로그인과 합성 업무 화면을 구분해 표시합니다.
+    expect(wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
+    expect(wrapper.get(".sidebar-foot").text()).toContain("로그인: 실제 인증 연결");
+    expect(wrapper.get(".sidebar-foot").text()).toContain("업무 화면: 합성 데이터 시안 · 기능 미연결");
   });
 
-  it("shows operations links only in the administrator preview", async () => {
-    const wrapper = await mountLayout();
-    expect(wrapper.text()).toContain("시술자 김 · 시술자");
-    expect(wrapper.find('a[href="/admin/users"]').exists()).toBe(false);
+  it("shows operations links only when /me says ADMIN", async () => {
+    const practitioner = await mountLayout();
+    expect(practitioner.wrapper.find('a[href="/admin/users"]').exists()).toBe(false);
+    const admin = await mountLayout("/consultations", "ADMIN");
+    expect(admin.wrapper.get(".current-user").text()).toBe("관리자 박 · 관리자");
+    expect(admin.wrapper.find('a[href="/admin/users"]').exists()).toBe(true);
+    expect(admin.wrapper.find('a[href="/admin/records/audit"]').exists()).toBe(true);
+  });
 
-    await wrapper.get("#preview-role").setValue("ADMIN");
-    expect(wrapper.text()).toContain("관리자 박 · 관리자");
-    expect(wrapper.find('a[href="/admin/users"]').exists()).toBe(true);
-    expect(wrapper.find('a[href="/admin/records/audit"]').exists()).toBe(true);
+  it("signs out through the auth service and returns to the login screen", async () => {
+    const { wrapper, router, auth } = await mountLayout("/patients");
+    const signOut = auth.service.signOut;
+    expect(wrapper.findAll("button").filter((button) => button.text() === "로그아웃")).toHaveLength(2);
+    await wrapper.get(".logout-link").trigger("click");
+    await flushPromises();
+    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(useSessionStore().status).toBe("anonymous");
+    expect(useSessionStore().notice).toBe("SIGNED_OUT");
+    expect(router.currentRoute.value.name).toBe("login");
   });
 
   it("moves focus into the menu and restores it on Escape", async () => {
-    const wrapper = await mountLayout();
+    const { wrapper } = await mountLayout();
     const toggle = wrapper.get<HTMLButtonElement>(".menu-toggle");
     await toggle.trigger("click");
     await flushPromises();
@@ -76,7 +94,7 @@ describe("staff preview layout", () => {
   });
 
   it("closes the menu and releases inert when the current route link is clicked", async () => {
-    const wrapper = await mountLayout();
+    const { wrapper } = await mountLayout();
     await wrapper.get(".menu-toggle").trigger("click");
     await flushPromises();
 
@@ -89,19 +107,9 @@ describe("staff preview layout", () => {
     expect(document.activeElement).toBe(wrapper.get("#main-content").element);
   });
 
-  it("leaves an administrator page when preview role changes to practitioner", async () => {
-    const pinia = createPinia();
-    const router = createAppRouter(createMemoryHistory());
-    const { usePreviewStore } = await import("../stores/preview");
-    usePreviewStore(pinia).role = "ADMIN";
-    await router.push("/admin/users");
-    await router.isReady();
-    const wrapper = mount(StaffLayout, {
-      attachTo: document.body,
-      global: { plugins: [pinia, router], stubs: { RouterView: true } },
-    });
-    mounted.push(wrapper);
-    await wrapper.get("#preview-role").setValue("PRACTITIONER");
+  it("leaves an administrator page when the /me role changes to practitioner", async () => {
+    const { router } = await mountLayout("/admin/users", "ADMIN");
+    useSessionStore().$patch({ me: syntheticMe("PRACTITIONER") });
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/403");
   });

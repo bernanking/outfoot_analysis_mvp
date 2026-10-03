@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory, RouterView, type RouteLocationNormalized } from "vue-router";
 
 import { createAppRouter } from "../router";
+import { signInForTest } from "../test/session";
 import { KEEP_FOCUS_ATTRIBUTE, scrollBehavior } from "./navigation";
 
 let screenCount = 0;
@@ -59,6 +60,7 @@ describe("navigation scroll and focus", () => {
   it("focuses the next screen heading after an in-app link", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);
+    await signInForTest(pinia);
     const router = createAppRouter(createMemoryHistory());
     await router.push("/consultations/c-101/questionnaire");
     await router.isReady();

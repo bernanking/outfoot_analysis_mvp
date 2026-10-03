@@ -13,14 +13,15 @@ select has_table('public', 'consultation_concern_types', '상담 유형 테이�
 select hasnt_column('public', 'app_users', 'password_hash', '업무 DB에 비밀번호 해시 없음(Supabase Auth 관리)');
 select col_not_null('public', 'consultation_concern_types', 'organization_id', '상담 유형에 기관 ID 필수');
 
--- RLS 기본 차단: 업무 테이블마다 RLS가 켜져 있고, public 전체에도 RLS가 꺼진 테이블·정책이 없음(이후 테이블도 이 검사에 걸림)
+-- RLS 기본 차단: 업무 테이블마다 RLS가 켜져 있고, public 전체에도 RLS가 꺼진 테이블이 없음(이후 테이블도 이 검사에 걸림).
+-- 정책은 서버 전용 역할 outfoot_api의 조회 정책만 허용합니다(T03, 세부는 t03_api_role.test.sql). Data API 역할 대상 정책은 없어야 합니다.
 select ok((select relrowsecurity from pg_class where oid = 'public.organizations'::regclass), 'organizations RLS 켜짐');
 select ok((select relrowsecurity from pg_class where oid = 'public.app_users'::regclass), 'app_users RLS 켜짐');
 select ok((select relrowsecurity from pg_class where oid = 'public.patients'::regclass), 'patients RLS 켜짐');
 select ok((select relrowsecurity from pg_class where oid = 'public.consultations'::regclass), 'consultations RLS 켜짐');
 select ok((select relrowsecurity from pg_class where oid = 'public.consultation_concern_types'::regclass), 'consultation_concern_types RLS 켜짐');
 select is((select count(*)::int from pg_tables where schemaname = 'public' and not rowsecurity), 0, 'public 테이블 모두 RLS 켜짐');
-select is((select count(*)::int from pg_policies where schemaname = 'public'), 0, 'public 테이블에 RLS 정책 없음(기본 차단)');
+select is((select count(*)::int from pg_policies where schemaname = 'public' and roles <> array['outfoot_api']::name[]), 0, 'public 정책은 서버 역할 outfoot_api 대상만 있음(Data API 역할 대상 정책 없음)');
 
 -- Data API 역할의 실효 권한: 직접 부여뿐 아니라 PUBLIC·상속 역할로 받은 권한까지 has_*_privilege로 확인합니다.
 -- 테이블 권한(조회·추가·수정·삭제·비우기·참조·트리거, PostgreSQL 17의 MAINTAIN)과 열 단위 권한을 함께 셉니다.
@@ -68,7 +69,8 @@ reset role;
 
 -- 합성 seed
 select is((select count(*)::int from public.organizations), 1, 'seed 기관 1');
-select is((select count(*)::int from public.app_users where auth_user_id is null), 4, 'seed 직원 4(인증 연결 전)');
+-- 인증 사용자 연결(auth_user_id)은 로컬 준비 스크립트(T03, npm run auth:setup-local)로만 하므로 연결 여부는 세지 않습니다.
+select is((select count(*)::int from public.app_users where organization_id = '00000000-0000-4000-8000-000000000001'), 4, 'seed 직원 4');
 select is((select count(*)::int from public.consultations where deleted_at is not null), 1, 'seed 논리삭제 상담 1');
 
 -- 검사용 합성 데이터: 다른 기관과 그 환자·직원, 삭제 검사용 상담
