@@ -1,5 +1,8 @@
 import type { ApiErrorCode, ApiErrorResponse, ApiRuntime, HealthResponse, StaffRole } from "@outfoot/contracts";
 import { ConfigError, loadServerConfig, type EnvReader, type ServerConfig } from "./config.ts";
+import { RouteError } from "./errors.ts";
+import type { AccountAdmin } from "./modules/admin/accounts.ts";
+import { adminUserRoutes } from "./modules/admin/routes.ts";
 import { toMeResponse } from "./modules/auth/staffAuthenticator.ts";
 import type { StaffAuthenticator, StaffPrincipal } from "./ports.ts";
 
@@ -24,20 +27,33 @@ export interface ApiDeps {
   newRequestId?: () => string;
   /** 직원 인증 구현. 없으면(설정 누락) 직원 경로는 CONFIG_INVALID로 답하고 상태 확인은 인증·DB를 NOT_CONNECTED로 표시합니다. */
   staffAuthenticator?: StaffAuthenticator;
+  /** 관리자 계정관리 구현(T03 후속). 없으면(설정 누락) 계정관리 경로는 인증·권한 검사 뒤 CONFIG_INVALID로 답합니다. */
+  accountAdmin?: AccountAdmin;
   /** 경로 표. 기본은 apiRoutes이며 테스트에서 역할 제한 경로 등을 검사할 때만 바꿉니다. */
-  routes?: Readonly<Record<string, ApiRoute>>;
+  routes?: readonly ApiRoute[];
 }
 
 const errorMessages: Record<ApiErrorCode, string> = {
   AUTH_INVALID: "로그인이 필요하거나 로그인 정보가 만료되었습니다. 다시 로그인해 주세요.",
   ACCOUNT_DISABLED: "사용할 수 없는 계정입니다. 관리자에게 계정 상태를 문의해 주세요.",
   FORBIDDEN: "이 기능을 사용할 권한이 없습니다.",
-  NOT_FOUND: "요청한 API를 찾을 수 없습니다.",
+  NOT_FOUND: "요청한 대상을 찾을 수 없습니다.",
   METHOD_NOT_ALLOWED: "허용되지 않는 요청 방식입니다.",
   ORIGIN_NOT_ALLOWED: "허용되지 않은 출처의 요청입니다.",
   CONFIG_INVALID: "서버 설정을 확인해야 합니다. 잠시 후 다시 시도해 주세요.",
   INTERNAL_ERROR: "일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+  VALIDATION_ERROR: "입력값을 확인해 주세요.",
+  VERSION_CONFLICT: "다른 변경이 먼저 반영되었습니다. 목록을 새로 고친 뒤 다시 시도해 주세요.",
+  LOGIN_ID_TAKEN: "이미 사용 중인 로그인 아이디입니다.",
+  ACCOUNT_PROVISIONING_INCOMPLETE: "계정 생성이 끝나지 않았습니다. 사용자 목록에서 '생성 이어서 하기' 또는 '생성 취소'를 선택해 주세요.",
+  AUTH_ACCOUNT_CONFLICT: "인증 서버에 같은 아이디의 다른 계정이 있어 연결하지 않았습니다. 운영 담당자에게 확인을 요청해 주세요.",
+  SELF_CHANGE_NOT_ALLOWED: "본인 계정의 상태·역할·비밀번호는 이 화면에서 바꿀 수 없습니다.",
+  INVALID_STATE: "현재 계정 상태에서는 할 수 없는 작업입니다. 목록을 새로 고친 뒤 확인해 주세요.",
+  PASSWORD_RESET_FAILED: "비밀번호 초기화 결과를 확인하지 못했습니다. 이전 비밀번호가 이미 바뀌었을 수 있으니 다시 초기화해 주세요.",
+  AUTH_ADMIN_FAILED: "인증 서버 처리에 실패했습니다. 계정 상태는 바뀌지 않았으니 잠시 후 다시 시도해 주세요.",
 };
+
+const maxBodyBytes = 16 * 1024;
 
 const allowedHeaders = "authorization, content-type, apikey, x-client-info, idempotency-key, if-match";
 
@@ -48,8 +64,8 @@ function json(body: unknown, status: number, requestId: string, extra: Record<st
   });
 }
 
-function errorBody(code: ApiErrorCode, requestId: string): ApiErrorResponse {
-  return { error: { code, message: errorMessages[code], requestId } };
+function errorBody(code: ApiErrorCode, requestId: string, fieldErrors?: Record<string, string>): ApiErrorResponse {
+  return { error: { code, message: errorMessages[code], requestId, ...(fieldErrors ? { fieldErrors } : {}) } };
 }
 
 // Edge Functions는 함수 이름(api)을 경로 앞에 붙여 전달하고, 게이트웨이 경로(/functions/v1)가 남는 경우도 있어 둘 다 받습니다.
@@ -58,27 +74,39 @@ function apiPath(url: URL): string | null {
   return path.startsWith("/api/v1/") ? path.slice("/api/v1".length) : null;
 }
 
-type RouteResult = { status: number; body: unknown };
-interface RouteContext {
+/** logDetail은 로그에만 남는 처리 결과 분류입니다(예: 인증 서버 동기화 실패). 비밀값·입력값 원문을 넣지 않습니다. */
+export type RouteResult = { status: number; body: unknown; logDetail?: string };
+export interface RouteServices {
+  accountAdmin?: AccountAdmin;
+}
+export interface RouteContext {
   config: ServerConfig;
   runtime: ApiRuntime;
   staffAuthConfigured: boolean;
+  requestId: string;
+  /** 경로 패턴의 :이름 부분(디코딩된 값). 형식 검사는 각 처리기가 합니다. */
+  params: Readonly<Record<string, string>>;
+  /** JSON 본문(16KB 이하, content-type application/json). 형식이 틀리면 VALIDATION_ERROR를 던집니다. */
+  readJson: () => Promise<unknown>;
+  services: RouteServices;
 }
 
 /**
  * 경로마다 접근 방식을 반드시 정합니다(함수 게이트웨이 JWT 검사를 끈 상태, verify_jwt = false).
  * - public: 인증 없이 응답하는 경로. 업무 데이터를 다루지 않으며 공개 허용 목록 테스트(app.test.ts)에 이름을 올려야 합니다.
  * - staff: 처리기 실행 전에 직원 인증을 통과해야 하고, 처리기는 인증된 직원(principal)을 받습니다. roles가 있으면 업무 DB 현재 역할로 제한합니다.
+ * path는 `/admin/users/:userId`처럼 :이름 부분을 둘 수 있습니다. 같은 경로에 요청 방식별로 경로를 따로 둡니다.
  * 공개 질문지 토큰(T07)·내부 작업(T10A) 경로는 해당 작업에서 접근 방식을 추가합니다.
  */
 export type ApiRoute =
-  | { name: string; method: string; access: "public"; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
-  | { name: string; method: string; access: "staff"; roles?: readonly StaffRole[]; handle: (context: RouteContext & { principal: StaffPrincipal }) => RouteResult | Promise<RouteResult> };
+  | { name: string; method: string; path: string; access: "public"; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
+  | { name: string; method: string; path: string; access: "staff"; roles?: readonly StaffRole[]; handle: (context: RouteContext & { principal: StaffPrincipal }) => RouteResult | Promise<RouteResult> };
 
-export const apiRoutes: Readonly<Record<string, ApiRoute>> = {
-  "/health": {
+export const apiRoutes: readonly ApiRoute[] = [
+  {
     name: "health",
     method: "GET",
+    path: "/health",
     access: "public",
     // 실제 연결 점검은 하지 않습니다(공개 경로에서 DB·인증 서버를 호출하지 않음). 직원 인증 구현이 주입되면 CONFIGURED,
     // 없으면 NOT_CONNECTED입니다. 파일은 T09 전까지 NOT_CONNECTED입니다.
@@ -93,18 +121,57 @@ export const apiRoutes: Readonly<Record<string, ApiRoute>> = {
       return { status: 200, body: { data } };
     },
   },
-  "/me": {
+  {
     name: "me",
     method: "GET",
+    path: "/me",
     access: "staff",
     handle: ({ principal }) => ({ status: 200, body: { data: toMeResponse(principal) } }),
   },
-};
+  ...adminUserRoutes,
+];
+
+/** 경로 패턴과 실제 경로를 맞춰 :이름 부분을 돌려줍니다. 맞지 않으면 null입니다. */
+export function matchRoutePath(pattern: string, path: string): Record<string, string> | null {
+  const expected = pattern.split("/");
+  const actual = path.split("/");
+  if (expected.length !== actual.length) return null;
+  const params: Record<string, string> = {};
+  for (let index = 0; index < expected.length; index += 1) {
+    const part = expected[index];
+    if (part.startsWith(":")) {
+      if (actual[index] === "") return null;
+      try {
+        params[part.slice(1)] = decodeURIComponent(actual[index]);
+      } catch {
+        return null;
+      }
+    } else if (part !== actual[index]) {
+      return null;
+    }
+  }
+  return params;
+}
+
+async function readJsonBody(request: Request): Promise<unknown> {
+  const invalid = (detail: string, message: string) => new RouteError(400, "VALIDATION_ERROR", { fieldErrors: { _body: message }, detail });
+  if (!/^application\/json(\s*;|$)/i.test(request.headers.get("content-type") ?? "")) throw invalid("body:content_type", "JSON 형식으로 보내야 합니다.");
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > maxBodyBytes) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > maxBodyBytes) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw invalid("body:invalid_json", "JSON 형식이 올바르지 않습니다.");
+  }
+}
 
 export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<Response> {
   const log = deps.log ?? (() => undefined);
   const newRequestId = deps.newRequestId ?? (() => crypto.randomUUID());
   const routes = deps.routes ?? apiRoutes;
+  const services: RouteServices = { accountAdmin: deps.accountAdmin };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.
   let config: ServerConfig | null = null;
   let configError: ConfigError | null = null;
@@ -119,7 +186,12 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
     const requestId = newRequestId();
     const url = new URL(request.url);
     const path = apiPath(url);
-    const route = path === null ? undefined : routes[path];
+    const candidates = path === null ? [] : routes.flatMap((item) => {
+      const params = matchRoutePath(item.path, path);
+      return params === null ? [] : [{ route: item, params }];
+    });
+    const matched = candidates.find((item) => item.route.method === request.method) ?? candidates[0];
+    const route = matched?.route;
     const routeName = route?.name ?? "unmatched";
     const respond = (status: number, body: unknown, headers: Record<string, string> = {}, code?: ApiErrorCode, detail?: string) => {
       log({ level: status >= 500 ? "error" : "info", requestId, method: request.method, route: routeName, status, code, detail });
@@ -147,13 +219,19 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
       return respond(500, errorBody("CONFIG_INVALID", requestId), cors, "CONFIG_INVALID", configError?.message);
     }
 
-    if (!route) return respond(404, errorBody("NOT_FOUND", requestId), cors, "NOT_FOUND");
-    if (request.method !== route.method) return respond(405, errorBody("METHOD_NOT_ALLOWED", requestId), { ...cors, allow: route.method }, "METHOD_NOT_ALLOWED");
-    const context: RouteContext = { config, runtime: deps.runtime, staffAuthConfigured: deps.staffAuthenticator !== undefined };
+    if (!route || !matched) return respond(404, errorBody("NOT_FOUND", requestId), cors, "NOT_FOUND");
+    if (request.method !== route.method) {
+      const allow = [...new Set(candidates.map((item) => item.route.method))].join(", ");
+      return respond(405, errorBody("METHOD_NOT_ALLOWED", requestId), { ...cors, allow }, "METHOD_NOT_ALLOWED");
+    }
+    const context: RouteContext = {
+      config, runtime: deps.runtime, staffAuthConfigured: deps.staffAuthenticator !== undefined, requestId, params: matched.params,
+      readJson: () => readJsonBody(request), services,
+    };
     try {
       if (route.access === "public") {
         const result = await route.handle(context);
-        return respond(result.status, result.body, cors);
+        return respond(result.status, result.body, cors, undefined, result.logDetail);
       }
       // 직원 경로: 인증을 통과하지 못하면 처리기를 실행하지 않습니다.
       if (!deps.staffAuthenticator) {
@@ -177,9 +255,12 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
         return respond(403, errorBody("FORBIDDEN", requestId), cors, "FORBIDDEN", `role:${auth.principal.role}`);
       }
       const result = await route.handle({ ...context, principal: auth.principal });
-      return respond(result.status, result.body, cors);
-    } catch {
-      return respond(500, errorBody("INTERNAL_ERROR", requestId), cors, "INTERNAL_ERROR");
+      return respond(result.status, result.body, cors, undefined, result.logDetail);
+    } catch (error) {
+      if (error instanceof RouteError) {
+        return respond(error.status, errorBody(error.code, requestId, error.fieldErrors), cors, error.code, error.detail);
+      }
+      return respond(500, errorBody("INTERNAL_ERROR", requestId), cors, "INTERNAL_ERROR", `handler:${error instanceof Error ? error.name : "unknown"}`);
     }
   };
 }

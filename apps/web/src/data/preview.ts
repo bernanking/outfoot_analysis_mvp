@@ -77,13 +77,6 @@ export const consultations: PreviewConsultation[] = [
   { id: "c-104-prev-1", patientId: "p-d", date: "2026-07-19", round: 1, types: ["NAIL"], status: "FINALIZED", questionnaire: "제출 완료", owner: "시술자 이", ownerId: "00000000-0000-4000-8000-000000000012", safety: "없음", link: "제출 완료", image: "선택 사진 없음", analysis: "미구성", result: "보류 종결 예시", visitRecord: closedVisitRecord },
 ];
 
-export const users = [
-  { id: "u-kim", name: "시술자 김", login: "practitioner.kim", role: "시술자", status: "활성", recent: "2026-09-23" },
-  { id: "u-lee", name: "시술자 이", login: "practitioner.lee", role: "시술자", status: "활성", recent: "2026-09-22" },
-  { id: "u-admin", name: "관리자 박", login: "admin.park", role: "관리자", status: "활성", recent: "2026-09-23" },
-  { id: "u-off", name: "시술자 최", login: "practitioner.choi", role: "시술자", status: "비활성", recent: "이력 없음" },
-];
-
 export const patientFor = (consultation: PreviewConsultation) => patients.find((patient) => patient.id === consultation.patientId)!;
 export const consultationFor = (id: unknown) => consultations.find((item) => item.id === id);
 export const patientById = (id: unknown) => patients.find((item) => item.id === id);

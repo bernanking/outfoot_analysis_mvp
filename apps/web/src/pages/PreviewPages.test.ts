@@ -8,6 +8,7 @@ import ConsultationsPage from "./ConsultationsPage.vue";
 import IntakePage from "./IntakePage.vue";
 import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
+import { installFakeAdminApi } from "../test/adminApi";
 import { signInForTest } from "../test/session";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
@@ -17,11 +18,14 @@ async function open(component: Parameters<typeof mount>[0], path: string, role: 
   const pinia = createPinia();
   setActivePinia(pinia);
   await signInForTest(pinia, role);
+  // 사용자 관리는 실제 API에 연결됐으므로(T03 후속) 관리자 화면 테스트는 가짜 관리자 API(합성 seed 직원)로 응답합니다.
+  if (role === "ADMIN") installFakeAdminApi();
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
   const wrapper = mount(component, { attachTo: document.body, global: { plugins: [pinia, router] } });
   mounted.push(wrapper);
+  await flushPromises();
   return { wrapper, router };
 }
 
@@ -62,7 +66,7 @@ describe("T04A preview review fixes", () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   });
 
-  it("applies administrator preview filters", async () => {
+  it("applies administrator user filters and preview record filters", async () => {
     const { wrapper, router } = await open(AdminPage, "/admin/users", "ADMIN");
     await wrapper.get("select").setValue("ADMIN");
     expect(wrapper.findAll("tbody tr")).toHaveLength(1);

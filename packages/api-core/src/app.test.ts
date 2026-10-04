@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { apiErrorResponseSchema, dataEnvelope, healthResponseSchema, meResponseSchema } from "@outfoot/contracts";
-import { apiRoutes, createApiHandler, type ApiDeps, type ApiLogEntry, type ApiRoute } from "./app.ts";
+import { apiRoutes, createApiHandler, matchRoutePath, type ApiDeps, type ApiLogEntry, type ApiRoute } from "./app.ts";
 import { ConfigError, loadServerConfig } from "./config.ts";
+import type { AccountAdmin } from "./modules/admin/accounts.ts";
 import { createStaffAuthenticator } from "./modules/auth/staffAuthenticator.ts";
 import type { StaffAuthenticator, StaffRecord } from "./ports.ts";
 
@@ -141,31 +142,126 @@ function staffAuth(records: Map<string, StaffRecord>) {
   });
 }
 const bearer = (value = token) => ({ authorization: `Bearer ${value}` });
-const staffRoutes = Object.entries(apiRoutes).filter(([, route]) => route.access !== "public");
+const staffRoutes = apiRoutes.filter((route) => route.access !== "public");
+const adminRoutes = apiRoutes.filter((route) => route.path.startsWith("/admin"));
+// 경로 패턴의 :이름 부분을 합성 UUID로 채운 실제 요청 경로
+const samplePath = (route: ApiRoute) => route.path.replace(/:[^/]+/g, "00000000-0000-4000-8000-0000000000ff");
+const countingRoutes = () => {
+  const counter = { handled: 0 };
+  const routes = apiRoutes.map((route) => ({ ...route, handle: (context: never) => { counter.handled += 1; return (route.handle as (c: never) => unknown)(context); } }) as ApiRoute);
+  return { counter, routes };
+};
+const jsonRequest = (route: ApiRoute, headers: Record<string, string>, body: unknown = { version: 1 }) => new Request(`http://localhost/api/v1${samplePath(route)}`, {
+  method: route.method,
+  headers: { origin: "http://127.0.0.1:5173", ...headers, ...(route.method === "GET" || route.method === "DELETE" ? {} : { "content-type": "application/json" }) },
+  body: route.method === "GET" || route.method === "DELETE" ? undefined : JSON.stringify(body),
+});
 
 describe("route access (verify_jwt = false)", () => {
   it("declares an access mode on every route and keeps the public list explicit", () => {
-    for (const route of Object.values(apiRoutes)) expect(["public", "staff"]).toContain(route.access);
+    for (const route of apiRoutes) expect(["public", "staff"]).toContain(route.access);
     // 공개 경로를 추가하려면 이 목록을 함께 바꿔야 합니다(업무 데이터를 다루는 경로는 공개로 두지 않음).
-    expect(Object.values(apiRoutes).filter((route) => route.access === "public").map((route) => route.name)).toEqual(["health"]);
-    expect(staffRoutes.map(([, route]) => route.name)).toContain("me");
+    expect(apiRoutes.filter((route) => route.access === "public").map((route) => route.name)).toEqual(["health"]);
+    expect(staffRoutes.map((route) => route.name)).toContain("me");
+    // 같은 경로·방식이 두 번 등록되지 않음
+    expect(new Set(apiRoutes.map((route) => `${route.method} ${route.path}`)).size).toBe(apiRoutes.length);
+  });
+
+  it("limits every /admin route to staff with the current ADMIN role", () => {
+    expect(adminRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
+      "DELETE /admin/users/:userId/provisioning", "GET /admin/users", "PATCH /admin/users/:userId", "POST /admin/users",
+      "POST /admin/users/:userId/password-reset", "POST /admin/users/:userId/provisioning",
+    ]);
+    for (const route of adminRoutes) {
+      expect(route.access).toBe("staff");
+      expect(route.access === "staff" ? route.roles : undefined).toEqual(["ADMIN"]);
+    }
   });
 
   it("rejects every staff route without a valid token before running its handler", async () => {
-    let handled = 0;
-    const routes = Object.fromEntries(Object.entries(apiRoutes).map(([path, route]) => [path, { ...route, handle: (context: never) => { handled += 1; return (route.handle as (c: never) => unknown)(context); } } as ApiRoute]));
+    const { counter, routes } = countingRoutes();
     const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, kim]])), routes });
-    for (const [path, route] of staffRoutes) {
+    for (const route of staffRoutes) {
       for (const headers of [{}, { authorization: "Basic abc" }, bearer("forged.token.value")]) {
-        const response = await handler(new Request(`http://localhost/api/v1${path}`, { method: route.method, headers: { origin: "http://127.0.0.1:5173", ...headers } }));
+        const response = await handler(jsonRequest(route, headers));
         expect(response.status).toBe(401);
         expect(response.headers.get("www-authenticate")).toBe("Bearer");
         expect(response.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5173");
         expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("AUTH_INVALID");
       }
     }
-    expect(handled).toBe(0);
+    expect(counter.handled).toBe(0);
     expect(JSON.stringify(logs)).not.toContain("forged.token.value");
+  });
+
+  it("refuses practitioners, inactive or pending users and inactive organizations on every admin route before its handler", async () => {
+    const records = new Map<string, StaffRecord>();
+    const { counter, routes } = countingRoutes();
+    const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(records), routes });
+    const cases: Array<[StaffRecord, number, string, string]> = [
+      [kim, 403, "FORBIDDEN", "role:PRACTITIONER"],
+      [{ ...kim, role: "ADMIN", status: "INACTIVE" }, 403, "ACCOUNT_DISABLED", "auth:USER_INACTIVE"],
+      [{ ...kim, role: "ADMIN", status: "PENDING" }, 403, "ACCOUNT_DISABLED", "auth:USER_PENDING"],
+      [{ ...kim, role: "ADMIN", organizationStatus: "INACTIVE" }, 403, "ACCOUNT_DISABLED", "auth:ORGANIZATION_INACTIVE"],
+    ];
+    for (const [record, status, code, detail] of cases) {
+      records.set(kimAuthId, record);
+      for (const route of adminRoutes) {
+        // 요청 본문의 기관 ID·역할은 권한 근거가 아님: 본문에 ADMIN·다른 기관을 넣어도 업무 DB 현재 값으로 거부
+        const response = await handler(jsonRequest(route, bearer(), { version: 1, role: "ADMIN", organizationId: "00000000-0000-4000-8000-0000000003f1" }));
+        expect(response.status).toBe(status);
+        expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe(code);
+        expect(logs.at(-1)?.detail).toBe(detail);
+      }
+    }
+    expect(counter.handled).toBe(0);
+  });
+
+  it("answers admin routes with CONFIG_INVALID only after authentication when account management is not configured", async () => {
+    const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, { ...kim, role: "ADMIN" }]])) });
+    for (const route of adminRoutes) {
+      const response = await handler(jsonRequest(route, bearer()));
+      expect(response.status).toBe(500);
+      expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("CONFIG_INVALID");
+      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: "계정관리 설정 없음" });
+    }
+    expect((await handler(jsonRequest(adminRoutes[0], {}))).status).toBe(401);
+  });
+
+  it("matches path parameters, answers unknown sub-paths with 404 and lists allowed methods on 405", async () => {
+    expect(matchRoutePath("/admin/users/:userId", "/admin/users/abc")).toEqual({ userId: "abc" });
+    expect(matchRoutePath("/admin/users/:userId", "/admin/users/")).toBeNull();
+    expect(matchRoutePath("/admin/users/:userId", "/admin/users/a/b")).toBeNull();
+    expect(matchRoutePath("/admin/users/:userId", "/admin/users/%E0%A4%A")).toBeNull();
+    const { handler } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, kim]])) });
+    expect((await handler(new Request("http://localhost/api/v1/admin/users/x/unknown", { headers: bearer() }))).status).toBe(404);
+    const wrong = await handler(new Request("http://localhost/api/v1/admin/users", { method: "PUT", headers: bearer() }));
+    expect(wrong.status).toBe(405);
+    expect(wrong.headers.get("allow")).toBe("GET, POST");
+  });
+
+  it("validates JSON bodies (type, size, syntax) after authentication without echoing them", async () => {
+    let received: unknown = null;
+    const accountAdmin = { create: async (_principal: unknown, body: unknown) => { received = body; throw new Error("stop"); } } as unknown as AccountAdmin;
+    const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, { ...kim, role: "ADMIN" }]])), accountAdmin });
+    const post = (body: string, type = "application/json") => handler(new Request("http://localhost/api/v1/admin/users", { method: "POST", headers: { ...bearer(), "content-type": type }, body }));
+    for (const [send, detail] of [
+      [() => post('{"loginId":"secret-like-input"', "application/json"), "body:invalid_json"],
+      [() => post('{"loginId":"a"}', "text/plain"), "body:content_type"],
+      [() => post(JSON.stringify({ loginId: "x".repeat(20_000) })), "body:too_large"],
+    ] as const) {
+      const response = await send();
+      expect(response.status).toBe(400);
+      const body = apiErrorResponseSchema.parse(await response.json());
+      expect(body.error.code).toBe("VALIDATION_ERROR");
+      expect(JSON.stringify(body)).not.toContain("secret-like-input");
+      expect(logs.at(-1)?.detail).toBe(detail);
+    }
+    expect(received).toBeNull();
+    const handled = await post(JSON.stringify({ loginId: "new.staff" }), "application/json; charset=utf-8");
+    expect(handled.status).toBe(500);
+    expect(received).toEqual({ loginId: "new.staff" });
+    expect(logs.at(-1)?.detail).toBe("handler:Error");
   });
 
   it("answers staff routes with CONFIG_INVALID when no authenticator is configured, and health says NOT_CONNECTED", async () => {
@@ -232,10 +328,10 @@ describe("GET /me", () => {
 describe("role-limited staff routes", () => {
   it("uses the current DB role, so a demoted admin is refused with FORBIDDEN on the same token", async () => {
     const records = new Map<string, StaffRecord>([[kimAuthId, { ...kim, role: "ADMIN" }]]);
-    const routes: Record<string, ApiRoute> = {
+    const routes: ApiRoute[] = [
       ...apiRoutes,
-      "/admin-probe": { name: "admin-probe", method: "GET", access: "staff", roles: ["ADMIN"], handle: () => ({ status: 200, body: { data: { ok: true } } }) },
-    };
+      { name: "admin-probe", method: "GET", path: "/admin-probe", access: "staff", roles: ["ADMIN"], handle: () => ({ status: 200, body: { data: { ok: true } } }) },
+    ];
     const { handler } = setup(validEnv, { staffAuthenticator: staffAuth(records), routes });
     const call = () => handler(new Request("http://localhost/api/v1/admin-probe", { headers: bearer() }));
     expect((await call()).status).toBe(200);

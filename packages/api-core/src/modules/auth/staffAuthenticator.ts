@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { loginIdSchema, meResponseSchema, staffRoleSchema, type MeResponse } from "@outfoot/contracts";
+import { accountStatusSchema, loginIdSchema, meResponseSchema, staffRoleSchema, type MeResponse } from "@outfoot/contracts";
 import type { AccessTokenVerifier, StaffAuthenticator, StaffDirectory, StaffPrincipal } from "../../ports.ts";
 import { readBearerToken } from "./accessToken.ts";
 
 // 직원 인증의 업무 규칙(T03). 토큰 검증 결과의 인증 사용자 ID로 업무 사용자를 찾고,
 // 요청마다 업무 DB의 현재 활성 상태·역할·기관을 확인합니다. JWT의 역할 클레임은 쓰지 않습니다.
 // - 토큰 없음·형식 오류·검증 실패·업무 사용자 미연결 → AUTH_INVALID(401)
-// - 업무 사용자 또는 기관 비활성 → ACCOUNT_DISABLED(403)
+// - 업무 사용자 또는 기관 비활성, 생성이 끝나지 않은 예약(PENDING) → ACCOUNT_DISABLED(403)
 // - 검증 키·DB 조회 자체의 실패는 예외로 올려 500으로 답합니다(로그아웃시키지 않음).
 
 // DB 구현이 돌려준 값도 비신뢰 입력으로 한 번 더 확인합니다. 형식이 어긋나면 예외(500)이며 인증 성공으로 처리하지 않습니다.
@@ -19,7 +19,7 @@ const staffRecordSchema = z.object({
   loginId: loginIdSchema,
   displayName: z.string().min(1),
   role: staffRoleSchema,
-  status: z.enum(["ACTIVE", "INACTIVE"]),
+  status: accountStatusSchema,
   passwordChangeRequired: z.boolean(),
 });
 
@@ -47,6 +47,7 @@ export function createStaffAuthenticator(deps: { verifier: AccessTokenVerifier; 
       if (!parsed.success || parsed.data.authUserId.toLowerCase() !== verified.authUserId) throw new StaffRecordInvalid();
       const record = parsed.data;
 
+      if (record.status === "PENDING") return { ok: false, code: "ACCOUNT_DISABLED", reason: "USER_PENDING" };
       if (record.status !== "ACTIVE") return { ok: false, code: "ACCOUNT_DISABLED", reason: "USER_INACTIVE" };
       if (record.organizationStatus !== "ACTIVE") return { ok: false, code: "ACCOUNT_DISABLED", reason: "ORGANIZATION_INACTIVE" };
 

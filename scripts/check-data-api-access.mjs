@@ -1,4 +1,4 @@
-// 로컬 Supabase의 Data API(PostgREST)로 업무 테이블을 직접 조회·변경할 수 없는지 확인합니다(AT-26 일부, T02).
+// 로컬 Supabase의 Data API(PostgREST)로 업무 테이블을 직접 조회·변경할 수 없는지 확인합니다(AT-26 일부, T02. T03 후속에서 감사 기록 테이블 추가).
 // 실행: npm run db:check-access  (로컬 Supabase가 실행 중이어야 함, 원격 환경에는 쓰지 않음)
 //
 // 판정(2xx가 아니라는 이유만으로 차단 성공으로 보지 않음):
@@ -82,7 +82,10 @@ async function main() {
   try { env = JSON.parse(status.stdout); } catch { console.error("검사 미완료: 상태 출력을 해석하지 못했습니다."); process.exit(2); }
   const apiUrl = env.API_URL;
   if (!apiUrl || !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(apiUrl)) { console.error("검사 미완료: 로컬 API 주소가 아닙니다(원격 검사 금지)."); process.exit(2); }
-  const tables = ["organizations", "app_users", "patients", "consultations", "consultation_concern_types"];
+  const tables = ["organizations", "app_users", "patients", "consultations", "consultation_concern_types", "audit_logs"];
+  // 수정 시도 본문: 테이블에 있는 열이어야 권한 검사까지 갑니다(없는 열은 형식 오류로 끝나 판정 불가).
+  const patchBody = { consultation_concern_types: { concern_type: "NAIL" }, audit_logs: { action: "USER_CREATED" } };
+  const rpcFunctions = ["set_updated_at", "app_users_check_status_transition"];
   const records = [];
   const notes = [];
   let setupComplete = false;
@@ -128,7 +131,7 @@ async function main() {
             const attempts = [
               ["조회", `/rest/v1/${table}?select=*&limit=1`, { headers }],
               ["추가", `/rest/v1/${table}`, { method: "POST", headers: { ...headers, prefer: "return=minimal" }, body: {} }],
-              ["수정", `/rest/v1/${table}?${keyFilter}`, { method: "PATCH", headers: { ...headers, prefer: "return=minimal" }, body: table === "consultation_concern_types" ? { concern_type: "NAIL" } : { updated_at: new Date().toISOString() } }],
+              ["수정", `/rest/v1/${table}?${keyFilter}`, { method: "PATCH", headers: { ...headers, prefer: "return=minimal" }, body: patchBody[table] ?? { updated_at: new Date().toISOString() } }],
               ["삭제", `/rest/v1/${table}?${keyFilter}`, { method: "DELETE", headers: { ...headers, prefer: "return=minimal" } }],
             ];
             for (const [action, path, options] of attempts) {
@@ -136,8 +139,10 @@ async function main() {
               records.push({ label, target: table, action, status: response.status, code: response.code, ...classifyTableResponse(roleKind, response) });
             }
           }
-          const rpc = await call(apiUrl, "/rest/v1/rpc/set_updated_at", { method: "POST", headers, body: {} });
-          records.push({ label, target: "rpc/set_updated_at", action: "실행", status: rpc.status, code: rpc.code, ...classifyRpcResponse(rpc) });
+          for (const name of rpcFunctions) {
+            const rpc = await call(apiUrl, `/rest/v1/rpc/${name}`, { method: "POST", headers, body: {} });
+            records.push({ label, target: `rpc/${name}`, action: "실행", status: rpc.status, code: rpc.code, ...classifyRpcResponse(rpc) });
+          }
         }
         setupComplete = !setupMissingForgedRole;
       }

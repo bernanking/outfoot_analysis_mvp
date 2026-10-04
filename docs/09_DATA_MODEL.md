@@ -7,7 +7,7 @@
 | 엔터티 | 주요 필드·관계 |
 | --- | --- |
 | Organization | 이름, 상태. MVP는 1개여도 모든 업무 데이터의 소유자 |
-| User | organizationId, authUserId(인증 사용자 ID, 유일), loginId, role, displayName, status, passwordChangeRequired. 비밀번호 해시는 두지 않음(Supabase Auth 관리) |
+| User | organizationId, authUserId(인증 사용자 ID, 유일), loginId, role, displayName, status(사용 중·사용 중지, T03 후속부터 생성 예약 `PENDING` 포함), passwordChangeRequired, authSyncRequired(인증 서버 로그인 차단 동기화 필요, T03 후속). 비밀번호 해시는 두지 않음(Supabase Auth 관리) |
 | Patient | organizationId, name, phoneEncrypted/phoneLookupHash, sex, birthYear, ageAtRegistration, version, deletedAt |
 | Consultation | patientId, practitionerId, sequence, status, finalDecision, version, deletedAt |
 | ConsultationConcernType | consultationId, concernType. `NAIL`, `PAIN_INSOLE` 복수 선택 관계 |
@@ -24,7 +24,7 @@
 | AiAnalysisRun | consultationId, mode, model, promptVersion, knowledgeVersion, inputSnapshotHash, status, rawOutput, parsedOutput |
 | FinalReportRevision | consultationId, sourceRunId, internalConclusion, patientSummary, revision, finalizedBy, finalizedAt |
 | Job | type, entityId, idempotencyKey(유일), inputVersion, status, attempt, maxAttempts, runAfter, lockedUntil, lockToken, dispatchState(`NOT_SENT`·`SENDING`·`RESPONSE_STORED`), dispatchedAt, retryOf, retryAcknowledgedBy, errorCode, providerRequestId |
-| AuditLog | organizationId, actorId, action, entityType, entityId, metadataRedacted, occurredAt |
+| AuditLog | organizationId, actorId, action, entityType, entityId, metadataRedacted, occurredAt. T03 후속에서 계정관리 작업만 `audit_logs`로 구현(아래), 나머지 대상·조회는 T16 |
 
 `questionnaire_definition`은 MVP에서 DB 편집 화면이 필요하지 않습니다. 코드 JSON 파일의 버전을 제출 스냅샷에 저장합니다.
 
@@ -92,8 +92,25 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 - `outfoot_api` 권한(T03 1단계): `public` 스키마 사용, `app_users`의 `id·organization_id·auth_user_id·login_id·display_name·role·status·password_change_required` 조회, `organizations`의 `id·name·status` 조회, 두 테이블의 `outfoot_api` 대상 조회 정책(`using (true)`)뿐입니다. 쓰기·다른 테이블·함수 실행 권한은 없습니다. 기관·역할·담당자 판단은 함수 코드(`packages/api-core`)가 하며, 정책은 "어떤 DB 역할이 읽을 수 있는가"만 정합니다. 이후 작업은 필요한 권한을 각자의 마이그레이션에서 엽니다.
 - 역할 전환 경로: `outfoot_api`의 구성원은 `postgres`뿐입니다. Data API 역할(anon·authenticated·service_role)과 PostgREST 연결 역할(authenticator)은 구성원이 아니어서, 로컬 서명 비밀로 `role: outfoot_api` JWT를 위조해도 Data API는 `403 42501 permission denied to set role`로 거부합니다(`npm run db:check-access`).
 - 로그인 아이디 형식 CHECK(`app_users_login_id_format`): 3~32자, `^[a-z0-9]+([._-][a-z0-9]+)*$`. 공용 계약 `loginIdSchema`와 같은 규칙(P24)이며 O13에서 바뀔 수 있습니다. 기존 합성 seed는 규칙을 만족합니다.
-- 업무 테이블의 `auth_user_id` 연결은 로컬에서는 준비 스크립트가, 운영에서는 T03 후속 단계의 관리자 계정 생성 API가 합니다. 이 스크립트는 연결할 때 `version`을 1 올립니다.
+- 업무 테이블의 `auth_user_id` 연결은 로컬 seed 직원 4명은 준비 스크립트가(연결할 때 `version` +1), 그 밖의 계정은 관리자 계정 생성 API(T03 후속, 아래)가 합니다. 준비 스크립트는 2026-10-03부터 seed 직원 ID 4개만 다루고 관리자 화면·API로 만든 계정과 생성 미완료 예약은 건드리지 않습니다.
 - 검사: `npm run db:test`(pgTAP 86개 = T02 55 + T03 31: 역할 속성·구성원, 실효 권한이 지정 열 조회뿐인지, 정책 범위, `outfoot_api`로 바꿔 조회 성공·허용하지 않은 열·다른 테이블·변경 거부, 로그인 아이디 형식), `npm run db:check-access`(Data API 126건 차단: 기존 105건 + 위조 `outfoot_api` JWT 21건).
+
+## 관리자 계정관리 데이터 (T03 후속, 2026-10-03)
+
+구현 제안 P28~P30입니다(고객 확정 아님). 마이그레이션 `20261003131200_t03_admin_accounts.sql`(기존 행 보존, 앞선 마이그레이션은 고치지 않음).
+
+| 변경 | 내용 |
+| --- | --- |
+| `app_users.status`에 `PENDING` | 계정 생성 예약(인증 서버 생성 결과를 확인하기 전). 로그인할 수 없고 업무 API는 `ACCOUNT_DISABLED`. `PENDING`이면 `auth_user_id`(미리 정한 인증 사용자 ID) 필수(CHECK `app_users_pending_has_auth_user`) |
+| 상태 전이 트리거 `app_users_status_transition` | 모든 DB 역할에 적용. `PENDING → ACTIVE`, `ACTIVE ↔ INACTIVE`만 허용(위반은 `23514`). 끝내지 않은 예약은 상태를 바꾸지 않고 삭제(생성 취소). 트리거 함수는 Data API 역할·서버 역할이 직접 실행할 수 없음 |
+| `app_users.auth_sync_required` | 업무 DB 상태를 인증 서버 로그인 차단(ban)에 아직 맞추지 못했다는 표시(기본 false). 상태 변경 트랜잭션에서 true, 차단·해제를 실제로 반영한 뒤 false. 이 마이그레이션 전에 비활성화된 계정(인증 사용자 연결됨, 로컬 seed `practitioner.choi`)은 ban을 한 적이 없어 true로 표시(행·버전은 그대로). 준비 스크립트도 비활성 seed 직원을 연결할 때 true로 둠 |
+| `audit_logs`(새 테이블) | 최소 감사 기록. `organization_id`, `actor_user_id`(기관과 복합 외래키로 같은 기관 직원만), `action`(계정관리 6종: 생성·사용 중지·다시 사용·역할 변경·비밀번호 초기화·생성 취소), `entity_type`(`APP_USER`), `entity_id`(외래키 없음: 취소한 예약 행은 삭제되므로), `metadata`(객체만, 이전·이후 상태·역할 요약. `password`·`temporaryPassword`·`token`·`accessToken`·`refreshToken`·`secret`·`apiKey` 키는 CHECK로 거부), `request_id`, `occurred_at`. RLS 켜짐·Data API 역할 권한 회수. 조회 화면·다른 감사 대상(로그인·환자·상담 등)은 T16 |
+
+- 원자성: 상태·역할 변경, 비밀번호 초기화 표시, 생성 활성화, 생성 취소는 각각 업무 DB 변경과 감사 기록을 한 트랜잭션으로 저장합니다. 인증 서버(Supabase Auth) 호출은 같은 트랜잭션이 아니므로 순서·실패 처리는 [보안 문서](13_SECURITY_OPERATIONS.md#직원-인증과-계정-상태)의 "계정관리 부분 실패와 재시도"를 따릅니다.
+- 동시성: 변경은 트랜잭션 안에서 요청자·대상 행을 한 문장으로 ID 순서대로 잠그고(`select … for update`) 요청자의 현재 기관·상태·역할을 다시 확인합니다. 같은 로그인 아이디 동시 생성은 `insert … on conflict (login_id) do nothing`과 전역 유일 인덱스로 하나만 예약됩니다. 화면에서 본 `version`과 다르면 `VERSION_CONFLICT`이며, 바꿀 값이 이미 같으면 버전과 관계없이 변경 없이 성공합니다(재시도·응답 유실 뒤 재전송).
+- 삭제: 사용한 적 있는 계정은 삭제하지 않고 사용 중지합니다(논리삭제 원칙). 예외로 `ACTIVE`가 된 적 없는 `PENDING` 예약 행만 생성 취소 때 물리 삭제합니다(서버 역할의 삭제 정책이 `PENDING` 행으로 제한).
+- `outfoot_api` 권한(T03 후속에서 추가, 1단계 권한 유지): `app_users` 조회 열에 `version·created_at·auth_sync_required` 추가, 추가는 `organization_id·auth_user_id·login_id·display_name·role·status·password_change_required` 열과 `PENDING` 행만(정책 `app_users_insert_pending_for_api`), 수정은 `role·status·password_change_required·version·auth_sync_required` 열만(기관·로그인 아이디·인증 사용자 ID는 바꿀 수 없음, 정책 `app_users_update_for_api`, 행 잠금도 이 권한), 삭제는 `PENDING` 행만(정책 `app_users_delete_pending_for_api`), `audit_logs`는 추가만(조회·수정·삭제 없음, 정책 `audit_logs_insert_for_api`). `organizations`는 여전히 조회만입니다.
+- 검사: `npm run db:test`(pgTAP 124개 = T02 55 + T03 1단계 권한 36(후속 단계 권한까지 반영해 갱신) + T03 후속 33: 상태값·예약 CHECK·상태 전이, 감사 기록 제약(기관 경계·작업 종류·metadata 형식·비밀값 키 거부), 서버 역할로 예약 추가·중복 예약 무시·잠금·활성화·버전 불일치 시 0행·사용한 계정 삭제 불가·예약 삭제·감사 추가만·감사 조회/수정/삭제 거부·기관 변경 거부), `npm run db:check-access`(Data API 156건 차단: 테이블 6개(`audit_logs` 포함) × 역할 6종 × 조회·추가·수정·삭제, RPC 2개 × 6). 마이그레이션은 로컬 DB에 `supabase migration up`으로 적용했고(초기화 없음, 기존 기관 1·직원 4·인증 사용자 4 보존), 같은 Postgres의 일회용 빈 데이터베이스에 마이그레이션 4개와 seed를 차례로 적용한 뒤 pgTAP 124개가 모두 통과하는 것을 확인하고 그 데이터베이스를 지웠습니다(임시 DB에는 Supabase와 같게 `extensions` 스키마 사용 권한만 줌).
 
 ## 개인정보
 

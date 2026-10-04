@@ -2,7 +2,7 @@
 
 업무 API는 Supabase Edge Function `api` 하나가 처리하며(D25·P18) 기준 주소는 `<SUPABASE_URL>/functions/v1/api/v1`입니다(웹 설정 `VITE_API_BASE_URL`). 아래 경로는 이 기준 주소 뒤에 붙습니다. JSON 응답은 `{ data, meta }`, 오류는 `{ error: { code, message, fieldErrors?, requestId } }` 형태이며 공용 Zod 계약(`packages/contracts`)으로 서버·웹이 함께 검증합니다. 목록은 cursor 또는 page 기반 중 하나로 초기 구현에서 통일합니다.
 
-현재 구현은 `GET /health`(T01A, 공개)와 `GET /me`(T03 1단계, 직원)입니다. 상태 확인은 직원 인증 구현이 주입되면 인증·DB를 `CONFIGURED`(설정됨, 실연결 점검 아님), 없으면 `NOT_CONNECTED`로 답하고 파일은 `NOT_CONNECTED`, AI는 `mock`/`disabled`입니다. 아래 표의 나머지 경로는 계획입니다.
+현재 구현은 `GET /health`(T01A, 공개), `GET /me`(T03 1단계, 직원), 관리자 계정관리 6개 경로(T03 후속, 관리자, 아래 "관리자 계정관리")입니다. 상태 확인은 직원 인증 구현이 주입되면 인증·DB를 `CONFIGURED`(설정됨, 실연결 점검 아님), 없으면 `NOT_CONNECTED`로 답하고 파일은 `NOT_CONNECTED`, AI는 `mock`/`disabled`입니다. 아래 표의 나머지 경로는 계획입니다.
 
 ### GET /me (T03 1단계 구현)
 
@@ -25,12 +25,32 @@
 
 `passwordChangeRequired`는 값만 전달하며 강제 변경 방식은 O13 전이라 화면에서 강제하지 않습니다.
 
+### 관리자 계정관리 (T03 후속 구현, 구현 제안 P28~P30)
+
+공용 계약: `packages/contracts`의 `adminUserPaths`·`adminUserSchema`·`adminUserListResponseSchema`·`adminUserCreateRequestSchema`·`adminUserUpdateRequestSchema`·`adminPasswordResetRequestSchema`·`adminUserMutationResponseSchema`·`adminUserCredentialResponseSchema`·`adminProvisioningCancelResponseSchema`. 서버 규칙: `packages/api-core/src/modules/admin`.
+
+- 권한: 모든 경로는 직원 인증 후 업무 DB 현재 역할 `ADMIN`만 처리합니다(경로 표 `roles: ["ADMIN"]`, 시술자 `403 FORBIDDEN`, 사용자·기관 비활성·생성 미완료 `403 ACCOUNT_DISABLED`). 변경 경로는 트랜잭션 안에서 요청자·대상 행을 잠근 뒤 요청자의 기관·사용 상태·ADMIN을 다시 확인합니다. 대상 기관은 요청자의 업무 DB 기관이며, 본문의 기관 ID·정의하지 않은 항목은 `400 VALIDATION_ERROR`로 거부합니다(JWT 역할 클레임·본문 역할은 권한 근거가 아님). 다른 기관 사용자·없는 ID·UUID가 아닌 ID는 `404 NOT_FOUND`입니다.
+- 응답의 사용자(`AdminUser`): `id`(업무 사용자 ID), `loginId`, `displayName`, `role`, `status`(`PENDING`·`ACTIVE`·`INACTIVE`), `passwordChangeRequired`, `authSyncRequired`, `version`, `createdAt`. 인증 사용자 ID 등 내부 식별자는 담지 않습니다. 최근 로그인 시각은 아직 제공하지 않습니다.
+- 임시 비밀번호(`temporaryPassword`)는 생성·초기화·생성 이어서 하기 응답에 한 번만 담기고 다시 조회할 수 없습니다. 서버는 저장·기록하지 않으며 응답은 `cache-control: no-store`입니다.
+
+| 메서드·경로 | 요청 본문 | 성공 응답 `data` | 주요 오류 |
+| --- | --- | --- | --- |
+| GET `/admin/users` | 없음 | `{ users: AdminUser[] }` 요청자 기관만(생성일·아이디 순) | 401·403 |
+| POST `/admin/users` | `{ loginId, displayName, role }` — `loginId`는 서버가 공용 규칙(P24)으로 정규화 후 검사, `displayName` 1~40자(앞뒤 공백 제거) | 201 `{ user, temporaryPassword }` | 400 `VALIDATION_ERROR`(`fieldErrors`), 409 `LOGIN_ID_TAKEN`(기관과 관계없이 전역 유일), 409 `ACCOUNT_PROVISIONING_INCOMPLETE`(같은 아이디의 끝나지 않은 예약), 409 `AUTH_ACCOUNT_CONFLICT`(인증 서버가 `email_exists`이고 예약 ID를 다시 조회해 사용자가 없을 때 = 다른 사용자가 이메일 보유 → 그 사용자를 연결·수정·삭제하지 않고 예약 취소. 예약 ID의 사용자가 이 예약이 만든 것이면 충돌이 아니라 복구해 201, 소유 확인 불가면 409이고 예약 유지), 502 `ACCOUNT_PROVISIONING_INCOMPLETE`(인증 서버 결과 불명 → `PENDING` 예약 남음) |
+| PATCH `/admin/users/:id` | `{ version, status }` 또는 `{ version, role }`(둘 중 하나만, `status`는 `ACTIVE`·`INACTIVE`) | `{ user, changed, authSync }` — `authSync`: `APPLIED`(현재 업무 DB 상태에 맞춰 인증 서버 로그인 차단·해제 반영), `FAILED`(업무 DB는 저장, 인증 서버 반영 여부 미확인: 요청 전 실패이거나 적용 뒤 응답 유실일 수 있음 → `user.authSyncRequired=true`. 이때 `user`는 이 요청이 저장한 값이며 동기화 실패 때 최신 상태를 다시 읽지 않으므로, 그사이 다른 관리자의 변경이 있었다면 과거 값임. 클라이언트는 이 값을 현재 상태로 쓰지 말고 `GET /admin/users`로 다시 확인), `NOT_REQUIRED`(역할 변경·이미 맞춰짐). 동기화는 커밋 뒤 행을 다시 잠그고 그때의 현재 상태로 하므로, 그사이 다른 관리자가 바꿨다면 응답 `user.status`가 요청값과 다를 수 있습니다(화면은 응답 상태로 안내). 이미 같은 값이면 `changed=false`(버전 무관, 감사 기록 없음)이고 상태 요청이면 남은 동기화만 다시 함 | 400, 404, 409 `VERSION_CONFLICT`, 409 `SELF_CHANGE_NOT_ALLOWED`(본인), 409 `INVALID_STATE`(`PENDING` 대상) |
+| POST `/admin/users/:id/password-reset` | `{ version }` | `{ user, temporaryPassword }` — `passwordChangeRequired=true`, `version` +1 | 409 `VERSION_CONFLICT`(두 번 누름·동시 초기화는 하나만 성공), 409 `SELF_CHANGE_NOT_ALLOWED`, 409 `INVALID_STATE`(`PENDING`·인증 미연결), 502 `PASSWORD_RESET_FAILED`(결과 불명: 이전 비밀번호가 바뀌었을 수 있고 새 값은 누구에게도 전달되지 않음 → 다시 초기화) |
+| POST `/admin/users/:id/provisioning` | 없음 | `{ user, temporaryPassword }` — 예약한 인증 사용자 ID로 확인해 있으면(이 예약이 만든 것: 이메일·`app_metadata.outfoot_app_user_id` 일치) 새 임시 비밀번호 설정, 없으면 생성 후 `ACTIVE`. 생성이 `email_exists`면 예약 ID를 다시 조회해 위와 같이 판단(조회 사이에 이전 생성 요청이 늦게 끝난 경우 복구) | 409 `INVALID_STATE`(예약 아님), 409 `AUTH_ACCOUNT_CONFLICT`, 502 `ACCOUNT_PROVISIONING_INCOMPLETE` |
+| DELETE `/admin/users/:id/provisioning` | 없음 | `{ id, cancelled: true }` — 이 예약이 만든 인증 사용자만 지우고 예약 행 삭제 | 409 `INVALID_STATE`(사용한 계정은 취소 불가, 사용 중지로 처리), 409 `AUTH_ACCOUNT_CONFLICT`, 502 `AUTH_ADMIN_FAILED`(예약 그대로) |
+
+- 중복 제출·재시도: 생성은 로그인 아이디 전역 유일로 한 건만 만들어집니다. 응답을 받지 못한 생성을 같은 아이디로 다시 보내면 409이며(중복 계정 없음), 임시 비밀번호는 전달되지 않았으므로 목록에서 확인한 뒤 비밀번호 초기화로 새로 발급합니다. 상태·역할 변경은 같은 요청을 다시 보내도 안전합니다(같은 값이면 변경 없음). 비밀번호 초기화는 `version`으로 한 번만 성공합니다. 별도 `Idempotency-Key`는 쓰지 않습니다(임시 비밀번호를 재전송용으로 보관하지 않기 위해).
+- 웹 연결: `apps/web/src/services/adminUsers.ts` → `/admin/users` 화면(`components/admin/AdminUsersPanel.vue`). 상담 기록·감사 기록 화면은 아직 합성 예시입니다(T16). 화면은 각 요청의 결과 안내를 요청 대상 계정에 연결합니다(그 계정 창이 열려 있을 때만 창에, 아니면 대상 이름과 함께 페이지에). `FAILED` 뒤 다시 읽은 `GET /admin/users`에 대상이 없으면 조회 실패와 구분해 페이지에 안내하고, 목록 조회 오류 안내는 다음 조회 성공 때 지웁니다.
+
 ## 인증과 호출 경로
 
 - 직원 경로: 브라우저가 Supabase Auth로 로그인해 받은 접근 토큰을 `Authorization: Bearer`로 보냅니다. 함수는 비대칭 서명(ES256·RS256)을 JWKS 공개키로 검증하고 만료·발급자·대상(`authenticated`)·`sub`를 확인한 뒤(P25) `authUserId`로 업무 사용자를 조회해 현재 활성·역할·기관을 확인합니다(JWT 역할 클레임을 쓰지 않음). 미매핑은 `AUTH_INVALID`(401), 사용자·기관 비활성은 `ACCOUNT_DISABLED`(403), 경로에 필요한 역할이 아니면 `FORBIDDEN`(403).
 - 공개 질문지 경로(`/public/...`): 직원 토큰을 받지 않고 질문지 토큰의 해시로 상담을 찾습니다. 그 상담의 질문지·허용된 사진 업로드만 다룹니다. 토큰을 경로·헤더·본문 중 어디로 보낼지는 플랫폼 로그 기록 여부를 검증한 뒤 T07에서 확정합니다([보안](13_SECURITY_OPERATIONS.md#공개-질문지-링크)). 표의 `:token` 경로는 현재 초안입니다.
 - 내부 작업 경로(`/internal/jobs/run`): pg_cron이 호출하며 함수 비밀값으로 만든 전용 키를 확인합니다. 브라우저 출처를 받지 않습니다(T10A).
-- 함수 게이트웨이의 JWT 검사는 끄고(`verify_jwt = false`) 위 세 가지를 경로별로 검사합니다. 검사 없는 경로를 추가하지 않습니다. `packages/api-core`의 경로 표(`apiRoutes`)는 경로마다 접근 방식(`public`·`staff`, 이후 질문지 토큰·내부 작업)을 반드시 정하고, 테스트가 공개 경로 목록이 `health` 하나인지와 모든 직원 경로가 토큰 없이·무효 토큰으로 처리기 실행 전에 401이 되는지 확인합니다.
+- 함수 게이트웨이의 JWT 검사는 끄고(`verify_jwt = false`) 위 세 가지를 경로별로 검사합니다. 검사 없는 경로를 추가하지 않습니다. `packages/api-core`의 경로 표(`apiRoutes`)는 경로마다 접근 방식(`public`·`staff`, 이후 질문지 토큰·내부 작업)을 반드시 정하고, 테스트가 공개 경로 목록이 `health` 하나인지, 모든 직원 경로가 토큰 없이·무효 토큰으로 처리기 실행 전에 401이 되는지, `/admin`으로 시작하는 경로가 모두 ADMIN 전용이며 시술자·비활성·생성 미완료 사용자·비활성 기관 요청에서 처리기가 실행되지 않는지(본문에 ADMIN 역할·다른 기관 ID를 넣어도) 확인합니다.
 - 브라우저 요청은 함수 비밀값 `ALLOWED_ORIGINS`에 등록한 출처만 받습니다(CORS).
 
 ## 주요 엔드포인트
@@ -59,7 +79,7 @@
 | GET `/ai-analyses/:id` | 상태·원본·구조화 결과 | 직원 |
 | POST `/consultations/:id/final-reports` | 최종본 확정·개정 | 담당 시술자, 관리자 여부 보류 |
 | GET `/consultations/:id/print-view` | 확정 고객안내 | 직원 |
-| GET·POST·PATCH `/admin/users` | 계정관리. 생성·비활성화·비밀번호 초기화는 함수가 관리자 권한을 확인한 뒤 Supabase Admin API 호출 | 관리자 |
+| GET·POST `/admin/users`, PATCH `/admin/users/:id`, POST `/admin/users/:id/password-reset`, POST·DELETE `/admin/users/:id/provisioning` | 계정관리. 함수가 업무 DB로 관리자 권한을 확인한 뒤 Supabase Auth Admin API 호출(위 "관리자 계정관리") | 관리자(구현됨, T03 후속) |
 | POST `/internal/jobs/run` | 작업 선점·실행·회수 1회 | 내부(pg_cron) |
 
 ## 동시성·중복 방지
@@ -89,6 +109,6 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 
 ## 오류코드 예시
 
-`AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`, `ORIGIN_NOT_ALLOWED`, `METHOD_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, `NOT_FOUND`, `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LINK_EXPIRED`, `LINK_REVOKED`, `ALREADY_SUBMITTED`, `MEDIA_TOO_LARGE`, `MEDIA_INVALID`, `ANALYSIS_NOT_CONFIGURED`, `ANALYSIS_INPUT_INCOMPLETE`, `ANALYSIS_FAILED`, `AI_OUTPUT_INVALID`, `AI_OUTCOME_UNKNOWN`, `RESULT_STALE`, `RATE_LIMITED`. 현재 계약에 구현된 코드는 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`(T03 1단계), `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`입니다. `FORBIDDEN`은 역할 제한 경로 구조로 구현·단위 테스트했고, 실제로 쓰는 관리자 경로는 T03 후속 단계에서 추가합니다.
+`AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`, `ORIGIN_NOT_ALLOWED`, `METHOD_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, `NOT_FOUND`, `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LINK_EXPIRED`, `LINK_REVOKED`, `ALREADY_SUBMITTED`, `MEDIA_TOO_LARGE`, `MEDIA_INVALID`, `ANALYSIS_NOT_CONFIGURED`, `ANALYSIS_INPUT_INCOMPLETE`, `ANALYSIS_FAILED`, `AI_OUTPUT_INVALID`, `AI_OUTCOME_UNKNOWN`, `RESULT_STALE`, `RATE_LIMITED`. 현재 계약에 구현된 코드는 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`(T03 1단계), `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, 그리고 계정관리용 `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LOGIN_ID_TAKEN`, `ACCOUNT_PROVISIONING_INCOMPLETE`, `AUTH_ACCOUNT_CONFLICT`, `SELF_CHANGE_NOT_ALLOWED`, `INVALID_STATE`, `PASSWORD_RESET_FAILED`, `AUTH_ADMIN_FAILED`(T03 후속)입니다. `VALIDATION_ERROR`는 입력값 원문 없이 항목별 안내(`fieldErrors`)를 담습니다. `FORBIDDEN`은 실제 관리자 경로(계정관리)에서 쓰입니다. 경로 표는 경로마다 `path`(`:이름` 부분 허용)·`method`를 두며, 같은 경로의 다른 방식은 `405`와 `Allow`로 답합니다.
 
 모든 오류 메시지는 개인정보·내부 프롬프트·공급자 키·스택트레이스를 노출하지 않습니다. 실제 OpenAPI 파일은 `packages/contracts/openapi.yaml`에서 관리합니다.

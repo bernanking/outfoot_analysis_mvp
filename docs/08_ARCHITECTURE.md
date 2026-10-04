@@ -42,7 +42,7 @@ flowchart LR
 | `apps/web` | 화면·라우터·스토어, `services/`(설정·HTTP·기능별 서비스) | `@outfoot/contracts`, Vue·PrimeVue, Supabase SDK(`services/` 안에서만, T03) | `@outfoot/api-core`, 함수 코드(패키지명·상대경로, 정적·재수출·일반 문자열·표현식 없는 템플릿 동적 import), 서버 비밀값 |
 | `packages/contracts` | Zod 계약·enum, 응답 형식 | `zod` | 플랫폼 SDK |
 | `packages/api-core` | 라우팅(경로별 접근 방식), 설정 검증, 업무 규칙(상태 전이·입력 검증·확정 조건, 직원 인증 판단), 플랫폼 경계 타입(`ports.ts`) | `@outfoot/contracts`, `zod`, `jose`(T03, Web Crypto·fetch만 쓰는 런타임 중립 JWT 라이브러리), 웹 표준 API | Supabase SDK, Node 내장 모듈(접두사 유무 무관), `npm:`·`jsr:`·URL import, 실행환경 진입점(`supabase/functions`) 상대경로 import, 동적 import, `Deno`·`process`·`EdgeRuntime`·`Bun`·`Buffer`·`require`·`__dirname` 등 플랫폼·Node 전용 전역과 `globalThis`·`self`·`window`·`global` 경유 접근 (ESLint로 차단, 재수출 포함, `scripts/eslint-boundaries.test.mjs`로 허용·차단 사례 확인). 전역 객체 접근은 로컬 규칙 `outfoot/no-platform-global-access`가 확인합니다: 타입 단언을 두 겹까지 벗긴 식별자의 실제 값 참조를 파서의 참조 해석(`reference.resolved`)으로 확인해, 코드 안의 값 선언(지역 매개변수·변수·import·바깥 함수 값)으로 해석되지 않는 실제 전역일 때만 점 표기의 속성 이름과 대괄호 안 문자열 리터럴을 검사합니다. 매개변수 기본값은 함수 본문의 같은 이름 선언을 가리키지 않으므로 전역으로 검사하고, `type`·`interface` 같은 타입 전용 선언은 런타임 전역을 가리지 않습니다. 같은 이름의 지역 객체(예: 매개변수 `window`)와 일반 객체의 `process` 같은 속성은 허용합니다. 린트는 흔한 유입 경로를 막는 장치이며 별칭 변수, 계산된 속성명(`globalThis[name]`, 대괄호 안 템플릿 문자열 포함), 세 겹 이상 단언, 웹의 문자열 조합·표현식이 든 동적 import 경로까지 증명하지 않음 |
-| `supabase/functions/api` | 실행환경 연동: 환경변수 읽기, 로그, DB 연결(`database.ts`: `postgres` 패키지, `withApiRole`), 토큰 검증 키 주소·발급자 설정(T03), 저장소 구현(후속) | `@outfoot/api-core`, Deno·`npm:` | 업무 규칙 재구현 |
+| `supabase/functions/api` | 실행환경 연동: 환경변수 읽기, 로그, DB 연결(`database.ts`: `postgres` 패키지, `withApiRole`, 직원 조회·계정관리 쿼리), 토큰 검증 키 주소·발급자 설정(T03), Supabase Auth Admin API 호출(`authAdmin.ts`, T03 후속, 표준 fetch), 저장소 구현(후속) | `@outfoot/api-core`, Deno·`npm:` | 업무 규칙 재구현 |
 | `supabase/migrations` | 테이블·인덱스·DB 함수·RLS·권한(GRANT) | SQL | 대시보드 수동 변경만으로 끝내기 |
 
 - 함수는 `deno.json` import map으로 `@outfoot/api-core`·`@outfoot/contracts`를 상대 경로로 읽고 `zod`(`npm:zod@4.6.5`), `jose`(`npm:jose@6.2.12`), `postgres`(`npm:postgres@3.4.9`)를 고정합니다. 루트 lockfile의 해석 버전과 같게 맞춥니다. Deno lockfile은 끕니다(루트 npm lockfile 하나 원칙, Edge Runtime의 Deno 버전 차이).
@@ -100,8 +100,8 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 - `ai-analysis`: 지식 버전·요청 스냅샷·구조화 출력·오래됨 처리
 - `jobs`: 작업 선점·회수·재시도
 - `reports`: 최종본과 고객 안내 인쇄 데이터
-- `users`: 관리자 계정관리
-- `audit`: 중요 변경 기록
+- `users`: 관리자 계정관리. **T03 후속 구현(모듈 폴더 `admin`)**: 업무 규칙 `accounts.ts`(트랜잭션 안 요청자 재확인·본인 변경 금지·예약→생성→활성화·ban 동기화·부분 실패 처리), 경로 `routes.ts`(모두 ADMIN), 임시 비밀번호 `temporaryPassword.ts`. DB·인증 서버 연산은 `ports.ts`의 `AccountStore`·`AccountTransaction`·`AuthAdmin` 경계로만 의존
+- `audit`: 중요 변경 기록(T03 후속에서 계정관리 작업만 `AccountTransaction.appendAudit`으로 기록, 조회·다른 대상은 T16)
 
 ## 환경
 

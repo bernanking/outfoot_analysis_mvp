@@ -1,8 +1,9 @@
--- T03 1단계 검사(pgTAP): 서버 전용 DB 역할 outfoot_api와 직원 인증 조회 권한, 로그인 아이디 형식.
+-- T03 검사(pgTAP): 서버 전용 DB 역할 outfoot_api와 직원 인증 조회 권한, 로그인 아이디 형식.
+-- T03 후속 단계(계정관리 마이그레이션)에서 열린 권한까지 포함한 현재 상태를 확인합니다. 계정관리 동작 자체는 t03_admin_accounts.test.sql.
 -- 실행: npm run db:test (로컬 Supabase 필요). 모든 변경은 트랜잭션 안에서 하고 마지막에 되돌립니다. 합성 값만 씁니다.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(36);
 
 -- 역할 속성: 로그인 불가, 특권 없음
 select has_role('outfoot_api', '서버 전용 역할 outfoot_api 있음');
@@ -21,25 +22,36 @@ select is((select array_agg(distinct r.rolname::text) from pg_auth_members m joi
 select is((select count(*)::int from pg_auth_members m where m.member = 'outfoot_api'::regrole),
   0, 'outfoot_api는 다른 역할의 권한을 받지 않음');
 
--- 실효 권한: 조회 대상 열만, 변경 권한 없음
+-- 실효 권한: 1단계 조회 열 + 후속 단계 계정관리 열만(테이블 단위는 app_users 삭제뿐, 정책이 PENDING 행으로 제한)
 create temporary table t03_api_probe on commit drop as
   select c.oid as relid, c.relname
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
   where n.nspname = 'public' and c.relkind in ('r', 'p', 'v', 'm', 'f');
 select is((select count(*)::int from t03_api_probe
-    where has_table_privilege('outfoot_api', relid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')),
-  0, 'outfoot_api 테이블 단위 권한 없음(열 단위 조회만)');
-select is((select count(*)::int from t03_api_probe
-    where has_any_column_privilege('outfoot_api', relid, 'INSERT, UPDATE, REFERENCES')),
-  0, 'outfoot_api 열 추가·수정·참조 권한 없음');
+    where has_table_privilege('outfoot_api', relid, 'SELECT, INSERT, UPDATE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')),
+  0, 'outfoot_api 테이블 단위 조회·추가·수정·비우기·참조·트리거 권한 없음(열 단위만)');
+select is((select array_agg(relname::text order by relname) from t03_api_probe where has_table_privilege('outfoot_api', relid, 'DELETE')),
+  array['app_users'], '테이블 단위 삭제 권한은 app_users뿐(정책이 PENDING 예약 행으로 제한)');
+select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'INSERT')),
+  array['app_users', 'audit_logs'], '추가 가능한 테이블은 app_users(예약)·audit_logs뿐');
+select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'UPDATE')),
+  array['app_users'], '수정 가능한 테이블은 app_users뿐');
+select is((select count(*)::int from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'REFERENCES')),
+  0, 'outfoot_api 참조 권한 없음');
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'SELECT')),
   array['app_users', 'organizations'], '조회 가능한 테이블은 app_users·organizations뿐');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.app_users'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.app_users'::regclass, a.attnum, 'SELECT')),
-  array['auth_user_id', 'display_name', 'id', 'login_id', 'organization_id', 'password_change_required', 'role', 'status'],
-  'app_users 조회 열은 인증에 필요한 8개뿐');
+  array['auth_sync_required', 'auth_user_id', 'created_at', 'display_name', 'id', 'login_id', 'organization_id', 'password_change_required', 'role', 'status', 'version'],
+  'app_users 조회 열은 인증 8개 + 계정관리 3개(version·created_at·auth_sync_required)뿐');
+select is(
+  (select array_agg(a.attname::text order by a.attname) from pg_attribute a
+   where a.attrelid = 'public.app_users'::regclass and a.attnum > 0 and not a.attisdropped
+     and has_column_privilege('outfoot_api', 'public.app_users'::regclass, a.attnum, 'UPDATE')),
+  array['auth_sync_required', 'password_change_required', 'role', 'status', 'version'],
+  'app_users 수정 열은 상태·역할·비밀번호 변경 필요·버전·동기화 표시뿐(기관·아이디·인증 사용자 ID 제외)');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.organizations'::regclass and a.attnum > 0 and not a.attisdropped
@@ -49,11 +61,11 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
     where n.nspname = 'public' and has_function_privilege('outfoot_api', p.oid, 'execute')),
   0, 'outfoot_api는 public 함수 실행 불가');
 
--- 정책: outfoot_api 대상 조회 정책 두 개만
-select is((select count(*)::int from pg_policies where schemaname = 'public'), 2, 'public 정책 2개');
-select is((select count(*)::int from pg_policies where schemaname = 'public' and roles = array['outfoot_api']::name[] and cmd = 'SELECT'
-    and tablename in ('app_users', 'organizations')),
-  2, '정책은 outfoot_api의 app_users·organizations 조회뿐');
+-- 정책: 모두 outfoot_api 대상. 조회 2개(1단계) + 계정관리 4개(후속 단계)
+select is((select count(*)::int from pg_policies where schemaname = 'public'), 6, 'public 정책 6개');
+select is((select array_agg(tablename || ':' || cmd order by tablename, cmd) from pg_policies where schemaname = 'public' and roles = array['outfoot_api']::name[]),
+  array['app_users:DELETE', 'app_users:INSERT', 'app_users:SELECT', 'app_users:UPDATE', 'audit_logs:INSERT', 'organizations:SELECT'],
+  '정책은 outfoot_api의 조회(app_users·organizations)·예약 추가·수정·예약 삭제·감사 추가뿐');
 
 -- 검사용 합성 데이터(되돌림): 다른 기관과 직원, 인증 사용자 ID 연결
 insert into public.organizations (id, name, status) values ('00000000-0000-4000-8000-0000000003f1', 'T03 합성 기관 2', 'INACTIVE');
@@ -73,13 +85,14 @@ select is(
   (select o.status from public.app_users u join public.organizations o on o.id = u.organization_id
    where u.auth_user_id = '00000000-0000-4000-8000-0000000003b2'),
   'INACTIVE'::text, '기관 비활성 상태도 조회(판단은 서버 코드)');
-select throws_ok('select version from public.app_users limit 1', '42501', null, '허용하지 않은 열(version) 조회 거부');
+select throws_ok('select updated_at from public.app_users limit 1', '42501', null, '허용하지 않은 열(updated_at) 조회 거부');
 select throws_ok('select count(*) from public.patients', '42501', null, '환자 테이블 조회 거부');
 select throws_ok('select count(*) from public.consultations', '42501', null, '상담 테이블 조회 거부');
-select throws_ok($$update public.app_users set role = 'ADMIN' where id = '00000000-0000-4000-8000-0000000003a1'$$, '42501', null, '역할 변경 거부');
-select throws_ok($$update public.app_users set status = 'ACTIVE'$$, '42501', null, '상태 변경 거부');
+select throws_ok($$update public.app_users set organization_id = '00000000-0000-4000-8000-0000000003f1' where id = '00000000-0000-4000-8000-0000000003a1'$$, '42501', null, '기관 변경 거부');
+select throws_ok($$update public.app_users set login_id = 't03.probe.renamed' where id = '00000000-0000-4000-8000-0000000003a1'$$, '42501', null, '로그인 아이디 변경 거부');
+select throws_ok($$update public.app_users set auth_user_id = null where id = '00000000-0000-4000-8000-0000000003a1'$$, '42501', null, '인증 사용자 연결 변경 거부');
 select throws_ok($$insert into public.app_users (organization_id, login_id, display_name, role) values ('00000000-0000-4000-8000-000000000001', 't03.probe.new', '합성', 'ADMIN')$$,
-  '42501', null, '직원 추가 거부');
+  '42501', null, 'PENDING이 아닌 직원 추가 거부(정책)');
 select throws_ok($$delete from public.organizations$$, '42501', null, '기관 삭제 거부');
 reset role;
 

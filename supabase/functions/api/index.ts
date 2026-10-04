@@ -1,8 +1,12 @@
 // Supabase Edge Functions(Deno) 진입점입니다. 실행환경 연동(환경변수 읽기, 로그 출력, DB 연결, 토큰 검증 키 주소)은
 // 이 폴더에만 두고, 요청 처리와 업무 규칙(직원 인증 판단 포함)은 런타임 중립 패키지 @outfoot/api-core에 둡니다.
 // 함수 게이트웨이의 JWT 검사는 끄고(config.toml verify_jwt = false) 직원 인증·공개 질문지 토큰을 api-core 경로별로 검사합니다(T03·T07).
-import { createApiHandler, createJwtAccessTokenVerifier, createStaffAuthenticator, remoteJwks, type StaffAuthenticator } from "@outfoot/api-core";
-import { createDatabase, createPostgresStaffDirectory } from "./database.ts";
+import {
+  createAccountAdmin, createApiHandler, createJwtAccessTokenVerifier, createStaffAuthenticator, remoteJwks, type AccountAdmin, type StaffAuthenticator,
+} from "@outfoot/api-core";
+import { authEmailDomainSchema } from "@outfoot/contracts";
+import { createSupabaseAuthAdmin } from "./authAdmin.ts";
+import { createDatabase, createPostgresAccountStore, createPostgresStaffDirectory } from "./database.ts";
 
 const readEnv = (name: string) => Deno.env.get(name);
 const log = (entry: unknown) => console.log(JSON.stringify(entry));
@@ -16,6 +20,10 @@ const isHttpUrl = (value: string) => {
   }
 };
 const isPostgresUrl = (value: string) => /^postgres(ql)?:\/\//.test(value);
+
+// DB 연결은 함수 인스턴스마다 하나만 만들고 직원 인증과 계정관리가 함께 씁니다(연결 수 제한).
+let database: ReturnType<typeof createDatabase> | undefined;
+const sharedDatabase = (url: string) => (database ??= createDatabase(url));
 
 // 직원 인증 설정. SUPABASE_URL·SUPABASE_DB_URL은 Supabase가 자동 주입하고, AUTH_JWT_ISSUER는 함수 비밀값으로 넣습니다
 // (로컬 supabase/functions/.env, 원격 supabase secrets). 함수 안에서 보는 SUPABASE_URL(로컬은 내부 주소)과 토큰의 iss(공개 주소)가
@@ -35,7 +43,32 @@ function buildStaffAuthenticator(): StaffAuthenticator | undefined {
   const jwksUrl = new URL("auth/v1/.well-known/jwks.json", `${values.SUPABASE_URL!.replace(/\/+$/, "")}/`);
   return createStaffAuthenticator({
     verifier: createJwtAccessTokenVerifier({ keys: remoteJwks(jwksUrl), issuer: values.AUTH_JWT_ISSUER!.replace(/\/+$/, ""), audience: "authenticated" }),
-    directory: createPostgresStaffDirectory(createDatabase(values.SUPABASE_DB_URL!)),
+    directory: createPostgresStaffDirectory(sharedDatabase(values.SUPABASE_DB_URL!)),
+  });
+}
+
+// 관리자 계정관리 설정(T03 후속). SUPABASE_SERVICE_ROLE_KEY는 Supabase가 함수에 자동 주입하는 서버 전용 키로, Auth Admin API 호출에만 쓰고
+// 웹·응답·로그에 내보내지 않습니다. AUTH_EMAIL_DOMAIN은 로그인 아이디 → 내부 인증 이메일 도메인(웹 VITE_AUTH_EMAIL_DOMAIN과 같은 값)으로
+// 함수 비밀값에 넣습니다. 누락·형식 오류면 변수 이름만 로그에 남기고 계정관리 경로는 인증·권한 검사 뒤 CONFIG_INVALID로 답합니다(/me는 영향 없음).
+function buildAccountAdmin(): AccountAdmin | undefined {
+  const values = {
+    SUPABASE_URL: readEnv("SUPABASE_URL")?.trim(), SUPABASE_DB_URL: readEnv("SUPABASE_DB_URL")?.trim(),
+    SUPABASE_SERVICE_ROLE_KEY: readEnv("SUPABASE_SERVICE_ROLE_KEY")?.trim(), AUTH_EMAIL_DOMAIN: readEnv("AUTH_EMAIL_DOMAIN")?.trim().toLowerCase(),
+  };
+  const missing = Object.entries(values).filter(([, value]) => !value).map(([name]) => name);
+  const invalid = [
+    values.SUPABASE_URL && !isHttpUrl(values.SUPABASE_URL) ? "SUPABASE_URL" : null,
+    values.SUPABASE_DB_URL && !isPostgresUrl(values.SUPABASE_DB_URL) ? "SUPABASE_DB_URL" : null,
+    values.AUTH_EMAIL_DOMAIN && !authEmailDomainSchema.safeParse(values.AUTH_EMAIL_DOMAIN).success ? "AUTH_EMAIL_DOMAIN" : null,
+  ].filter((name): name is string => name !== null);
+  if (missing.length > 0 || invalid.length > 0) {
+    log({ level: "error", event: "account_admin_config_invalid", missing, invalid });
+    return undefined;
+  }
+  return createAccountAdmin({
+    store: createPostgresAccountStore(sharedDatabase(values.SUPABASE_DB_URL!)),
+    authAdmin: createSupabaseAuthAdmin({ supabaseUrl: values.SUPABASE_URL!, serviceRoleKey: values.SUPABASE_SERVICE_ROLE_KEY! }),
+    authEmailDomain: values.AUTH_EMAIL_DOMAIN!,
   });
 }
 
@@ -44,6 +77,7 @@ const handler = createApiHandler({
   readEnv,
   log,
   staffAuthenticator: buildStaffAuthenticator(),
+  accountAdmin: buildAccountAdmin(),
 });
 
 Deno.serve(handler);

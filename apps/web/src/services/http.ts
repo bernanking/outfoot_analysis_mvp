@@ -9,7 +9,14 @@ import { readWebConfig, type WebConfig } from "./config";
 // 답하면 등록된 처리기(세션 스토어)에 알려 로그인 화면으로 돌려보냅니다.
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: ApiErrorCode | "NETWORK_ERROR" | "INVALID_RESPONSE", readonly requestId?: string, message = "요청을 처리하지 못했습니다.") {
+  constructor(
+    readonly status: number,
+    readonly code: ApiErrorCode | "NETWORK_ERROR" | "INVALID_RESPONSE",
+    readonly requestId?: string,
+    message = "요청을 처리하지 못했습니다.",
+    /** 입력 항목별 안내(VALIDATION_ERROR). 서버가 입력값 원문 없이 보낸 문장입니다. */
+    readonly fieldErrors: Readonly<Record<string, string>> = {},
+  ) {
     super(message);
     this.name = "ApiError";
   }
@@ -77,9 +84,9 @@ export async function requestData<T extends z.ZodType>(path: string, schema: T, 
   if (!response.ok) {
     const parsed = apiErrorResponseSchema.safeParse(payload);
     if (parsed.success) {
-      const { code, requestId, message } = parsed.data.error;
+      const { code, requestId, message, fieldErrors } = parsed.data.error;
       if ((response.status === 401 && code === "AUTH_INVALID") || (response.status === 403 && code === "ACCOUNT_DISABLED")) notify(code);
-      throw new ApiError(response.status, code, requestId, message);
+      throw new ApiError(response.status, code, requestId, message, fieldErrors);
     }
     throw new ApiError(response.status, "INVALID_RESPONSE");
   }

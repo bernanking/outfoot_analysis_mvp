@@ -6,7 +6,7 @@
 // - 키·토큰·비밀번호·DB 접속 문자열·응답 본문은 출력하지 않고 항목별 판정과 HTTP 상태만 출력합니다.
 // - 역할·상태 변경 검사는 이 스크립트가 만든 임시 합성 기관·직원·인증 사용자로 하고 끝나면 지웁니다. seed 행은 바꾸지 않습니다.
 // - 만료 토큰은 로컬 서명 키를 쓸 수 없고 만료가 1시간이라 여기서 만들지 않습니다(packages/api-core 단위 테스트에서 확인).
-// - 계정 차단(ban)·세션 폐기 효과는 T03 후속 단계라 검사하지 않습니다.
+// - 관리자 계정관리와 계정 차단(ban)·세션 폐기 효과는 scripts/check-admin-accounts.mjs(npm run auth:check-admin-local)에서 검사합니다.
 import { createHmac, generateKeyPairSync, randomUUID, sign as signData } from "node:crypto";
 import postgres from "postgres";
 import { loginIdToAuthEmail, meResponseSchema, normalizeLoginId } from "../packages/contracts/src/index.ts";
@@ -178,10 +178,12 @@ export async function runStaffAuthCheck({ local, password, domain = defaultAuthE
       expect(`${label}를 직원 토큰으로 보내면 401`, result.status === 401 && errorCode(result) === "AUTH_INVALID", `HTTP ${result.status}`);
     }
 
-    // 비활성 seed 직원: Auth 로그인은 아직 막지 않음(ban은 후속 단계), 업무 API는 거부
+    // 비활성 seed 직원: 업무 API는 업무 DB 상태로 거부. seed는 ban 없이 연결되며(동기화 필요 표시), 관리자 화면에서 동기화하면
+    // 인증 서버도 로그인을 거부합니다(user_banned). 어느 쪽이든 업무 API 사용은 막혀야 합니다.
     const choi = await passwordLogin(local, loginIdToAuthEmail("practitioner.choi", domain), password);
     const choiMe = choi.accessToken ? await me(choi.accessToken) : { status: 0, body: null };
-    expect("비활성 직원(seed) /me 403 ACCOUNT_DISABLED", choiMe.status === 403 && errorCode(choiMe) === "ACCOUNT_DISABLED", `Auth HTTP ${choi.status} · /me HTTP ${choiMe.status}`);
+    expect("비활성 직원(seed): ban 전이면 /me 403 ACCOUNT_DISABLED, ban 뒤면 로그인 거부(user_banned)",
+      (choiMe.status === 403 && errorCode(choiMe) === "ACCOUNT_DISABLED") || (choi.status === 400 && choi.errorCode === "user_banned"), `Auth HTTP ${choi.status} ${choi.errorCode ?? ""} · /me HTTP ${choiMe.status}`);
 
     // 업무 사용자 미연결: 임시 인증 사용자(업무 사용자 없음)
     const unmappedEmail = `t03-unmapped-${randomUUID().slice(0, 8)}@${domain}`;
