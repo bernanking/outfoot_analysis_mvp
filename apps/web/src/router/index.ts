@@ -42,9 +42,10 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
         path: "/", name: "staff-layout", component: StaffLayout, meta: { requiresStaff: true }, children: [
           { path: "consultations", name: "consultations", component: ConsultationsPage, meta: { nav: "consultations" } },
           { path: "consultations/new", name: "consultation-new", component: IntakePage, meta: { nav: "consultation-new" } },
-          { path: "patients", name: "patients", component: PatientsPage, meta: { nav: "patients" } },
-          { path: "patients/new", name: "patient-new", component: PatientsPage, meta: { nav: "patient-new" } },
-          { path: "patients/:patientId", name: "patient-detail", component: PatientsPage, meta: { nav: "patients" } },
+          // connected: 실제 API·업무 DB에 연결된 화면(T03 사용자 관리, T05 환자 관리). 나머지 직원 화면은 합성 시안입니다(상단 배지·메뉴 안내).
+          { path: "patients", name: "patients", component: PatientsPage, meta: { nav: "patients", connected: true } },
+          { path: "patients/new", name: "patient-new", component: PatientsPage, meta: { nav: "patient-new", connected: true } },
+          { path: "patients/:patientId", name: "patient-detail", component: PatientsPage, meta: { nav: "patients", connected: true } },
           { path: "consultations/:consultationId/intake", name: "consultation-intake", component: IntakePage, meta: { nav: "consultations" } },
           { path: "consultations/:consultationId/questionnaire", name: "consultation-questionnaire", component: ConsultationWorkPage, meta: { nav: "consultations" } },
           { path: "consultations/:consultationId/visit", name: "consultation-visit", component: ConsultationWorkPage, meta: { nav: "consultations" } },
@@ -52,7 +53,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
           { path: "consultations/:consultationId/analysis", name: "consultation-analysis", component: ConsultationWorkPage, meta: { nav: "consultations" } },
           { path: "consultations/:consultationId/result", name: "consultation-result", component: ConsultationWorkPage, meta: { nav: "consultations" } },
           { path: "consultations/:consultationId/print", name: "consultation-print", component: PrintPage, meta: { nav: "consultations" } },
-          { path: "admin/users", name: "admin-users", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-users" } },
+          { path: "admin/users", name: "admin-users", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-users", connected: true } },
           { path: "admin/records", name: "admin-records", redirect: "/admin/records/consultations" },
           { path: "admin/records/consultations", name: "admin-consultation-records", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-consultation-records" } },
           { path: "admin/records/audit", name: "admin-audit-records", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-audit-records" } },

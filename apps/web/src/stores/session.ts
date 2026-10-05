@@ -10,6 +10,7 @@ import { WebConfigError } from "../services/config";
 import { ApiError } from "../services/http";
 import { getMe } from "../services/me";
 import { usePreviewStore } from "./preview";
+import { usePatientListStore } from "./patientList";
 import { useWorkDraftStore } from "./workDraft";
 
 // 직원 로그인 상태(실제 인증, T03). 화면의 현재 사용자·역할·관리자 메뉴는 이 스토어의 /me 결과(업무 DB 현재 값)만 근거로 합니다.
@@ -102,6 +103,7 @@ export const useSessionStore = defineStore("session", () => {
     notice.value = reason;
     useWorkDraftStore().clearAll();
     usePreviewStore().resetPaths();
+    usePatientListStore().reset();
   }
 
   function accept(next: MeResponse, session: SessionRef): void {

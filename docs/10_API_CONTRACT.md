@@ -1,8 +1,8 @@
 # API 계약 초안
 
-업무 API는 Supabase Edge Function `api` 하나가 처리하며(D25·P18) 기준 주소는 `<SUPABASE_URL>/functions/v1/api/v1`입니다(웹 설정 `VITE_API_BASE_URL`). 아래 경로는 이 기준 주소 뒤에 붙습니다. JSON 응답은 `{ data, meta }`, 오류는 `{ error: { code, message, fieldErrors?, requestId } }` 형태이며 공용 Zod 계약(`packages/contracts`)으로 서버·웹이 함께 검증합니다. 목록은 cursor 또는 page 기반 중 하나로 초기 구현에서 통일합니다.
+업무 API는 Supabase Edge Function `api` 하나가 처리하며(D25·P18) 기준 주소는 `<SUPABASE_URL>/functions/v1/api/v1`입니다(웹 설정 `VITE_API_BASE_URL`). 아래 경로는 이 기준 주소 뒤에 붙습니다. JSON 응답은 `{ data, meta }`, 오류는 `{ error: { code, message, fieldErrors?, requestId } }` 형태이며 공용 Zod 계약(`packages/contracts`)으로 서버·웹이 함께 검증합니다. 목록은 cursor 또는 page 기반 중 하나로 초기 구현에서 통일합니다(T05에서 커서 방식으로 정함, P32).
 
-현재 구현은 `GET /health`(T01A, 공개), `GET /me`(T03 1단계, 직원), 관리자 계정관리 6개 경로(T03 후속, 관리자, 아래 "관리자 계정관리")입니다. 상태 확인은 직원 인증 구현이 주입되면 인증·DB를 `CONFIGURED`(설정됨, 실연결 점검 아님), 없으면 `NOT_CONNECTED`로 답하고 파일은 `NOT_CONNECTED`, AI는 `mock`/`disabled`입니다. 아래 표의 나머지 경로는 계획입니다.
+현재 구현은 `GET /health`(T01A, 공개), `GET /me`(T03 1단계, 직원), 관리자 계정관리 6개 경로(T03 후속, 관리자, 아래 "관리자 계정관리"), 환자 5개 경로(T05, 직원, 아래 "환자")입니다. 상태 확인은 직원 인증 구현이 주입되면 인증·DB를 `CONFIGURED`(설정됨, 실연결 점검 아님), 없으면 `NOT_CONNECTED`로 답하고 파일은 `NOT_CONNECTED`, AI는 `mock`/`disabled`입니다. 아래 표의 나머지 경로는 계획입니다.
 
 ### GET /me (T03 1단계 구현)
 
@@ -45,6 +45,25 @@
 - 중복 제출·재시도: 생성은 로그인 아이디 전역 유일로 한 건만 만들어집니다. 응답을 받지 못한 생성을 같은 아이디로 다시 보내면 409이며(중복 계정 없음), 임시 비밀번호는 전달되지 않았으므로 목록에서 확인한 뒤 비밀번호 초기화로 새로 발급합니다. 상태·역할 변경은 같은 요청을 다시 보내도 안전합니다(같은 값이면 변경 없음). 비밀번호 초기화는 `version`으로 한 번만 성공합니다. 별도 `Idempotency-Key`는 쓰지 않습니다(임시 비밀번호를 재전송용으로 보관하지 않기 위해).
 - 웹 연결: `apps/web/src/services/adminUsers.ts` → `/admin/users` 화면(`components/admin/AdminUsersPanel.vue`). 상담 기록·감사 기록 화면은 아직 합성 예시입니다(T16). 화면은 각 요청의 결과 안내를 요청 대상 계정에 연결합니다(그 계정 창이 열려 있을 때만 창에, 아니면 대상 이름과 함께 페이지에). `FAILED` 뒤 다시 읽은 `GET /admin/users`에 대상이 없으면 조회 실패와 구분해 페이지에 안내하고, 목록 조회 오류 안내는 다음 조회 성공 때 지웁니다.
 
+### 환자 (T05 구현, 구현 제안 P31~P34)
+
+공용 계약: `packages/contracts`의 `patientPaths`·`patientSearchRequestSchema`·`patientSearchResponseSchema`·`patientCreateRequestSchema`·`patientUpdateRequestSchema`·`patientResponseSchema`·`patientMutationResponseSchema`·`patientConsultationsResponseSchema`와 전화번호 규칙(`normalizePatientPhone`·`formatPatientPhone`·`maskPatientPhone`). 서버 규칙: `packages/api-core/src/modules/patients`.
+
+- 권한: 모든 경로는 직원 인증 후 업무 DB 현재 상태가 사용 중인 직원(시술자·관리자 모두, docs/03 권한표)만 처리합니다(경로 표에 역할 제한 없음). 대상은 요청자의 업무 DB 기관으로 한정하며 본문의 기관 ID·정의하지 않은 항목은 `400 VALIDATION_ERROR`입니다. 다른 기관 환자·없는 ID·UUID가 아닌 ID·논리삭제된 환자는 `404 NOT_FOUND`입니다. 역할을 관리자 → 시술자로 바꾼 직후에도 같은 접근 토큰으로 계속 쓸 수 있습니다(AT-24). 쓰기는 트랜잭션 안에서 요청자를 다시 확인해 사용 중지·기관 비활성이면 `403 ACCOUNT_DISABLED`입니다. 직원 사용 중지는 진행 중인 쓰기와 직렬화되지만 기관 비활성화는 잠그지 않아, 기관 상태 확인을 이미 통과한 진행 중 요청들은 비활성화 커밋 뒤에도 반영될 수 있습니다(동시에 진행 중인 요청 수만큼, 코드에 건수 상한 없음. 관찰은 한 건만 시험). 비활성화 커밋 뒤에 시작한 요청은 인증 단계에서 거부합니다(docs/13). 2026-10-05 재검토 보완: 이전 문구 "진행 중이던 쓰기 1건"은 관찰한 시험 건수였고 보장 상한이 아니어서 정정했습니다.
+- 전화번호: 요청은 입력 형태 그대로 받아 서버가 정규화합니다(국내 번호만). 목록·중복 후보의 `phone`은 `{ status: "AVAILABLE", masked }`·`NOT_PROVIDED`·`UNREADABLE`, 상세는 `AVAILABLE`일 때 `number`(표시 형식 전체 번호)를 더합니다. 모든 응답은 `cache-control: no-store`입니다.
+- 서버 설정(전화번호 보호 키·DB)이 없으면 인증 뒤 `500 CONFIG_INVALID`이며 평문으로 저장하지 않습니다.
+
+| 메서드·경로 | 요청 본문 | 성공 응답 `data` | 주요 오류 |
+| --- | --- | --- | --- |
+| POST `/patients/search` | `{ query?, cursor?, limit? }` — `query`는 60자 이하. 비면 전체, 전화번호 형식이면 전체 번호 일치, 그 밖은 이름 부분 일치. `limit` 1~50(기본 20) | `{ mode: "ALL" \| "NAME" \| "PHONE", patients: PatientSummary[], nextCursor }` 최근 등록순. `PatientSummary` = `id, name, phone(마스킹), sex, birthYear, ageAtRegistration, createdAt, lastConsultationAt, consultationCount, lastPractitionerName` | 400 `VALIDATION_ERROR`(뒤 네 자리 등 전체 번호가 아닌 숫자 검색어는 `fieldErrors.query`, 변조 커서는 `fieldErrors.cursor`) |
+| POST `/patients` | `{ name, phone, sex?, birthYear?, ageAtRegistration?, acknowledgedDuplicateIds? }` — 이름 1~50자, 전화번호 필수, 성별 `FEMALE`·`MALE`·`UNDISCLOSED`·null, 출생연도(1900~올해)와 등록 시 나이(0~150)는 하나만 | 201 `{ patient: PatientDetail }` (`id, name, phone(마스킹·전체), sex, birthYear, ageAtRegistration, version, createdAt, updatedAt`) | 400, 409 `PATIENT_DUPLICATE_CANDIDATES`(같은 기관 같은 번호 후보가 있고 `acknowledgedDuplicateIds`가 후보를 모두 포함하지 않음 → 저장 안 함, 오류 객체의 `duplicateCandidates`에 후보 `PatientSummary[]`(최근 등록순 최대 50명)와 `duplicateCandidateTotal`(후보 전체 수). 전체가 50명을 넘으면 확인 목록(최대 50개)과 관계없이 저장하지 않음) |
+| GET `/patients/:patientId` | 없음 | `{ patient: PatientDetail }` | 404 |
+| PATCH `/patients/:patientId` | `{ version, name, phone, sex, birthYear, ageAtRegistration, acknowledgedDuplicateIds? }` — 수정할 전체 값(비울 값은 null, 빠진 항목을 "유지"로 추측하지 않음) | `{ patient, changed }` — 값이 모두 같고 저장된 번호를 읽을 수 있으면 버전과 관계없이 `changed=false`(감사 없음, 재전송 안전), 바뀌면 `version` +1. 저장된 암호문을 읽을 수 없는 환자에 같은 번호를 다시 보내면 복구 변경(`changed=true`, 버전 확인·재암호화·감사) | 400, 404, 409 `VERSION_CONFLICT`(다른 값인데 버전이 다름 → 저장 안 함, 다시 조회), 409 `PATIENT_DUPLICATE_CANDIDATES`(전화번호를 다른 환자와 같은 번호로 바꿀 때, 자기 자신 제외, 등록과 같은 50명 판정) |
+| GET `/patients/:patientId/consultations` | 없음 | `{ consultations: [{ id, sequence, status, finalDecision, createdAt, practitioner: { id, displayName }, concernTypes: { patientSelected, practitionerConfirmed } }] }` 삭제되지 않은 회차만, 회차 내림차순 | 404 |
+
+- 중복 제출·재시도: 응답을 받지 못한 등록을 같은 정보로 다시 보내면, 앞 요청이 저장됐다면 같은 번호 후보로 돌아오므로 중복 등록을 사용자가 알아챌 수 있습니다(별도 `Idempotency-Key` 없음). 수정 재전송은 값이 같으면 변경 없이 성공합니다.
+- 웹 연결: `apps/web/src/services/patients.ts` → `/patients`·`/patients/new`·`/patients/:patientId` 화면(`components/patients/*`). 상담 접수·상담 작업 화면은 아직 합성 시안이라 환자 상세의 회차에서 열지 않습니다(T06~T08).
+
 ## 인증과 호출 경로
 
 - 직원 경로: 브라우저가 Supabase Auth로 로그인해 받은 접근 토큰을 `Authorization: Bearer`로 보냅니다. 함수는 비대칭 서명(ES256·RS256)을 JWKS 공개키로 검증하고 만료·발급자·대상(`authenticated`)·`sub`를 확인한 뒤(P25) `authUserId`로 업무 사용자를 조회해 현재 활성·역할·기관을 확인합니다(JWT 역할 클레임을 쓰지 않음). 미매핑은 `AUTH_INVALID`(401), 사용자·기관 비활성은 `ACCOUNT_DISABLED`(403), 경로에 필요한 역할이 아니면 `FORBIDDEN`(403).
@@ -60,9 +79,9 @@
 | (Supabase Auth) 로그인·로그아웃·토큰 갱신 | 아이디를 내부 인증 이메일로 바꿔 Supabase Auth에 직접 요청(P20·O13). 업무 API 경로 아님 | 공개/로그인 |
 | GET `/me` | 현재 업무 사용자(이름·역할·기관·상태·비밀번호 변경 필요 여부) | 직원(구현됨, T03 1단계) |
 | GET `/health` | 서버 골격 상태. 인증·DB는 설정 여부(`CONFIGURED`·`NOT_CONNECTED`)만, 실연결 점검 아님 | 공개(구현됨) |
-| GET·POST `/patients` | 검색·등록 | 직원 |
-| GET·PATCH `/patients/:id` | 상세·수정 | 직원 |
-| GET·POST `/patients/:id/consultations` | 회차 조회·생성 | 직원 |
+| POST `/patients/search`, POST `/patients` | 검색(본문, T05에서 `GET /patients` 초안 대체)·등록 | 직원(구현됨, T05) |
+| GET·PATCH `/patients/:id` | 상세·수정 | 직원(구현됨, T05) |
+| GET·POST `/patients/:id/consultations` | 회차 조회(구현됨, T05)·생성(T06) | 직원 |
 | GET·PATCH `/consultations/:id` | 상담 작업 조회·저장 | 조회 권한/담당자·관리자 |
 | DELETE `/consultations/:id` | 사유 있는 논리삭제 | 관리자 |
 | POST `/consultations/:id/questionnaire-links` | 링크 발급·재발급 | 담당자·관리자 |
@@ -109,6 +128,6 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 
 ## 오류코드 예시
 
-`AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`, `ORIGIN_NOT_ALLOWED`, `METHOD_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, `NOT_FOUND`, `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LINK_EXPIRED`, `LINK_REVOKED`, `ALREADY_SUBMITTED`, `MEDIA_TOO_LARGE`, `MEDIA_INVALID`, `ANALYSIS_NOT_CONFIGURED`, `ANALYSIS_INPUT_INCOMPLETE`, `ANALYSIS_FAILED`, `AI_OUTPUT_INVALID`, `AI_OUTCOME_UNKNOWN`, `RESULT_STALE`, `RATE_LIMITED`. 현재 계약에 구현된 코드는 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`(T03 1단계), `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, 그리고 계정관리용 `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LOGIN_ID_TAKEN`, `ACCOUNT_PROVISIONING_INCOMPLETE`, `AUTH_ACCOUNT_CONFLICT`, `SELF_CHANGE_NOT_ALLOWED`, `INVALID_STATE`, `PASSWORD_RESET_FAILED`, `AUTH_ADMIN_FAILED`(T03 후속)입니다. `VALIDATION_ERROR`는 입력값 원문 없이 항목별 안내(`fieldErrors`)를 담습니다. `FORBIDDEN`은 실제 관리자 경로(계정관리)에서 쓰입니다. 경로 표는 경로마다 `path`(`:이름` 부분 허용)·`method`를 두며, 같은 경로의 다른 방식은 `405`와 `Allow`로 답합니다.
+`AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`, `ORIGIN_NOT_ALLOWED`, `METHOD_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, `NOT_FOUND`, `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LINK_EXPIRED`, `LINK_REVOKED`, `ALREADY_SUBMITTED`, `MEDIA_TOO_LARGE`, `MEDIA_INVALID`, `ANALYSIS_NOT_CONFIGURED`, `ANALYSIS_INPUT_INCOMPLETE`, `ANALYSIS_FAILED`, `AI_OUTPUT_INVALID`, `AI_OUTCOME_UNKNOWN`, `RESULT_STALE`, `RATE_LIMITED`. 현재 계약에 구현된 코드는 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`(T03 1단계), `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, 그리고 계정관리용 `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LOGIN_ID_TAKEN`, `ACCOUNT_PROVISIONING_INCOMPLETE`, `AUTH_ACCOUNT_CONFLICT`, `SELF_CHANGE_NOT_ALLOWED`, `INVALID_STATE`, `PASSWORD_RESET_FAILED`, `AUTH_ADMIN_FAILED`(T03 후속), 환자용 `PATIENT_DUPLICATE_CANDIDATES`(T05, 오류 객체에 `duplicateCandidates`)입니다. `VALIDATION_ERROR`는 입력값 원문 없이 항목별 안내(`fieldErrors`)를 담습니다. `FORBIDDEN`은 실제 관리자 경로(계정관리)에서 쓰입니다. 경로 표는 경로마다 `path`(`:이름` 부분 허용)·`method`를 두며, 같은 경로의 다른 방식은 `405`와 `Allow`로 답합니다.
 
 모든 오류 메시지는 개인정보·내부 프롬프트·공급자 키·스택트레이스를 노출하지 않습니다. 실제 OpenAPI 파일은 `packages/contracts/openapi.yaml`에서 관리합니다.

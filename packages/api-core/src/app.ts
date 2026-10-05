@@ -4,6 +4,8 @@ import { RouteError } from "./errors.ts";
 import type { AccountAdmin } from "./modules/admin/accounts.ts";
 import { adminUserRoutes } from "./modules/admin/routes.ts";
 import { toMeResponse } from "./modules/auth/staffAuthenticator.ts";
+import type { PatientService } from "./modules/patients/patients.ts";
+import { patientRoutes } from "./modules/patients/routes.ts";
 import type { StaffAuthenticator, StaffPrincipal } from "./ports.ts";
 
 // 웹 표준 Request/Response만 쓰는 API 처리기입니다. Supabase Edge Functions(Deno)에서 쓰고,
@@ -29,6 +31,8 @@ export interface ApiDeps {
   staffAuthenticator?: StaffAuthenticator;
   /** 관리자 계정관리 구현(T03 후속). 없으면(설정 누락) 계정관리 경로는 인증·권한 검사 뒤 CONFIG_INVALID로 답합니다. */
   accountAdmin?: AccountAdmin;
+  /** 환자 구현(T05). 없으면(DB·전화번호 보호 키 설정 누락) 환자 경로는 인증 뒤 CONFIG_INVALID로 답하고 평문 저장으로 대신하지 않습니다. */
+  patientService?: PatientService;
   /** 경로 표. 기본은 apiRoutes이며 테스트에서 역할 제한 경로 등을 검사할 때만 바꿉니다. */
   routes?: readonly ApiRoute[];
 }
@@ -51,6 +55,7 @@ const errorMessages: Record<ApiErrorCode, string> = {
   INVALID_STATE: "현재 계정 상태에서는 할 수 없는 작업입니다. 목록을 새로 고친 뒤 확인해 주세요.",
   PASSWORD_RESET_FAILED: "비밀번호 초기화 결과를 확인하지 못했습니다. 이전 비밀번호가 이미 바뀌었을 수 있으니 다시 초기화해 주세요.",
   AUTH_ADMIN_FAILED: "인증 서버 처리에 실패했습니다. 계정 상태는 바뀌지 않았으니 잠시 후 다시 시도해 주세요.",
+  PATIENT_DUPLICATE_CANDIDATES: "같은 전화번호로 등록된 환자가 있습니다. 기존 환자인지 확인한 뒤 진행해 주세요.",
 };
 
 const maxBodyBytes = 16 * 1024;
@@ -64,8 +69,14 @@ function json(body: unknown, status: number, requestId: string, extra: Record<st
   });
 }
 
-function errorBody(code: ApiErrorCode, requestId: string, fieldErrors?: Record<string, string>): ApiErrorResponse {
-  return { error: { code, message: errorMessages[code], requestId, ...(fieldErrors ? { fieldErrors } : {}) } };
+function errorBody(code: ApiErrorCode, requestId: string, fieldErrors?: Record<string, string>, duplicates?: Pick<RouteError, "duplicateCandidates" | "duplicateCandidateTotal">): ApiErrorResponse {
+  return {
+    error: {
+      code, message: errorMessages[code], requestId, ...(fieldErrors ? { fieldErrors } : {}),
+      ...(duplicates?.duplicateCandidates ? { duplicateCandidates: duplicates.duplicateCandidates } : {}),
+      ...(duplicates?.duplicateCandidateTotal !== undefined ? { duplicateCandidateTotal: duplicates.duplicateCandidateTotal } : {}),
+    },
+  };
 }
 
 // Edge Functions는 함수 이름(api)을 경로 앞에 붙여 전달하고, 게이트웨이 경로(/functions/v1)가 남는 경우도 있어 둘 다 받습니다.
@@ -78,6 +89,7 @@ function apiPath(url: URL): string | null {
 export type RouteResult = { status: number; body: unknown; logDetail?: string };
 export interface RouteServices {
   accountAdmin?: AccountAdmin;
+  patients?: PatientService;
 }
 export interface RouteContext {
   config: ServerConfig;
@@ -129,6 +141,7 @@ export const apiRoutes: readonly ApiRoute[] = [
     handle: ({ principal }) => ({ status: 200, body: { data: toMeResponse(principal) } }),
   },
   ...adminUserRoutes,
+  ...patientRoutes,
 ];
 
 /** 경로 패턴과 실제 경로를 맞춰 :이름 부분을 돌려줍니다. 맞지 않으면 null입니다. */
@@ -171,7 +184,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
   const log = deps.log ?? (() => undefined);
   const newRequestId = deps.newRequestId ?? (() => crypto.randomUUID());
   const routes = deps.routes ?? apiRoutes;
-  const services: RouteServices = { accountAdmin: deps.accountAdmin };
+  const services: RouteServices = { accountAdmin: deps.accountAdmin, patients: deps.patientService };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.
   let config: ServerConfig | null = null;
   let configError: ConfigError | null = null;
@@ -258,7 +271,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
       return respond(result.status, result.body, cors, undefined, result.logDetail);
     } catch (error) {
       if (error instanceof RouteError) {
-        return respond(error.status, errorBody(error.code, requestId, error.fieldErrors), cors, error.code, error.detail);
+        return respond(error.status, errorBody(error.code, requestId, error.fieldErrors, error), cors, error.code, error.detail);
       }
       return respond(500, errorBody("INTERNAL_ERROR", requestId), cors, "INTERNAL_ERROR", `handler:${error instanceof Error ? error.name : "unknown"}`);
     }

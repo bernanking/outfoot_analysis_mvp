@@ -1,9 +1,8 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
-import { createMemoryHistory, RouterView } from "vue-router";
+import { createMemoryHistory } from "vue-router";
 import ConsultationsPage from "./ConsultationsPage.vue";
-import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
 import { signInForTest } from "../test/session";
 
@@ -56,61 +55,7 @@ describe("consultation list filters", () => {
     await empty.wrapper.get("details.preview-tools select").setValue("EMPTY");
     expect(empty.wrapper.get(".empty-panel").text()).toContain("등록된 상담이 없는 상태 예시");
   });
-
-  it("keeps the patient search in the address", async () => {
-    const { wrapper, router } = await open(PatientsPage, "/patients");
-    await wrapper.get('input[type="search"]').setValue("5402");
-    await flushPromises();
-    expect(router.currentRoute.value.query).toEqual({ q: "5402" });
-    expect(rowCount(wrapper)).toBe(1);
-    expect(wrapper.get("tbody tr").text()).toContain("새 상담 접수");
-  });
 });
 
-describe("patient list return path (R5)", () => {
-  async function openApp(path: string) {
-    const pinia = createPinia();
-    setActivePinia(pinia);
-    await signInForTest(pinia);
-    const router = createAppRouter(createMemoryHistory());
-    await router.push(path);
-    await router.isReady();
-    const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: document.body, global: { plugins: [pinia, router] } });
-    mounted.push(wrapper);
-    return { wrapper, router };
-  }
-  const searchThenOpenDetail = async () => {
-    const app = await openApp("/patients");
-    await app.wrapper.get('input[type="search"]').setValue("5402");
-    await flushPromises();
-    await app.wrapper.get('tbody a[href="/patients/p-b"]').trigger("click");
-    await flushPromises();
-    expect(app.router.currentRoute.value.path).toBe("/patients/p-b");
-    return app;
-  };
-
-  it("returns from patient detail to the searched list with 환자 목록으로", async () => {
-    const { wrapper, router } = await searchThenOpenDetail();
-    const back = wrapper.findAll("a").find((link) => link.text() === "환자 목록으로")!;
-    expect(back.attributes("href")).toBe("/patients?q=5402");
-    await back.trigger("click");
-    await flushPromises();
-    expect(router.currentRoute.value.fullPath).toBe("/patients?q=5402");
-    expect((wrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe("5402");
-    expect(rowCount(wrapper)).toBe(1);
-  });
-
-  it("returns with the breadcrumb link as well", async () => {
-    const { wrapper, router } = await searchThenOpenDetail();
-    await wrapper.get('nav[aria-label="현재 위치"] a').trigger("click");
-    await flushPromises();
-    expect(router.currentRoute.value.fullPath).toBe("/patients?q=5402");
-    expect(rowCount(wrapper)).toBe(1);
-  });
-
-  it("uses the plain list when the detail is opened directly", async () => {
-    const { wrapper } = await openApp("/patients/p-b");
-    expect(wrapper.findAll("a").find((link) => link.text() === "환자 목록으로")!.attributes("href")).toBe("/patients");
-    expect(wrapper.get('nav[aria-label="현재 위치"] a').attributes("href")).toBe("/patients");
-  });
-});
+// 환자 목록(T05부터 실제 API)의 검색어 기억·상세에서 돌아오기는 URL이 아니라 메모리 스토어를 쓰므로
+// components/patients/PatientsPage.test.ts에서 가짜 환자 API로 확인합니다.

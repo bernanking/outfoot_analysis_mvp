@@ -2,11 +2,12 @@
 // 이 폴더에만 두고, 요청 처리와 업무 규칙(직원 인증 판단 포함)은 런타임 중립 패키지 @outfoot/api-core에 둡니다.
 // 함수 게이트웨이의 JWT 검사는 끄고(config.toml verify_jwt = false) 직원 인증·공개 질문지 토큰을 api-core 경로별로 검사합니다(T03·T07).
 import {
-  createAccountAdmin, createApiHandler, createJwtAccessTokenVerifier, createStaffAuthenticator, remoteJwks, type AccountAdmin, type StaffAuthenticator,
+  createAccountAdmin, createApiHandler, createJwtAccessTokenVerifier, createPatientService, createStaffAuthenticator, createWebCryptoPhoneProtector, parsePhoneKey,
+  remoteJwks, type AccountAdmin, type PatientService, type StaffAuthenticator,
 } from "@outfoot/api-core";
 import { authEmailDomainSchema } from "@outfoot/contracts";
 import { createSupabaseAuthAdmin } from "./authAdmin.ts";
-import { createDatabase, createPostgresAccountStore, createPostgresStaffDirectory } from "./database.ts";
+import { createDatabase, createPostgresAccountStore, createPostgresPatientStore, createPostgresStaffDirectory } from "./database.ts";
 
 const readEnv = (name: string) => Deno.env.get(name);
 const log = (entry: unknown) => console.log(JSON.stringify(entry));
@@ -72,12 +73,41 @@ function buildAccountAdmin(): AccountAdmin | undefined {
   });
 }
 
+// 환자 설정(T05). 전화번호 암호화 키(AES-256-GCM)와 조회 해시 키(HMAC-SHA-256)는 서로 다른 32바이트 값을 base64로 함수 비밀값에 넣습니다
+// (로컬 supabase/functions/.env, 원격 supabase secrets). 값은 웹·응답·로그·감사 기록에 내보내지 않습니다.
+// 키가 없거나 형식이 틀리거나 같으면 변수 이름만 로그에 남기고 환자 경로는 인증 뒤 CONFIG_INVALID로 답합니다(평문 저장으로 대신하지 않음).
+function buildPatientService(): PatientService | undefined {
+  const dbUrl = readEnv("SUPABASE_DB_URL")?.trim();
+  const encryptionKey = parsePhoneKey(readEnv("PATIENT_PHONE_ENCRYPTION_KEY"));
+  const lookupKey = parsePhoneKey(readEnv("PATIENT_PHONE_LOOKUP_KEY"));
+  const missing = [
+    !dbUrl ? "SUPABASE_DB_URL" : null,
+    !readEnv("PATIENT_PHONE_ENCRYPTION_KEY")?.trim() ? "PATIENT_PHONE_ENCRYPTION_KEY" : null,
+    !readEnv("PATIENT_PHONE_LOOKUP_KEY")?.trim() ? "PATIENT_PHONE_LOOKUP_KEY" : null,
+  ].filter((name): name is string => name !== null);
+  const invalid = [
+    dbUrl && !isPostgresUrl(dbUrl) ? "SUPABASE_DB_URL" : null,
+    readEnv("PATIENT_PHONE_ENCRYPTION_KEY")?.trim() && !encryptionKey ? "PATIENT_PHONE_ENCRYPTION_KEY" : null,
+    readEnv("PATIENT_PHONE_LOOKUP_KEY")?.trim() && !lookupKey ? "PATIENT_PHONE_LOOKUP_KEY" : null,
+    encryptionKey && lookupKey && encryptionKey.every((value, index) => value === lookupKey[index]) ? "PATIENT_PHONE_LOOKUP_KEY(암호화 키와 같음)" : null,
+  ].filter((name): name is string => name !== null);
+  if (missing.length > 0 || invalid.length > 0) {
+    log({ level: "error", event: "patient_config_invalid", missing, invalid });
+    return undefined;
+  }
+  return createPatientService({
+    store: createPostgresPatientStore(sharedDatabase(dbUrl!)),
+    phone: createWebCryptoPhoneProtector({ encryptionKey: encryptionKey!, lookupKey: lookupKey! }),
+  });
+}
+
 const handler = createApiHandler({
   runtime: "supabase-edge",
   readEnv,
   log,
   staffAuthenticator: buildStaffAuthenticator(),
   accountAdmin: buildAccountAdmin(),
+  patientService: buildPatientService(),
 });
 
 Deno.serve(handler);

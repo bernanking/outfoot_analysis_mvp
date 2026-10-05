@@ -12,8 +12,11 @@ export {
   type JwtAccessTokenVerifierOptions,
 } from "./modules/auth/accessToken.ts";
 export { StaffRecordInvalid, createStaffAuthenticator, toMeResponse } from "./modules/auth/staffAuthenticator.ts";
+export { createPatientService, type PatientService, type PatientServiceDeps } from "./modules/patients/patients.ts";
+export { PatientPhoneUnreadable, createWebCryptoPhoneProtector, parsePhoneKey, phoneCipherFormatVersion } from "./modules/patients/phoneProtection.ts";
 export type {
   AccessTokenVerification, AccessTokenVerifier, AccountRecord, AccountStore, AccountTransaction, AuditAction, AuditEntry, AuthAdmin,
-  AuthAdminUser, ObjectStorage, StaffAuthenticator, StaffAuthFailure, StaffAuthResult, StaffDirectory, StaffPrincipal, StaffRecord,
+  AuthAdminUser, ObjectStorage, PatientChanges, PatientConsultationRecord, PatientListRow, PatientPhoneProtector, PatientRecord, PatientSearchFilter,
+  PatientStore, PatientTransaction, StaffAuthenticator, StaffAuthFailure, StaffAuthResult, StaffDirectory, StaffPrincipal, StaffRecord,
   StoredObjectRef,
 } from "./ports.ts";

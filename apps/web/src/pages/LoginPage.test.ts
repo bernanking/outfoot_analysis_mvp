@@ -45,6 +45,14 @@ afterEach(() => {
 });
 
 describe("staff login page (real authentication)", () => {
+  it("states which screens are connected after login without calling every screen real or every screen synthetic (T05)", async () => {
+    const { wrapper } = await openLogin();
+    const note = wrapper.get(".auth-footnote").text();
+    expect(note).toContain("환자 관리와 사용자 관리(관리자)는 실제 서버에 연결");
+    expect(note).toContain("상담·질문지·사진·분석·기록 화면은 아직 합성 데이터 시안");
+    expect(note).not.toContain("업무 기능은 연결 전");
+  });
+
   it("has no preview state tools and asks for both fields before calling Auth", async () => {
     const auth = fakeAuth({ ok: true });
     const { wrapper } = await openLogin();
@@ -59,10 +67,10 @@ describe("staff login page (real authentication)", () => {
   it("logs in, confirms /me and returns to the requested screen", async () => {
     const auth = fakeAuth({ ok: true });
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { data: syntheticMe() })));
-    const { wrapper, router } = await openLogin("/login?redirect=/patients/p-a");
+    const { wrapper, router } = await openLogin("/login?redirect=/patients/00000000-0000-4000-8000-0000000000a1");
     await submit(wrapper, "  Practitioner.KIM ", "synthetic-pass-1");
     expect(auth.signIn).toHaveBeenCalledWith("  Practitioner.KIM ", "synthetic-pass-1");
-    expect(router.currentRoute.value.path).toBe("/patients/p-a");
+    expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1");
     expect(useSessionStore().displayName).toBe("시술자 김");
   });
 

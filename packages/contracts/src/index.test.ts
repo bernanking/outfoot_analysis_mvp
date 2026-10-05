@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   adminPasswordResetRequestSchema, adminUserCreateRequestSchema, adminUserListResponseSchema, adminUserPaths, adminUserUpdateRequestSchema,
   apiErrorCodeSchema, apiErrorResponseSchema, authEmailDomainSchema, concernTypeSchema, consultationStatusSchema, healthResponseSchema,
-  loginIdSchema, loginIdToAuthEmail, meResponseSchema, normalizeLoginId,
+  formatPatientPhone, loginIdSchema, loginIdToAuthEmail, looksLikePhone, maskPatientPhone, meResponseSchema, normalizeLoginId, normalizePatientPhone,
+  patientCreateRequestSchema, patientDuplicateCandidateLimit, patientPhoneSummarySchema, patientSearchRequestSchema, patientUpdateRequestSchema,
 } from "./index";
 
 describe("shared contracts", () => {
@@ -112,5 +113,58 @@ describe("admin account management (T03 follow-up)", () => {
       expect(apiErrorCodeSchema.safeParse(code).success).toBe(true);
     }
     expect(apiErrorResponseSchema.parse({ error: { code: "VALIDATION_ERROR", message: "입력값을 확인해 주세요.", requestId: "r", fieldErrors: { loginId: "형식" } } }).error.fieldErrors).toEqual({ loginId: "형식" });
+  });
+});
+
+describe("환자 전화번호·입력 규칙(T05, 구현 제안 P31·P33)", () => {
+  it("normalizes domestic numbers from common formats and refuses foreign or partial numbers", () => {
+    for (const [raw, expected] of [
+      ["010-1234-5678", "01012345678"], [" 010 1234 5678 ", "01012345678"], ["(010)1234.5678", "01012345678"], ["+82 10-1234-5678", "01012345678"],
+      ["+82 (0)10 1234 5678", "01012345678"], ["０１０－１２３４－５６７８", "01012345678"], ["02-123-4567", "021234567"], ["02-1234-5678", "0212345678"],
+      ["031-123-4567", "0311234567"], ["070-1234-5678", "07012345678"], ["011-123-4567", "0111234567"], ["010-123-4567", "0101234567"],
+    ] as const) expect(normalizePatientPhone(raw), raw).toBe(expected);
+    for (const raw of ["5678", "1588-1234", "010-123-456", "010-1234-56789", "+1 415 555 0100", "010-1234-5678 내선", "", "02-12-3456"]) {
+      expect(normalizePatientPhone(raw), raw).toBeNull();
+    }
+    expect(looksLikePhone("0002")).toBe(true);
+    expect(looksLikePhone("합성 환자")).toBe(false);
+    expect(looksLikePhone("   ")).toBe(false);
+  });
+
+  it("formats and masks without revealing the middle digits' length", () => {
+    expect(formatPatientPhone("01012345678")).toBe("010-1234-5678");
+    expect(formatPatientPhone("021234567")).toBe("02-123-4567");
+    expect(maskPatientPhone("0212345678")).toBe("02-****-5678");
+    expect(maskPatientPhone("0111234567")).toBe("011-****-4567");
+  });
+
+  it("keeps organization and unknown fields out of patient bodies, and allows only one age input", () => {
+    const body = { name: " 합성 ", phone: "010-1234-5678" };
+    expect(patientCreateRequestSchema.parse(body)).toEqual({ name: "합성", phone: "01012345678", sex: null, birthYear: null, ageAtRegistration: null, acknowledgedDuplicateIds: [] });
+    expect(patientCreateRequestSchema.safeParse({ ...body, organizationId: "00000000-0000-4000-8000-000000000001" }).success).toBe(false);
+    expect(patientCreateRequestSchema.safeParse({ ...body, birthYear: 1980, ageAtRegistration: 45 }).success).toBe(false);
+    expect(patientCreateRequestSchema.safeParse({ ...body, sex: "OTHER" }).success).toBe(false);
+    expect(patientCreateRequestSchema.safeParse({ ...body, sex: "UNDISCLOSED", ageAtRegistration: 45 }).success).toBe(true);
+    expect(patientUpdateRequestSchema.safeParse({ version: 1, ...body }).success).toBe(false);
+    expect(patientUpdateRequestSchema.safeParse({ version: 1, ...body, sex: null, birthYear: null, ageAtRegistration: null }).success).toBe(true);
+    expect(patientSearchRequestSchema.safeParse({ query: "합성", q: "x" }).success).toBe(false);
+  });
+
+  it("limits acknowledgements to the displayable candidate count and carries the full candidate total (review fix)", () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+    expect(patientDuplicateCandidateLimit).toBe(50);
+    expect(patientCreateRequestSchema.safeParse({ name: "합성", phone: "010-1234-5678", acknowledgedDuplicateIds: ids(50) }).success).toBe(true);
+    expect(patientCreateRequestSchema.safeParse({ name: "합성", phone: "010-1234-5678", acknowledgedDuplicateIds: ids(51) }).success).toBe(false);
+    const parsed = apiErrorResponseSchema.parse({ error: { code: "PATIENT_DUPLICATE_CANDIDATES", message: "m", requestId: "r", duplicateCandidates: [], duplicateCandidateTotal: 51 } });
+    expect(parsed.error.duplicateCandidateTotal).toBe(51);
+  });
+
+  it("carries duplicate candidates in the error envelope with masked phones only", () => {
+    const parsed = apiErrorResponseSchema.parse({ error: { code: "PATIENT_DUPLICATE_CANDIDATES", message: "m", requestId: "r", duplicateCandidates: [{
+      id: "00000000-0000-4000-8000-0000000000a1", name: "합성", phone: { status: "AVAILABLE", masked: "010-****-5678" }, sex: null, birthYear: null,
+      ageAtRegistration: null, createdAt: "2026-10-01T00:00:00.000Z", lastConsultationAt: null, consultationCount: 0, lastPractitionerName: null,
+    }] } });
+    expect(parsed.error.duplicateCandidates).toHaveLength(1);
+    expect(patientPhoneSummarySchema.safeParse({ status: "AVAILABLE", masked: "010-****-5678", number: "010-1234-5678" }).data).toEqual({ status: "AVAILABLE", masked: "010-****-5678" });
   });
 });

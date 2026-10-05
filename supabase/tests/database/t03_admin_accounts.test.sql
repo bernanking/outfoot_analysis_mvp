@@ -79,7 +79,7 @@ select throws_ok('select count(*) from public.audit_logs', '42501', null, '서�
 select throws_ok($$update public.audit_logs set action = 'USER_CREATED'$$, '42501', null, '서버 역할: 감사 기록 수정 거부');
 select throws_ok('delete from public.audit_logs', '42501', null, '서버 역할: 감사 기록 삭제 거부');
 select throws_ok($$update public.organizations set status = 'INACTIVE'$$, '42501', null, '서버 역할: 기관 상태 변경 거부');
-select throws_ok('select count(*) from public.patients', '42501', null, '서버 역할: 환자 조회는 여전히 거부');
+select throws_ok('delete from public.patients', '42501', null, '서버 역할: 환자 삭제는 거부(T05도 조회·추가·수정만)');
 reset role;
 
 -- 되돌리기 전 결과 확인(소유자): 감사 기록 1건, 예약 삭제 반영

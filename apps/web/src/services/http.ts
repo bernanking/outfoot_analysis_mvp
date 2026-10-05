@@ -1,4 +1,4 @@
-import { apiErrorResponseSchema, dataEnvelope, type ApiErrorCode } from "@outfoot/contracts";
+import { apiErrorResponseSchema, dataEnvelope, type ApiErrorCode, type PatientSummary } from "@outfoot/contracts";
 import { z } from "zod";
 import { staffAuth, StaffAuthUnavailableError } from "./auth";
 import { readWebConfig, type WebConfig } from "./config";
@@ -16,6 +16,10 @@ export class ApiError extends Error {
     message = "요청을 처리하지 못했습니다.",
     /** 입력 항목별 안내(VALIDATION_ERROR). 서버가 입력값 원문 없이 보낸 문장입니다. */
     readonly fieldErrors: Readonly<Record<string, string>> = {},
+    /** 환자 중복 후보(PATIENT_DUPLICATE_CANDIDATES). 전화번호는 마스킹만 담깁니다. */
+    readonly duplicateCandidates: readonly PatientSummary[] = [],
+    /** 같은 번호 후보의 전체 수(보여 준 후보보다 많으면 모두 확인할 수 없어 저장 불가). */
+    readonly duplicateCandidateTotal: number = duplicateCandidates.length,
   ) {
     super(message);
     this.name = "ApiError";
@@ -84,9 +88,9 @@ export async function requestData<T extends z.ZodType>(path: string, schema: T, 
   if (!response.ok) {
     const parsed = apiErrorResponseSchema.safeParse(payload);
     if (parsed.success) {
-      const { code, requestId, message, fieldErrors } = parsed.data.error;
+      const { code, requestId, message, fieldErrors, duplicateCandidates, duplicateCandidateTotal } = parsed.data.error;
       if ((response.status === 401 && code === "AUTH_INVALID") || (response.status === 403 && code === "ACCOUNT_DISABLED")) notify(code);
-      throw new ApiError(response.status, code, requestId, message, fieldErrors);
+      throw new ApiError(response.status, code, requestId, message, fieldErrors, duplicateCandidates, duplicateCandidateTotal ?? duplicateCandidates?.length ?? 0);
     }
     throw new ApiError(response.status, "INVALID_RESPONSE");
   }

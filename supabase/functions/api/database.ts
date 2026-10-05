@@ -5,7 +5,10 @@
 // - Supabase 권장(서버리스·Edge): 트랜잭션 모드 풀러에서는 준비된 문장을 쓰지 않습니다(prepare: false). 함수 인스턴스당 연결 수는 작게 둡니다.
 // AWS 이전 시 같은 postgres 패키지를 Node에서 그대로 쓰고 연결 정보만 바꿉니다.
 import postgres from "postgres";
-import type { AccountRecord, AccountStore, AccountTransaction, StaffDirectory, StaffRecord } from "@outfoot/api-core";
+import type {
+  AccountRecord, AccountStore, AccountTransaction, PatientConsultationRecord, PatientListRow, PatientRecord, PatientStore, PatientTransaction, StaffDirectory,
+  StaffRecord,
+} from "@outfoot/api-core";
 
 export const apiDatabaseRole = "outfoot_api";
 
@@ -125,6 +128,144 @@ export function createPostgresAccountStore(sql: Sql): AccountStore {
       const rows = await withApiRole(sql, (tx) => tx<AccountRow[]>`
         select ${columns(tx)} from public.app_users where organization_id = ${organizationId}::uuid order by created_at, login_id`);
       return rows.map(toAccount);
+    },
+    transaction(work) {
+      return withApiRole(sql, (tx) => work(transactionFor(tx)));
+    },
+  };
+}
+
+type PatientRow = Omit<PatientRecord, "createdAt" | "updatedAt"> & { createdAt: Date; updatedAt: Date };
+type PatientListDbRow = Omit<PatientListRow, "createdAt" | "updatedAt" | "lastConsultationAt"> & { createdAt: Date; updatedAt: Date; lastConsultationAt: Date | null };
+const toPatient = (row: PatientRow): PatientRecord => ({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
+const toPatientListRow = (row: PatientListDbRow): PatientListRow => ({
+  ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(), lastConsultationAt: row.lastConsultationAt?.toISOString() ?? null,
+});
+/** LIKE 특수문자(\ % _)를 글자로 취급합니다. */
+const escapeLike = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`);
+
+/**
+ * 환자(T05)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단(권한·중복·버전)은 @outfoot/api-core가 합니다.
+ * 열 목록은 마이그레이션 20261005120000_t05_patients.sql에서 outfoot_api에 연 열과 같아야 합니다. 전화번호는 암호문·조회 해시만 다룹니다.
+ */
+export function createPostgresPatientStore(sql: Sql): PatientStore {
+  // 모든 쿼리에서 환자 테이블 별칭은 p입니다.
+  const columns = (tx: Transaction) => tx`
+    p.id::text as "id", p.organization_id::text as "organizationId", p.name as "name",
+    p.phone_encrypted as "phoneEncrypted", p.phone_lookup_hash as "phoneLookupHash", p.sex as "sex",
+    p.birth_year as "birthYear", p.age_at_registration as "ageAtRegistration", p.version as "version",
+    p.created_at as "createdAt", p.updated_at as "updatedAt"`;
+  // 목록·후보 행: 삭제되지 않은 상담 기준 최근 접수 시각·회차 수·최근 담당자 이름과 다음 페이지 기준(등록 시각, 마이크로초 UTC 문자열)
+  const listColumns = (tx: Transaction) => tx`
+    ${columns(tx)},
+    to_char(p.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorKey",
+    s.last_at as "lastConsultationAt", coalesce(s.cnt, 0)::int as "consultationCount", s.last_practitioner as "lastPractitionerName"`;
+  const consultationSummary = (tx: Transaction) => tx`
+    left join lateral (
+      select count(*) as cnt, max(c.created_at) as last_at,
+        (select u.display_name from public.consultations c2
+          join public.app_users u on u.organization_id = c2.organization_id and u.id = c2.practitioner_id
+          where c2.organization_id = p.organization_id and c2.patient_id = p.id and c2.deleted_at is null
+          order by c2.created_at desc, c2.sequence desc limit 1) as last_practitioner
+      from public.consultations c
+      where c.organization_id = p.organization_id and c.patient_id = p.id and c.deleted_at is null
+    ) s on true`;
+
+  const transactionFor = (tx: Transaction): PatientTransaction => ({
+    async actorState(organizationId, appUserId) {
+      // 요청자 행을 공유 잠금으로 읽습니다. 사용 중지(행 수정)가 진행 중이면 그 커밋을 기다린 뒤 결과 상태를 봅니다.
+      const [row] = await tx<{ userStatus: AccountRecord["status"]; organizationStatus: "ACTIVE" | "INACTIVE" }[]>`
+        select u.status as "userStatus", o.status as "organizationStatus"
+        from public.app_users u join public.organizations o on o.id = u.organization_id
+        where u.organization_id = ${organizationId}::uuid and u.id = ${appUserId}::uuid
+        for share of u`;
+      return row ?? null;
+    },
+    async lockPhone(organizationId, phoneLookupHash) {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${`outfoot:patient-phone:${organizationId}:${phoneLookupHash}`}, 0))`;
+    },
+    async findByPhone(organizationId, phoneLookupHash, { excludeId, limit }) {
+      // 후보 전체 수(total)는 같은 문장의 창 함수로 LIMIT 전에 셉니다. 보여 줄 행은 limit명까지입니다(저장 판정은 total 기준, api-core).
+      const rows = await tx<(PatientListDbRow & { total: number })[]>`
+        select ${listColumns(tx)}, count(*) over ()::int as "total" from public.patients p ${consultationSummary(tx)}
+        where p.organization_id = ${organizationId}::uuid and p.phone_lookup_hash = ${phoneLookupHash} and p.deleted_at is null
+          ${excludeId ? tx`and p.id <> ${excludeId}::uuid` : tx``}
+        order by p.created_at desc, p.id desc limit ${limit}`;
+      // 행의 total 열은 판정용이며 api-core는 요약에 필요한 열만 골라 씁니다.
+      return { candidates: rows.map(toPatientListRow), total: rows[0]?.total ?? 0 };
+    },
+    async lockPatient(organizationId, id) {
+      const [row] = await tx<PatientRow[]>`
+        select ${columns(tx)} from public.patients p
+        where p.organization_id = ${organizationId}::uuid and p.id = ${id}::uuid and p.deleted_at is null
+        for update`;
+      return row ? toPatient(row) : null;
+    },
+    async insert(input) {
+      const [row] = await tx<PatientRow[]>`
+        insert into public.patients as p (id, organization_id, name, phone_encrypted, phone_lookup_hash, sex, birth_year, age_at_registration)
+        values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.name}, ${input.phoneEncrypted}, ${input.phoneLookupHash}, ${input.sex},
+          ${input.birthYear}, ${input.ageAtRegistration})
+        returning ${columns(tx)}`;
+      return toPatient(row);
+    },
+    async update(id, changes, expectedVersion) {
+      const has = (key: keyof typeof changes) => Object.prototype.hasOwnProperty.call(changes, key);
+      const [row] = await tx<PatientRow[]>`
+        update public.patients as p set
+          name = ${has("name") ? tx`${changes.name ?? null}::text` : tx`p.name`},
+          phone_encrypted = ${has("phoneEncrypted") ? tx`${changes.phoneEncrypted ?? null}::bytea` : tx`p.phone_encrypted`},
+          phone_lookup_hash = ${has("phoneLookupHash") ? tx`${changes.phoneLookupHash ?? null}::text` : tx`p.phone_lookup_hash`},
+          sex = ${has("sex") ? tx`${changes.sex ?? null}::text` : tx`p.sex`},
+          birth_year = ${has("birthYear") ? tx`${changes.birthYear ?? null}::smallint` : tx`p.birth_year`},
+          age_at_registration = ${has("ageAtRegistration") ? tx`${changes.ageAtRegistration ?? null}::smallint` : tx`p.age_at_registration`},
+          version = p.version + 1
+        where p.id = ${id}::uuid and p.version = ${expectedVersion} and p.deleted_at is null
+        returning ${columns(tx)}`;
+      return row ? toPatient(row) : null;
+    },
+    async appendAudit(entry) {
+      await tx`
+        insert into public.audit_logs (organization_id, actor_user_id, action, entity_type, entity_id, metadata, request_id)
+        values (${entry.organizationId}::uuid, ${entry.actorUserId}::uuid, ${entry.action}, ${entry.entityType}, ${entry.entityId}::uuid,
+          ${tx.json(entry.metadata)}, ${entry.requestId.slice(0, 100)})`;
+    },
+  });
+
+  return {
+    async search(filter) {
+      const rows = await withApiRole(sql, (tx) => tx<PatientListDbRow[]>`
+        select ${listColumns(tx)} from public.patients p ${consultationSummary(tx)}
+        where p.organization_id = ${filter.organizationId}::uuid and p.deleted_at is null
+          ${filter.phoneLookupHash !== undefined ? tx`and p.phone_lookup_hash = ${filter.phoneLookupHash}` : tx``}
+          ${filter.name !== undefined ? tx`and p.name ilike ${`%${escapeLike(filter.name)}%`} escape '\\'` : tx``}
+          ${filter.after ? tx`and (p.created_at, p.id) < (${filter.after.createdAt}::timestamptz, ${filter.after.id}::uuid)` : tx``}
+        order by p.created_at desc, p.id desc
+        limit ${filter.limit}`);
+      return rows.map(toPatientListRow);
+    },
+    async get(organizationId, id) {
+      const [row] = await withApiRole(sql, (tx) => tx<PatientRow[]>`
+        select ${columns(tx)} from public.patients p where p.organization_id = ${organizationId}::uuid and p.id = ${id}::uuid and p.deleted_at is null`);
+      return row ? toPatient(row) : null;
+    },
+    async listConsultations(organizationId, patientId) {
+      return withApiRole(sql, async (tx) => {
+        const [patient] = await tx`select 1 from public.patients where organization_id = ${organizationId}::uuid and id = ${patientId}::uuid and deleted_at is null`;
+        if (!patient) return null;
+        const rows = await tx<(Omit<PatientConsultationRecord, "createdAt"> & { createdAt: Date })[]>`
+          select c.id::text as "id", c.sequence as "sequence", c.status as "status", c.final_decision as "finalDecision", c.created_at as "createdAt",
+            c.practitioner_id::text as "practitionerId", u.display_name as "practitionerName",
+            coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+              where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PATIENT_SELECTED'), '{}') as "patientSelected",
+            coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+              where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PRACTITIONER_CONFIRMED'), '{}') as "practitionerConfirmed"
+          from public.consultations c
+          join public.app_users u on u.organization_id = c.organization_id and u.id = c.practitioner_id
+          where c.organization_id = ${organizationId}::uuid and c.patient_id = ${patientId}::uuid and c.deleted_at is null
+          order by c.sequence desc`;
+        return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
+      });
     },
     transaction(work) {
       return withApiRole(sql, (tx) => work(transactionFor(tx)));

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { apiErrorResponseSchema, dataEnvelope, healthResponseSchema, meResponseSchema } from "@outfoot/contracts";
 import { apiRoutes, createApiHandler, matchRoutePath, type ApiDeps, type ApiLogEntry, type ApiRoute } from "./app.ts";
 import { ConfigError, loadServerConfig } from "./config.ts";
+import { RouteError } from "./errors.ts";
 import type { AccountAdmin } from "./modules/admin/accounts.ts";
+import type { PatientService } from "./modules/patients/patients.ts";
 import { createStaffAuthenticator } from "./modules/auth/staffAuthenticator.ts";
 import type { StaffAuthenticator, StaffRecord } from "./ports.ts";
 
@@ -341,5 +343,98 @@ describe("role-limited staff routes", () => {
     expect(apiErrorResponseSchema.parse(await demoted.json()).error.code).toBe("FORBIDDEN");
     // 시술자에게 허용된 경로(/me)는 같은 토큰으로 계속 쓸 수 있습니다.
     expect((await handler(new Request("http://localhost/api/v1/me", { headers: bearer() }))).status).toBe(200);
+  });
+});
+
+describe("patient routes (T05)", () => {
+  const patientRoutes = apiRoutes.filter((route) => route.path.startsWith("/patients"));
+  // 처리기 호출만 세는 가짜 환자 서비스. 실제 규칙은 modules/patients/patients.test.ts에서 확인합니다.
+  const fakePatients = () => {
+    const calls: string[] = [];
+    const service = {
+      search: async (principal: { organizationId: string; role: string }) => { calls.push(`search:${principal.role}:${principal.organizationId}`); return { data: { mode: "ALL", patients: [], nextCursor: null } }; },
+      create: async () => { calls.push("create"); return { patient: {} }; },
+      get: async () => { calls.push("get"); return { data: { patient: {} } }; },
+      update: async () => { calls.push("update"); return { patient: {}, changed: false }; },
+      listConsultations: async () => { calls.push("consultations"); return { consultations: [] }; },
+    } as unknown as PatientService;
+    return { calls, service };
+  };
+
+  it("registers five staff routes open to every active staff role (no ADMIN-only limit)", () => {
+    expect(patientRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
+      "GET /patients/:patientId", "GET /patients/:patientId/consultations", "PATCH /patients/:patientId", "POST /patients", "POST /patients/search",
+    ]);
+    for (const route of patientRoutes) {
+      expect(route.access).toBe("staff");
+      expect(route.access === "staff" ? route.roles : "public").toBeUndefined();
+    }
+  });
+
+  it("refuses inactive, pending and inactive-organization callers before the handler, but lets practitioners and admins in", async () => {
+    const records = new Map<string, StaffRecord>();
+    const { calls, service } = fakePatients();
+    const { handler } = setup(validEnv, { staffAuthenticator: staffAuth(records), patientService: service });
+    for (const record of [{ ...kim, status: "INACTIVE" as const }, { ...kim, status: "PENDING" as const }, { ...kim, organizationStatus: "INACTIVE" as const }]) {
+      records.set(kimAuthId, record);
+      for (const route of patientRoutes) {
+        const response = await handler(jsonRequest(route, bearer(), { query: "" }));
+        expect(response.status).toBe(403);
+        expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("ACCOUNT_DISABLED");
+      }
+    }
+    expect(calls).toEqual([]);
+    for (const role of ["PRACTITIONER", "ADMIN"] as const) {
+      records.set(kimAuthId, { ...kim, role });
+      const response = await handler(jsonRequest(patientRoutes.find((route) => route.name === "patients.search")!, bearer(), {}));
+      expect(response.status).toBe(200);
+    }
+    expect(calls).toEqual([`search:PRACTITIONER:${kim.organizationId}`, `search:ADMIN:${kim.organizationId}`]);
+  });
+
+  it("keeps patient lookup working on the same token right after an admin is demoted, while admin routes are refused (AT-24)", async () => {
+    const records = new Map<string, StaffRecord>([[kimAuthId, { ...kim, role: "ADMIN" }]]);
+    const { calls, service } = fakePatients();
+    const { handler } = setup(validEnv, { staffAuthenticator: staffAuth(records), patientService: service });
+    const search = () => handler(new Request("http://localhost/api/v1/patients/search", { method: "POST", headers: { ...bearer(), "content-type": "application/json" }, body: "{}" }));
+    const adminList = () => handler(new Request("http://localhost/api/v1/admin/users", { headers: bearer() }));
+    expect((await search()).status).toBe(200);
+    records.set(kimAuthId, { ...kim, role: "PRACTITIONER" });
+    expect((await adminList()).status).toBe(403);
+    expect((await search()).status).toBe(200);
+    expect(calls).toEqual([`search:ADMIN:${kim.organizationId}`, `search:PRACTITIONER:${kim.organizationId}`]);
+  });
+
+  it("answers CONFIG_INVALID after authentication when the patient service is not configured (no plaintext fallback)", async () => {
+    const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, kim]])) });
+    for (const route of patientRoutes) {
+      const response = await handler(jsonRequest(route, bearer(), {}));
+      expect(response.status).toBe(500);
+      expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("CONFIG_INVALID");
+      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: "환자 설정 없음" });
+    }
+  });
+
+  it("sends duplicate candidates in the error envelope and logs only their count", async () => {
+    const candidate = {
+      id: "00000000-0000-4000-8000-0000000000a1", name: "합성 환자 가", phone: { status: "AVAILABLE", masked: "010-****-5678" }, sex: "FEMALE", birthYear: 1984,
+      ageAtRegistration: null, createdAt: "2026-10-01T00:00:00.000Z", lastConsultationAt: null, consultationCount: 0, lastPractitionerName: null,
+    };
+    const service = { create: async () => { throw new RouteError(409, "PATIENT_DUPLICATE_CANDIDATES", { detail: "duplicate:candidates=1", duplicateCandidates: [candidate as never], duplicateCandidateTotal: 1 }); } } as unknown as PatientService;
+    const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, kim]])), patientService: service });
+    const response = await handler(new Request("http://localhost/api/v1/patients", { method: "POST", headers: { ...bearer(), "content-type": "application/json" }, body: "{}" }));
+    expect(response.status).toBe(409);
+    const body = apiErrorResponseSchema.parse(await response.json());
+    expect(body.error.duplicateCandidates).toEqual([candidate]);
+    expect(body.error.duplicateCandidateTotal).toBe(1);
+    expect(logs.at(-1)).toMatchObject({ code: "PATIENT_DUPLICATE_CANDIDATES", detail: "duplicate:candidates=1" });
+    expect(JSON.stringify(logs)).not.toContain("합성 환자 가");
+  });
+
+  it("does not take the search text from the URL (GET /patients is not a search route)", async () => {
+    const { handler } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, kim]])), patientService: fakePatients().service });
+    const response = await handler(new Request("http://localhost/api/v1/patients?q=%ED%95%A9%EC%84%B1", { headers: bearer() }));
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe("POST");
   });
 });

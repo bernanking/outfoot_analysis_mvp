@@ -45,11 +45,14 @@ export type HealthResponse = z.infer<typeof healthResponseSchema>;
 // SELF_CHANGE_NOT_ALLOWED(409): 본인 계정의 상태·역할·비밀번호 변경 제한(마지막 사용 중 관리자 보호도 이 제한과 트랜잭션 안 요청자 재확인으로 보장).
 // INVALID_STATE(409): 현재 상태에서 할 수 없는 작업. PASSWORD_RESET_FAILED(502): 초기화 결과 미확인(다시 초기화).
 // AUTH_ADMIN_FAILED(502): 인증 서버 처리 실패(업무 DB 상태는 그대로).
+// 환자(T05, 상세는 docs/10 "환자"): PATIENT_DUPLICATE_CANDIDATES(409): 같은 기관에 같은 전화번호(정규화 기준) 환자가 있어 저장하지 않음.
+// duplicateCandidates에 후보(마스킹 정보)를 담고, 사용자가 확인한 후보 ID를 acknowledgedDuplicateIds로 다시 보내야 저장합니다(자동 병합 없음).
 export const apiErrorCodeSchema = z.enum([
   "AUTH_INVALID", "ACCOUNT_DISABLED", "FORBIDDEN",
   "NOT_FOUND", "METHOD_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED", "CONFIG_INVALID", "INTERNAL_ERROR",
   "VALIDATION_ERROR", "VERSION_CONFLICT", "LOGIN_ID_TAKEN", "ACCOUNT_PROVISIONING_INCOMPLETE", "AUTH_ACCOUNT_CONFLICT",
   "SELF_CHANGE_NOT_ALLOWED", "INVALID_STATE", "PASSWORD_RESET_FAILED", "AUTH_ADMIN_FAILED",
+  "PATIENT_DUPLICATE_CANDIDATES",
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export const apiErrorResponseSchema = z.object({
@@ -59,6 +62,10 @@ export const apiErrorResponseSchema = z.object({
     requestId: z.string().min(1),
     /** 입력 항목별 안내(VALIDATION_ERROR). 입력값 원문은 담지 않습니다. */
     fieldErrors: z.record(z.string(), z.string()).optional(),
+    /** 중복 후보(PATIENT_DUPLICATE_CANDIDATES). 같은 기관 직원이 볼 수 있는 요약이며 전화번호는 마스킹만 담습니다(최대 patientDuplicateCandidateLimit명). */
+    duplicateCandidates: z.array(z.lazy(() => patientSummarySchema)).optional(),
+    /** 같은 번호 후보의 전체 수. duplicateCandidates보다 많으면 모두 확인할 수 없어 저장할 수 없습니다(2026-10-05 검토 보완). */
+    duplicateCandidateTotal: z.int().min(0).optional(),
   }),
 });
 export type ApiErrorResponse = z.infer<typeof apiErrorResponseSchema>;
@@ -189,3 +196,186 @@ export type AdminUserCredentialResponse = z.infer<typeof adminUserCredentialResp
 
 export const adminProvisioningCancelResponseSchema = z.object({ id: z.uuid(), cancelled: z.literal(true) });
 export type AdminProvisioningCancelResponse = z.infer<typeof adminProvisioningCancelResponseSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// 환자(T05). 모든 경로는 직원 전용이며(시술자·관리자, docs/03 권한표), 서버가 요청마다 업무 DB에서 요청자의 기관·활성 상태를 확인합니다.
+// 기관은 요청자의 업무 DB 기관이고 요청 본문의 기관 ID는 받지 않습니다(정의하지 않은 항목은 VALIDATION_ERROR).
+// 아래 값 규칙은 구현 제안(P31~P33)이며 고객 확정이 아닙니다. 성별 허용값은 O03 확정 전 제안입니다.
+
+export const patientPaths = {
+  /** 검색은 검색어(이름·전화번호)가 URL·플랫폼 로그에 남지 않도록 본문으로 보냅니다(POST). */
+  search: "/patients/search",
+  create: "/patients",
+  patient: (patientId: string) => `/patients/${encodeURIComponent(patientId)}`,
+  consultations: (patientId: string) => `/patients/${encodeURIComponent(patientId)}/consultations`,
+} as const;
+
+// 전화번호 정규화(P31): NFKC → 공백·하이픈·마침표·괄호 제거 → 국가번호 +82는 0으로(+82 뒤의 0은 하나 무시) → 국내 번호만 허용.
+// 허용: 02로 시작하면 9~10자리, 그 밖의 0으로 시작하는 번호는 10~11자리(휴대전화·지역번호·070 등). 해외 번호·대표번호(1588 등)는 받지 않습니다.
+// 저장·중복 확인·검색은 정규화한 숫자열 기준이며, 원문 입력 형태는 저장하지 않습니다.
+const phoneCharacters = /^[0-9+\-().\s]+$/;
+const domesticPhone = /^(?:02\d{7,8}|0[13-9]\d{8,9})$/;
+
+/** 전화번호처럼 보이는 입력인지(숫자·+·구분 기호만, 숫자 포함). 검색어를 이름·전화번호로 나눌 때 씁니다. */
+export function looksLikePhone(raw: string): boolean {
+  const text = raw.normalize("NFKC").trim();
+  return text.length > 0 && phoneCharacters.test(text) && /\d/.test(text);
+}
+
+/** 정규화한 국내 전화번호(숫자만) 또는 형식이 맞지 않으면 null. 값은 오류 메시지에 넣지 않습니다. */
+export function normalizePatientPhone(raw: string): string | null {
+  const text = raw.normalize("NFKC").trim();
+  if (!phoneCharacters.test(text)) return null;
+  let digits = text.replace(/[\s\-().]/g, "");
+  if (digits.startsWith("+82")) digits = `0${digits.slice(3).replace(/^0/, "")}`;
+  return domesticPhone.test(digits) ? digits : null;
+}
+
+function phoneGroups(digits: string): [string, string, string] {
+  const head = digits.startsWith("02") ? 2 : 3;
+  return [digits.slice(0, head), digits.slice(head, digits.length - 4), digits.slice(-4)];
+}
+
+/** 화면 표시 형식(예: 010-1234-5678, 02-123-4567). 정규화한 번호만 넣습니다. */
+export function formatPatientPhone(digits: string): string {
+  return phoneGroups(digits).join("-");
+}
+
+/** 마스킹 표시(예: 010-****-5678). 가운데 자리 수를 드러내지 않도록 항상 별 4개입니다. */
+export function maskPatientPhone(digits: string): string {
+  const [head, , tail] = phoneGroups(digits);
+  return `${head}-****-${tail}`;
+}
+
+export const patientNameMaxLength = 50;
+/** 이름: 유니코드 NFC → 앞뒤 공백 제거 → 1~50자. */
+export const patientNameSchema = z.string().max(200).transform((value) => value.normalize("NFC").trim()).pipe(z.string().min(1).max(patientNameMaxLength));
+export const patientPhoneInputSchema = z.string().max(40).transform((value, context) => {
+  const normalized = normalizePatientPhone(value);
+  if (normalized === null) {
+    context.addIssue({ code: "custom", message: "국내 전화번호 형식이 아닙니다." });
+    return z.NEVER;
+  }
+  return normalized;
+});
+/** 성별(O03 전 구현 제안): FEMALE·MALE·UNDISCLOSED(응답 안 함). null은 미입력입니다(응답 안 함과 구분). */
+export const patientSexSchema = z.enum(["FEMALE", "MALE", "UNDISCLOSED"]);
+export type PatientSex = z.infer<typeof patientSexSchema>;
+export const patientBirthYearMin = 1900;
+/** 출생연도: 1900년 ~ 올해. 나이는 등록 시점 나이(0~150, DB 범위와 같음). 둘 중 하나만 저장합니다. */
+export const patientBirthYearSchema = z.int().min(patientBirthYearMin).refine((year) => year <= new Date().getFullYear(), "올해 이후 출생연도는 받지 않습니다.");
+export const patientAgeSchema = z.int().min(0).max(150);
+export const finalDecisionSchema = z.enum(["CARE_PLANNED", "NEEDS_MORE_INFO", "REFER_MEDICAL", "ON_HOLD"]);
+export type FinalDecision = z.infer<typeof finalDecisionSchema>;
+
+const singleAgeInput = (value: { birthYear?: number | null; ageAtRegistration?: number | null }) => value.birthYear == null || value.ageAtRegistration == null;
+const singleAgeIssue = { message: "출생연도와 등록 시 나이 중 하나만 입력합니다.", path: ["ageAtRegistration"] };
+/**
+ * 같은 번호 후보를 한 번에 보여 주고 확인받을 수 있는 최대 수(구현 제안 P34). 후보 전체가 이보다 많으면 화면에서 모두 확인할 수 없으므로
+ * 서버는 확인 목록과 관계없이 저장하지 않습니다(명시적 차단). 보여 주는 후보 수와 저장 허용 판정은 후보 전체 수로 따로 정합니다.
+ */
+export const patientDuplicateCandidateLimit = 50;
+/** 사용자가 중복이 아니라고 확인한 후보 환자 ID. 서버는 후보 전체 중 이 목록에 없는 후보가 하나라도 있으면 저장하지 않습니다. */
+export const acknowledgedDuplicateIdsSchema = z.array(z.uuid()).max(patientDuplicateCandidateLimit);
+
+/** POST /patients. 전화번호는 필수(구현 제안). 같은 번호 환자가 있으면 409 PATIENT_DUPLICATE_CANDIDATES. */
+export const patientCreateRequestSchema = z.strictObject({
+  name: patientNameSchema,
+  phone: patientPhoneInputSchema,
+  sex: patientSexSchema.nullable().default(null),
+  birthYear: patientBirthYearSchema.nullable().default(null),
+  ageAtRegistration: patientAgeSchema.nullable().default(null),
+  acknowledgedDuplicateIds: acknowledgedDuplicateIdsSchema.default([]),
+}).refine(singleAgeInput, singleAgeIssue);
+export type PatientCreateRequest = z.input<typeof patientCreateRequestSchema>;
+
+/**
+ * PATCH /patients/:id. 화면에서 본 version과 수정할 전체 값을 보냅니다(빠진 항목을 "유지"로 추측하지 않음, 비울 값은 null).
+ * 값이 모두 현재와 같으면 버전과 관계없이 변경 없이 성공합니다(재전송 안전). 다르고 버전이 다르면 409 VERSION_CONFLICT.
+ */
+export const patientUpdateRequestSchema = z.strictObject({
+  version: z.int().positive(),
+  name: patientNameSchema,
+  phone: patientPhoneInputSchema,
+  sex: patientSexSchema.nullable(),
+  birthYear: patientBirthYearSchema.nullable(),
+  ageAtRegistration: patientAgeSchema.nullable(),
+  acknowledgedDuplicateIds: acknowledgedDuplicateIdsSchema.default([]),
+}).refine(singleAgeInput, singleAgeIssue);
+export type PatientUpdateRequest = z.input<typeof patientUpdateRequestSchema>;
+
+export const patientSearchLimitDefault = 20;
+/** POST /patients/search. query가 비면 전체(최근 등록순), 전화번호 형식이면 전체 번호 일치, 그 밖은 이름 부분 일치. cursor는 앞 응답의 nextCursor. */
+export const patientSearchRequestSchema = z.strictObject({
+  query: z.string().max(60).optional(),
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.int().min(1).max(50).optional(),
+});
+export type PatientSearchRequest = z.input<typeof patientSearchRequestSchema>;
+
+/** 목록·후보용 전화번호: 마스킹만. NOT_PROVIDED는 저장된 번호 없음, UNREADABLE은 저장돼 있으나 복호화하지 못함(키 불일치·손상). */
+export const patientPhoneSummarySchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("NOT_PROVIDED") }),
+  z.object({ status: z.literal("AVAILABLE"), masked: z.string().min(1) }),
+  z.object({ status: z.literal("UNREADABLE") }),
+]);
+/** 상세용 전화번호: 마스킹과 전체 번호(환자 한 명 상세에서만 내보냄). */
+export const patientPhoneDetailSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("NOT_PROVIDED") }),
+  z.object({ status: z.literal("AVAILABLE"), masked: z.string().min(1), number: z.string().min(1) }),
+  z.object({ status: z.literal("UNREADABLE") }),
+]);
+
+export const patientSummarySchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1),
+  phone: patientPhoneSummarySchema,
+  sex: patientSexSchema.nullable(),
+  birthYear: z.int().nullable(),
+  ageAtRegistration: z.int().nullable(),
+  createdAt: z.iso.datetime({ offset: true }),
+  /** 삭제되지 않은 상담 기준 최근 접수 시각·회차 수·최근 담당자 이름(없으면 null·0). */
+  lastConsultationAt: z.iso.datetime({ offset: true }).nullable(),
+  consultationCount: z.int().min(0),
+  lastPractitionerName: z.string().nullable(),
+});
+export type PatientSummary = z.infer<typeof patientSummarySchema>;
+
+export const patientSearchResponseSchema = z.object({
+  mode: z.enum(["ALL", "NAME", "PHONE"]),
+  patients: z.array(patientSummarySchema),
+  nextCursor: z.string().nullable(),
+});
+export type PatientSearchResponse = z.infer<typeof patientSearchResponseSchema>;
+
+export const patientDetailSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1),
+  phone: patientPhoneDetailSchema,
+  sex: patientSexSchema.nullable(),
+  birthYear: z.int().nullable(),
+  ageAtRegistration: z.int().nullable(),
+  version: z.int().positive(),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+});
+export type PatientDetail = z.infer<typeof patientDetailSchema>;
+export const patientResponseSchema = z.object({ patient: patientDetailSchema });
+export type PatientResponse = z.infer<typeof patientResponseSchema>;
+export const patientMutationResponseSchema = z.object({ patient: patientDetailSchema, changed: z.boolean() });
+export type PatientMutationResponse = z.infer<typeof patientMutationResponseSchema>;
+
+/** 환자 상세의 상담 회차(삭제되지 않은 회차만, 회차 내림차순). 상담 작업 화면 연결·수정 권한은 T06~T08입니다. */
+export const patientConsultationSchema = z.object({
+  id: z.uuid(),
+  sequence: z.int().positive(),
+  status: consultationStatusSchema,
+  finalDecision: finalDecisionSchema.nullable(),
+  createdAt: z.iso.datetime({ offset: true }),
+  practitioner: z.object({ id: z.uuid(), displayName: z.string().min(1) }),
+  /** 환자 원선택과 시술자 확인 유형을 따로 담습니다(원선택을 덮어쓰지 않음). */
+  concernTypes: z.object({ patientSelected: z.array(concernTypeSchema), practitionerConfirmed: z.array(concernTypeSchema) }),
+});
+export type PatientConsultation = z.infer<typeof patientConsultationSchema>;
+export const patientConsultationsResponseSchema = z.object({ consultations: z.array(patientConsultationSchema) });
+export type PatientConsultationsResponse = z.infer<typeof patientConsultationsResponseSchema>;

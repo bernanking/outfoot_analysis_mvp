@@ -10,7 +10,8 @@ import { consultationFor } from "../data/preview";
 const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
-// 현재 사용자·역할·기관은 실제 로그인 세션의 /me(업무 DB 현재 값)입니다. 업무 화면 내용은 합성 데이터 시안입니다.
+// 현재 사용자·역할·기관은 실제 로그인 세션의 /me(업무 DB 현재 값)입니다. 업무 화면은 환자 관리(T05)·사용자 관리(T03 후속)만
+// 실제 API에 연결되어 있고, 상담·질문지·사진·분석·기록 화면은 합성 데이터 시안입니다. 상단 배지는 경로 meta.connected로 구분합니다.
 const session = useSessionStore();
 const isAdmin = computed(() => session.isAdmin);
 const loggingOut = ref(false);
@@ -22,6 +23,7 @@ async function logout(): Promise<void> {
   loggingOut.value = false;
 }
 const navSection = computed(() => route.meta.nav);
+const connectedScreen = computed(() => route.meta.connected === true);
 // 768~1279px에서는 본문 공간을 위해 좌측 메뉴를 축소 상태로 시작합니다. 1280px 이상에는 영향이 없습니다.
 const compactMenu = ref(true);
 const menuToggle = ref<HTMLButtonElement | null>(null);
@@ -106,7 +108,9 @@ onUnmounted(() => {
       </nav>
       <div class="sidebar-foot">
         <button class="sidebar-logout" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
-        <p>로그인: 실제 인증 연결</p><p>업무 화면: 합성 데이터 시안 · 기능 미연결</p>
+        <p>로그인: 실제 인증 연결</p>
+        <p>실제 연결: 환자 관리{{ isAdmin ? ' · 사용자 관리' : '' }}</p>
+        <p>합성 시안: 상담·질문지·사진·분석{{ isAdmin ? '·기록' : '' }} 화면</p>
       </div>
     </aside>
 
@@ -116,8 +120,14 @@ onUnmounted(() => {
         <button ref="menuToggle" class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="staff-menu" aria-label="메뉴 열기" @click="openMenu()">☰</button>
         <div class="topbar-organization">
           <span class="organization-name">{{ session.me?.organization.name }}</span><span class="organization-short">OUTFOOT</span>
-          <UiStatusBadge class="desktop-preview-badge" label="업무 화면 시안 · 합성 데이터" tone="info" />
-          <UiStatusBadge class="mobile-preview-badge" label="시안" tone="info" />
+          <template v-if="connectedScreen">
+            <UiStatusBadge class="desktop-preview-badge" label="실제 서버 연결 화면" tone="success" />
+            <UiStatusBadge class="mobile-preview-badge" label="실제" tone="success" />
+          </template>
+          <template v-else>
+            <UiStatusBadge class="desktop-preview-badge" label="업무 화면 시안 · 합성 데이터" tone="info" />
+            <UiStatusBadge class="mobile-preview-badge" label="시안" tone="info" />
+          </template>
         </div>
         <div class="topbar-user">
           <span class="current-user" title="로그인한 계정(업무 DB 기준 역할)">{{ session.displayName }} · {{ session.roleLabel }}</span>

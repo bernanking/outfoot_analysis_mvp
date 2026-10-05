@@ -33,7 +33,7 @@ describe("T04A preview review fixes", () => {
   it("links breadcrumb parents and marks the current screen", async () => {
     const { wrapper } = await open(ConsultationWorkPage, "/consultations/c-103/visit");
     const crumb = wrapper.get('nav[aria-label="현재 위치"]');
-    expect(crumb.findAll("a").map((link) => link.attributes("href"))).toEqual(["/consultations", "/patients/p-c"]);
+    expect(crumb.findAll("a").map((link) => link.attributes("href"))).toEqual(["/consultations", "/patients/00000000-0000-4000-8000-0000000000a3"]);
     expect(crumb.get('[aria-current="page"]').text()).toBe("방문상담");
   });
 
@@ -95,18 +95,11 @@ describe("T04A preview review fixes", () => {
     expect(wrapper.text()).toContain("합성 중복 접수 정리 예시");
   });
 
-  it("excludes deleted consultation from regular list and patient history", async () => {
+  it("excludes deleted consultation from the regular (synthetic) consultation list", async () => {
+    // 환자 목록·상세의 회차(T05부터 실제 API)는 서버가 삭제된 상담을 빼고 돌려줍니다(api-core 테스트·patients:check-local).
     const list = await open(ConsultationsPage, "/consultations");
     expect(list.wrapper.findAll("tbody tr")).toHaveLength(8);
     expect(list.wrapper.text()).not.toContain("2026-09-24");
-    const patients = await open(PatientsPage, "/patients");
-    const patientRow = patients.wrapper.findAll("tbody tr").find((row) => row.text().includes("합성 환자 가"))!;
-    expect(patientRow.text()).toContain("2026-09-23");
-    expect(patientRow.text()).toContain("1회");
-    expect(patientRow.text()).not.toContain("2026-09-24");
-    const detail = await open(PatientsPage, "/patients/p-a");
-    expect(detail.wrapper.findAll("tbody tr")).toHaveLength(1);
-    expect(detail.wrapper.text()).not.toContain("2026-09-24");
   });
 
   it("shows unsubmitted type as unselected in list, header, and questionnaire", async () => {
@@ -155,16 +148,8 @@ describe("T04A preview review fixes", () => {
     expect(result.wrapper.text()).toContain("미구성이며 측정값 없음");
   });
 
-  it("shows matching synthetic consultation rounds in patient history", async () => {
-    const { wrapper } = await open(PatientsPage, "/patients/p-d");
-    expect(wrapper.findAll("tbody tr")).toHaveLength(3);
-    expect(wrapper.text()).toContain("3회");
-    expect(wrapper.text()).toContain("2회");
-    expect(wrapper.text()).toContain("1회");
-  });
-
   it("updates intake patient selection when patientId is removed from the same route", async () => {
-    const { wrapper, router } = await open(IntakePage, "/consultations/new?patientId=p-a");
+    const { wrapper, router } = await open(IntakePage, "/consultations/new?patientId=00000000-0000-4000-8000-0000000000a1");
     expect(wrapper.get(".candidate-row").text()).toContain("합성 환자 가");
     expect(wrapper.get(".candidate-row").text()).toContain("새 상담은 2회차");
     await router.push("/consultations/new");
@@ -177,7 +162,7 @@ describe("T04A preview review fixes", () => {
 
 describe("T04B registration, intake, and admin flows", () => {
   it("searches patients in intake and lets a preselected patient be changed", async () => {
-    const { wrapper } = await open(IntakePage, "/consultations/new?patientId=p-b");
+    const { wrapper } = await open(IntakePage, "/consultations/new?patientId=00000000-0000-4000-8000-0000000000a2");
     await wrapper.get(".candidate-row button").trigger("click");
     await wrapper.get('input[type="search"]').setValue("7833");
     expect(wrapper.find('a[href="/patients/new?from=intake"]').exists()).toBe(true);
@@ -197,9 +182,10 @@ describe("T04B registration, intake, and admin flows", () => {
     expect(wrapper.findAll(".link-card .primary-button, .link-card .primary-link")).toHaveLength(1);
   });
 
-  it("returns registration opened from intake to the intake flow", async () => {
+  it("keeps the intake return path for registration opened from intake and says the synthetic intake cannot take the new patient yet", async () => {
     const { wrapper } = await open(PatientsPage, "/patients/new?from=intake");
-    expect(wrapper.get(".action-bar .primary-button").text()).toContain("등록 후 상담 접수 계속");
+    expect(wrapper.text()).toContain("상담 접수 화면은 아직 합성 시안이라 등록한 환자를 이어 받지 못합니다");
+    expect(wrapper.get(".action-bar .primary-button").text()).toBe("환자 등록");
     expect(wrapper.get(".action-bar a").attributes("href")).toBe("/consultations/new");
     await wrapper.get('input[value="AGE"]').setValue(true);
     expect(wrapper.text()).toContain("현재 나이");

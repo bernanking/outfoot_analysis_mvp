@@ -43,11 +43,11 @@ T01에서 기존 AI 호출 실험 코드를 제거하고 workspace를 만들었�
 
 ## 웹 내부 규칙
 
-업무 기능은 `features/auth`, `patients`, `consultations`, `questionnaires`, `media`, `footprints`, `ai-analysis`, `reports`, `admin`으로 나눕니다. 페이지·컴포넌트는 fetch나 Supabase SDK를 직접 쓰지 않고 `services/`의 기능별 서비스 모듈을 거칩니다. `services/config.ts`가 공개 설정을, `services/http.ts`가 업무 API 호출·계약 검증·오류 변환을 맡습니다. Supabase SDK(로그인)는 `services/auth.ts`에만 둡니다(ESLint로 강제, `@supabase/auth-js`만 사용). `services/me.ts`가 현재 직원 조회, `stores/session.ts`가 로그인 상태(실제 인증)를 맡고, `stores/preview.ts`는 합성 화면의 목록 경로 기억만 둡니다. 범용 UI만 `components/ui`에 두고 업무 컴포넌트는 해당 feature에 둡니다(현재는 `components/work`·`components/admin`처럼 `components/<기능>` 폴더, T03 후속의 사용자 관리 화면은 `components/admin`과 `services/adminUsers.ts`).
+업무 기능은 `features/auth`, `patients`, `consultations`, `questionnaires`, `media`, `footprints`, `ai-analysis`, `reports`, `admin`으로 나눕니다. 페이지·컴포넌트는 fetch나 Supabase SDK를 직접 쓰지 않고 `services/`의 기능별 서비스 모듈을 거칩니다. `services/config.ts`가 공개 설정을, `services/http.ts`가 업무 API 호출·계약 검증·오류 변환을 맡습니다. Supabase SDK(로그인)는 `services/auth.ts`에만 둡니다(ESLint로 강제, `@supabase/auth-js`만 사용). `services/me.ts`가 현재 직원 조회, `stores/session.ts`가 로그인 상태(실제 인증)를 맡고, `stores/preview.ts`는 합성 화면의 목록 경로 기억만 둡니다. 환자 화면(T05)은 `services/patients.ts`를 거치고, 검색어·등록 안내는 URL이 아니라 `stores/patientList.ts`(메모리, 세션 종료 때 삭제)에 둡니다. 범용 UI만 `components/ui`에 두고 업무 컴포넌트는 해당 feature에 둡니다(현재는 `components/work`·`components/admin`처럼 `components/<기능>` 폴더, T03 후속의 사용자 관리 화면은 `components/admin`과 `services/adminUsers.ts`, T05의 환자 화면은 `components/patients`와 `services/patients.ts`).
 
 ## 서버 내부 규칙
 
-- `packages/api-core`: 업무 모듈은 `src/modules/<이름>`에 두고(T03에서 `auth`, T03 후속에서 `admin`), route·service·schema·tests를 가집니다. 처리기가 오류 응답을 낼 때는 `src/errors.ts`의 `RouteError`를 던집니다. 저장소·인증·파일 접근은 `src/ports.ts`의 타입으로만 의존하고 구현은 진입점에서 주입합니다. Supabase SDK·`Deno`·`process`·`node:*`를 쓰지 않습니다.
+- `packages/api-core`: 업무 모듈은 `src/modules/<이름>`에 두고(T03에서 `auth`, T03 후속에서 `admin`, T05에서 `patients`), route·service·schema·tests를 가집니다. 처리기가 오류 응답을 낼 때는 `src/errors.ts`의 `RouteError`를 던집니다. 저장소·인증·파일 접근은 `src/ports.ts`의 타입으로만 의존하고 구현은 진입점에서 주입합니다. Supabase SDK·`Deno`·`process`·`node:*`를 쓰지 않습니다.
 - `supabase/functions/api`: 환경변수 읽기, 로그 출력, Supabase SDK·DB 연결·토큰 검증·Storage 구현 같은 실행환경 연동만 둡니다. 업무 규칙을 이곳에 다시 구현하지 않습니다.
 - 외부 분석과 AI는 공급자 어댑터를 거쳐 모듈이 SDK에 직접 결합하지 않게 합니다.
 

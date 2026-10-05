@@ -92,7 +92,7 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 업무 모듈은 `packages/api-core/src/modules/<이름>`에 두고(T03에서 `auth`부터 생성), 저장소·인증·파일 구현은 진입점에서 주입합니다.
 
 - `auth`(T03 1단계 구현): Bearer 토큰 추출, JWKS 기반 접근 토큰 검증(`accessToken.ts`), 업무 사용자 매핑과 역할·기관·활성 상태 확인(`staffAuthenticator.ts`), `/me` 응답. 경로 표(`app.ts` `apiRoutes`)는 경로마다 `public`·`staff` 접근 방식을 반드시 지정하고, `staff` 경로는 인증을 통과해야 처리기가 실행되며 `roles`로 업무 DB 현재 역할을 제한합니다
-- `patients`: 환자 기본정보와 검색
+- `patients`(T05 구현): 환자 검색·등록·수정·전화번호 중복 후보·상담 회차 조회(`patients.ts`, 경로 `routes.ts`), 전화번호 암호화·조회 해시(`phoneProtection.ts`, 웹 표준 WebCrypto만 사용). DB 쿼리는 `PatientStore` 경계로 진입점(`supabase/functions/api/database.ts`)이 구현하고, 키는 진입점이 함수 비밀값에서 읽어 주입합니다(P31~P34).
 - `consultations`: 회차, 담당자, 상태, 수정 버전
 - `questionnaires`: 고정 정의, 링크 토큰, 제출 스냅샷
 - `media`: 파일 메타데이터, 업로드·다운로드 권한

@@ -1,7 +1,7 @@
 // 플랫폼 연동 경계(타입만 있음). 업무 규칙은 이 타입에만 의존하고 Supabase SDK·Deno·Node 전용 API를 직접 쓰지 않습니다.
 // 구현체는 실행환경 진입점(현재 supabase/functions/*)에 두고, 해당 기능 작업 때 필요한 것만 만듭니다.
 // AWS 이전 시 같은 타입으로 RDS·S3·Node 구현을 붙입니다(docs/19_PLATFORM_MIGRATION.md).
-import type { AccountStatus, StaffRole } from "@outfoot/contracts";
+import type { AccountStatus, ConcernType, ConsultationStatus, FinalDecision, PatientSex, StaffRole } from "@outfoot/contracts";
 
 /**
  * 요청한 직원. 인증 사용자 ID(authUserId, 예: Supabase auth.users.id)와 업무 사용자 ID(appUserId)를 분리합니다.
@@ -76,14 +76,15 @@ export interface AccountRecord {
 }
 
 export type AuditAction =
-  | "USER_CREATED" | "USER_DEACTIVATED" | "USER_REACTIVATED" | "USER_ROLE_CHANGED" | "USER_PASSWORD_RESET" | "USER_PROVISIONING_CANCELLED";
+  | "USER_CREATED" | "USER_DEACTIVATED" | "USER_REACTIVATED" | "USER_ROLE_CHANGED" | "USER_PASSWORD_RESET" | "USER_PROVISIONING_CANCELLED"
+  | "PATIENT_CREATED" | "PATIENT_UPDATED";
 
-/** 감사 기록 한 건. metadata는 바뀐 값의 요약만 담고 비밀번호·토큰·키를 담지 않습니다. */
+/** 감사 기록 한 건. metadata는 바뀐 값의 요약(환자는 바뀐 항목 이름만)을 담고 비밀번호·토큰·키·이름·전화번호 값을 담지 않습니다. */
 export interface AuditEntry {
   organizationId: string;
   actorUserId: string;
   action: AuditAction;
-  entityType: "APP_USER";
+  entityType: "APP_USER" | "PATIENT";
   entityId: string;
   metadata: Record<string, string | boolean>;
   requestId: string;
@@ -138,6 +139,92 @@ export interface AuthAdmin {
   /** 비밀번호 설정 또는 로그인 차단(banned=true: 장기 ban, false: 해제). */
   updateUser(id: string, changes: { password?: string; banned?: boolean }): Promise<"UPDATED" | "NOT_FOUND">;
   deleteUser(id: string): Promise<"DELETED" | "NOT_FOUND">;
+}
+
+/** 환자 행의 현재 값(T05). 전화번호는 암호문·조회 해시만 담고, 평문은 PatientPhoneProtector로 서버 안에서만 다룹니다. */
+export interface PatientRecord {
+  id: string;
+  organizationId: string;
+  name: string;
+  phoneEncrypted: Uint8Array | null;
+  phoneLookupHash: string | null;
+  sex: PatientSex | null;
+  birthYear: number | null;
+  ageAtRegistration: number | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 목록·후보 행. cursorKey는 등록 시각(마이크로초까지)의 문자열로, 다음 페이지 기준에만 씁니다. */
+export interface PatientListRow extends PatientRecord {
+  cursorKey: string;
+  lastConsultationAt: string | null;
+  consultationCount: number;
+  lastPractitionerName: string | null;
+}
+
+/** 환자 검색 조건. 기관은 요청자의 업무 DB 기관이며 이름(부분 일치) 또는 전화번호 조회 해시(완전 일치) 중 하나만 씁니다. */
+export interface PatientSearchFilter {
+  organizationId: string;
+  name?: string;
+  phoneLookupHash?: string;
+  /** 이 기준(등록 시각, ID)보다 뒤(오래된 쪽)의 행만. */
+  after?: { createdAt: string; id: string };
+  limit: number;
+}
+
+export interface PatientConsultationRecord {
+  id: string;
+  sequence: number;
+  status: ConsultationStatus;
+  finalDecision: FinalDecision | null;
+  createdAt: string;
+  practitionerId: string;
+  practitionerName: string;
+  patientSelected: ConcernType[];
+  practitionerConfirmed: ConcernType[];
+}
+
+export type PatientChanges = Partial<Pick<PatientRecord, "name" | "phoneEncrypted" | "phoneLookupHash" | "sex" | "birthYear" | "ageAtRegistration">>;
+
+/** 환자 쓰기 트랜잭션 안의 연산. 구현은 모든 쿼리를 서버 전용 역할로 한 트랜잭션에서 실행하고, 판단(권한·중복·버전)은 이 패키지가 합니다. */
+export interface PatientTransaction {
+  /** 요청자 행을 공유 잠금(select ... for share)으로 읽어 현재 상태와 기관 상태를 돌려줍니다. 다른 기관이면 null. 사용 중지와 쓰기가 엇갈리지 않게 합니다. */
+  actorState(organizationId: string, appUserId: string): Promise<{ userStatus: AccountStatus; organizationStatus: "ACTIVE" | "INACTIVE" } | null>;
+  /** 같은 기관·같은 전화번호(조회 해시)의 등록·변경을 차례로 처리하는 트랜잭션 잠금. */
+  lockPhone(organizationId: string, phoneLookupHash: string): Promise<void>;
+  /**
+   * 같은 기관에서 같은 조회 해시를 가진 삭제되지 않은 환자(excludeId 제외). candidates는 최근 등록순 limit명까지, total은 후보 전체 수입니다.
+   * 저장 허용 판정은 total로 하고(보여 준 후보 수가 아님), total이 limit 이하일 때만 candidates가 후보 전체입니다.
+   */
+  findByPhone(organizationId: string, phoneLookupHash: string, options: { excludeId?: string; limit: number }): Promise<{ candidates: PatientListRow[]; total: number }>;
+  /** 삭제되지 않은 환자 행을 잠그고(select ... for update) 현재 값을 돌려줍니다. 다른 기관·없음·삭제면 null. */
+  lockPatient(organizationId: string, id: string): Promise<PatientRecord | null>;
+  insert(input: Omit<PatientRecord, "version" | "createdAt" | "updatedAt">): Promise<PatientRecord>;
+  /** 잠근 행을 바꾸고 version을 1 올립니다. expectedVersion과 다르면 바꾸지 않고 null. */
+  update(id: string, changes: PatientChanges, expectedVersion: number): Promise<PatientRecord | null>;
+  appendAudit(entry: AuditEntry): Promise<void>;
+}
+
+export interface PatientStore {
+  search(filter: PatientSearchFilter): Promise<PatientListRow[]>;
+  /** 삭제되지 않은 환자. 다른 기관·없음·삭제면 null. */
+  get(organizationId: string, id: string): Promise<PatientRecord | null>;
+  /** 환자의 삭제되지 않은 상담 회차(회차 내림차순). 환자가 없으면(다른 기관·삭제 포함) null. */
+  listConsultations(organizationId: string, patientId: string): Promise<PatientConsultationRecord[] | null>;
+  transaction<T>(work: (tx: PatientTransaction) => Promise<T>): Promise<T>;
+}
+
+/**
+ * 환자 전화번호 보호. 암호화는 환자 ID·기관에 묶고(다른 행으로 옮긴 암호문은 복호화 실패), 조회 해시는 기관 범위의 키 기반 해시입니다.
+ * 키는 진입점이 함수 비밀값에서 읽어 넘기며, 이 경계 밖으로 평문 번호·키를 내보내지 않습니다(로그·감사·오류 메시지 포함).
+ */
+export interface PatientPhoneProtector {
+  encrypt(input: { organizationId: string; patientId: string; phone: string }): Promise<Uint8Array>;
+  /** 복호화한 정규화 번호. 실패(키 불일치·손상·형식 오류)면 PatientPhoneUnreadable을 던집니다. */
+  decrypt(input: { organizationId: string; patientId: string; encrypted: Uint8Array }): Promise<string>;
+  lookupHash(input: { organizationId: string; phone: string }): Promise<string>;
 }
 
 /**

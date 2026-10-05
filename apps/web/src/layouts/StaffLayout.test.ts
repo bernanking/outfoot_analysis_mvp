@@ -35,7 +35,7 @@ describe("staff layout with a signed-in session", () => {
   it.each([
     ["/consultations/c-103/visit", "/consultations"],
     ["/consultations/c-101/print", "/consultations"],
-    ["/patients/p-a", "/patients"],
+    ["/patients/00000000-0000-4000-8000-0000000000a1", "/patients"],
     ["/consultations/new", "/consultations/new"],
     ["/patients/new", "/patients/new"],
   ])("keeps the parent menu active on %s", async (path, activeHref) => {
@@ -51,10 +51,30 @@ describe("staff layout with a signed-in session", () => {
     expect(wrapper.get(".organization-name").text()).toBe("OUTFOOT 합성 기관");
     expect(wrapper.find("#preview-role").exists()).toBe(false);
     expect(wrapper.find(".topbar-user details.preview-tools").exists()).toBe(false);
-    // 실제 로그인과 합성 업무 화면을 구분해 표시합니다.
+    // 실제 로그인·실제 연결 화면(환자 관리, 관리자는 사용자 관리)과 합성 시안 화면을 구분해 표시합니다(T05).
     expect(wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
-    expect(wrapper.get(".sidebar-foot").text()).toContain("로그인: 실제 인증 연결");
-    expect(wrapper.get(".sidebar-foot").text()).toContain("업무 화면: 합성 데이터 시안 · 기능 미연결");
+    const foot = wrapper.get(".sidebar-foot").text();
+    expect(foot).toContain("로그인: 실제 인증 연결");
+    expect(foot).toContain("실제 연결: 환자 관리");
+    expect(foot).not.toContain("사용자 관리");
+    expect(foot).toContain("합성 시안: 상담·질문지·사진·분석 화면");
+    expect(foot).not.toContain("기능 미연결");
+  });
+
+  it("switches the top badge by route: connected screens say so, synthetic screens stay labelled as previews", async () => {
+    const patients = await mountLayout("/patients");
+    expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
+    expect(patients.wrapper.get(".mobile-preview-badge").text()).toBe("실제");
+    await patients.router.push("/consultations/c-101/intake");
+    await flushPromises();
+    expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
+    const admin = await mountLayout("/admin/users", "ADMIN");
+    expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
+    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("실제 연결: 환자 관리 · 사용자 관리");
+    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("합성 시안: 상담·질문지·사진·분석·기록 화면");
+    await admin.router.push("/admin/records/audit");
+    await flushPromises();
+    expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
   });
 
   it("shows operations links only when /me says ADMIN", async () => {
