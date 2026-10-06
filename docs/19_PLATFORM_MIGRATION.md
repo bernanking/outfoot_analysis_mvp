@@ -1,6 +1,8 @@
 # 플랫폼 이전 경계 (Supabase → AWS 후보)
 
-2026-10-02 사용자 결정 D26의 실행 기준입니다. MVP는 Cloudflare 정적 웹 + Supabase로 출시하고, 서비스 지속이 확인되면 AWS(Vue + Node.js + PostgreSQL, EC2·RDS·S3)로 옮길 수 있게 준비합니다. **이전 일정·여부는 미정(O14)이며 지금 AWS 자원을 만들지 않습니다.** 이전 대비는 작은 경계와 기록으로만 하고, 아직 쓰지 않는 범용 계층이나 모든 공급자용 구현을 미리 만들지 않습니다.
+> **현재 상태(2026-10-06 D29): 참고 자료입니다.** OUTFOOT는 Cloudflare 정적 웹 + Supabase로 운영하며 AWS 이전 계획·일정은 없습니다. 사용자 증가나 기능 고도화로 필요해질 때 성능·비용·운영 측면에서 재검토합니다(O14, T19는 현재 계획 밖). 이 문서는 현재 실행 계획이 아니며 AWS 전용 구현·추가 이전 준비를 하지 않습니다. 계속 유지하는 것은 이미 둔 런타임 중립 경계(`packages/api-core`의 실행환경 분리, 웹 `services/` 경계, 그 경계 검사)와 아래 Supabase 전용 기능의 사용 기록입니다. 아래 본문은 D26 기준으로 작성했습니다.
+
+2026-10-02 사용자 결정 D26의 실행 기준입니다(2026-10-06 D29로 참고 자료로 바뀜). MVP는 Cloudflare 정적 웹 + Supabase로 출시하고, 서비스 지속이 확인되면 AWS(Vue + Node.js + PostgreSQL, EC2·RDS·S3)로 옮길 수 있게 준비합니다. **이전 일정·여부는 미정(O14)이며 지금 AWS 자원을 만들지 않습니다.** 이전 대비는 작은 경계와 기록으로만 하고, 아직 쓰지 않는 범용 계층이나 모든 공급자용 구현을 미리 만들지 않습니다.
 
 ## 교체 관계
 
@@ -20,7 +22,7 @@
 
 ## Supabase 전용 기능과 대체
 
-사용 여부는 해당 작업에서 쓰기 시작할 때 이 표를 갱신합니다.
+사용 여부는 해당 작업에서 쓰기 시작할 때 이 표를 갱신합니다. 2026-10-06 D29 뒤에도 "사용 계획"·"필요한 이유"(플랫폼 의존 기록)는 계속 갱신하되, "이전 시 대체" 열은 참고로만 적고 AWS 대체 방법을 따로 조사·구현하지 않습니다.
 
 | 기능 | 사용 계획 | 필요한 이유 | 이전 시 대체 |
 | --- | --- | --- | --- |
@@ -33,12 +35,12 @@
 | Vault | T10A(작업 실행 키 보관) | cron 호출 키 비밀 보관 | AWS Secrets Manager 등 |
 | pgTAP·`supabase test db` | T02 DB 검사(`supabase/tests/database`) | RLS·권한·제약 회귀 검사 | pgTAP은 PostgreSQL 확장이므로 RDS 지원 여부를 이전 시 확인하고, 실행은 `pg_prove` 등 일반 도구로 대체 |
 | Data API(PostgREST) 접근 검사 스크립트 | T02(`scripts/check-data-api-access.mjs`) | Supabase Data API로 업무 테이블에 접근할 수 없음을 확인 | Data API가 없는 RDS에서는 불필요(DB 권한 검사는 pgTAP으로 유지) |
-| Edge Function 자동 주입 변수 | `SUPABASE_URL`(T03: JWKS 주소), `SUPABASE_DB_URL`(T03: 직접 연결). `SUPABASE_SERVICE_ROLE_KEY`(T03 후속: Auth Admin API 호출 전용, 업무 DB 접근에는 쓰지 않음, 웹·로그로 내보내지 않음). 그 밖의 `SUPABASE_*_KEY(S)`는 쓰지 않음. 원격에서 레거시 키를 끄면 새 secret 키 주입 방식으로 바꿔야 하는지 T18 확인 | 연결 정보 | 진입점에서 일반 환경변수로 대체(`EnvReader`), JWKS 주소·DB 접속 정보 직접 지정 |
+| Edge Function 자동 주입 변수 | `SUPABASE_URL`(T03: JWKS 주소), `SUPABASE_DB_URL`(T03: 직접 연결). `SUPABASE_SERVICE_ROLE_KEY`(T03 후속: Auth Admin API 호출 전용, 업무 DB 접근에는 쓰지 않음, 웹·로그로 내보내지 않음). 그 밖의 `SUPABASE_*_KEY(S)`는 쓰지 않음. 원격에서 레거시 키를 끄면 새 secret 키 주입 방식으로 바꿔야 하는지 T18(2026-10-06 D29로 T18A) 확인 | 연결 정보 | 진입점에서 일반 환경변수로 대체(`EnvReader`), JWKS 주소·DB 접속 정보 직접 지정 |
 | 서버 전용 DB 역할 `outfoot_api`(T03) | 함수가 트랜잭션 안에서 `SET LOCAL ROLE`로 전환. 권한은 마이그레이션이 연 범위뿐: 직원 인증용 열 조회(1단계, `app_users` 8열·`organizations` 3열), 계정관리용 `app_users` 조회 열 3개 추가·`PENDING` 예약 행 추가·삭제·지정 5개 열(`role`·`status`·`password_change_required`·`version`·`auth_sync_required`) 수정·`audit_logs` 추가(T03 후속), 환자 조회·추가·수정과 회차 표시 열 조회(T05), 각각 행 정책(2026-10-05 정정·T05 추가). 같은 번호 직렬화에 쓰는 `pg_advisory_xact_lock`·`hashtextextended`는 PostgreSQL 기본 함수 | 직접 연결의 최소 권한 | 표준 PostgreSQL 기능이라 RDS에서도 같은 마이그레이션. 연결 계정(`grant outfoot_api to postgres`)만 RDS 마스터·앱 계정으로 바꿈 |
 | Supabase Auth JWKS·토큰 형식(T03) | `<SUPABASE_URL>/auth/v1/.well-known/jwks.json`, 대상 `authenticated`, 발급자 `AUTH_JWT_ISSUER` | 직원 토큰 서명 검증 | Supabase Auth를 유지하면 그대로, 바꾸면 새 체계의 JWKS·발급자·대상으로 설정만 교체(검증 코드는 표준 JWT) |
 | `auth.users` 직접 조회(로컬 준비 스크립트만) | `scripts/setup-local-staff-auth.mjs`가 이메일로 기존 인증 사용자를 찾음(재실행 대비) | 로컬 합성 계정 준비 | 앱 실행 경로에는 없음. 이전 시 새 인증 체계의 관리 API로 대체 |
 | Supabase Auth Admin API(T03 후속) | `supabase/functions/api/authAdmin.ts`가 `/auth/v1/admin/users`로 사용자 생성(지정 ID·`email_confirm`·`app_metadata.outfoot_app_user_id`)·조회·비밀번호 설정·ban(`ban_duration` 876000h, 해제 `none`)·삭제. 업무 규칙은 `AuthAdmin` 경계(`packages/api-core/src/ports.ts`)에만 의존 | 관리자 계정 생성·사용 중지·비밀번호 초기화 | 인증 체계를 바꾸면 `AuthAdmin` 구현만 교체(사용자 생성·조회·비밀번호 설정·로그인 차단·삭제). ban이 세션을 지우지 않고 비밀번호 설정이 세션을 폐기하는 동작(P29)은 Supabase Auth 관찰값이라 새 체계에서 다시 확인 |
-| 함수 비밀값의 환자 전화번호 보호 키(T05) | `PATIENT_PHONE_ENCRYPTION_KEY`·`PATIENT_PHONE_LOOKUP_KEY`(로컬 `supabase/functions/.env`, 원격 `supabase secrets`는 T18). 암호화·해시는 웹 표준 WebCrypto(AES-256-GCM·HMAC-SHA-256)라 `packages/api-core`에 있음 | 환자 전화번호 암호화·중복 확인 | Node에서도 같은 코드. 키는 AWS Secrets Manager 등으로 옮기되 같은 키를 옮겨야 기존 암호문·조회 해시를 그대로 씀(키를 바꾸면 재암호화·해시 재계산) |
+| 함수 비밀값의 환자 전화번호 보호 키(T05) | `PATIENT_PHONE_ENCRYPTION_KEY`·`PATIENT_PHONE_LOOKUP_KEY`(로컬 `supabase/functions/.env`, 원격 `supabase secrets`는 T18 → 2026-10-06 D29로 중간 검수 환경 T18A·운영 T18B). 암호화·해시는 웹 표준 WebCrypto(AES-256-GCM·HMAC-SHA-256)라 `packages/api-core`에 있음 | 환자 전화번호 암호화·중복 확인 | Node에서도 같은 코드. 키는 AWS Secrets Manager 등으로 옮기되 같은 키를 옮겨야 기존 암호문·조회 해시를 그대로 씀(키를 바꾸면 재암호화·해시 재계산) |
 | `auth.users`·`auth.sessions` 조회(로컬 검사 스크립트만) | `scripts/check-admin-accounts.mjs`가 인증 사용자 수·이메일 확인 상태·`app_metadata`·세션 행 수를 읽어 판정(쓰기 없음) | 계정관리 통합 검사 | 앱 실행 경로에는 없음. 이전 시 새 인증 체계의 조회 API로 대체 |
 
 ## 인증 이전 쟁점
@@ -54,7 +56,7 @@
 
 ## 운영비 발생 항목과 추정에 필요한 사용량
 
-금액은 요금제·환율·약관이 바뀌므로 문서에 고정하지 않고, 계정·예산 결정(O08) 때 공식 요금표로 계산합니다.
+금액은 요금제·환율·약관이 바뀌므로 문서에 고정하지 않고, 계정·예산 결정(O08) 때 공식 요금표로 계산합니다. 원격 중간 검수 환경(T18A)도 비용 대상입니다(D29).
 
 | 항목 | 비용 발생 요인 | 추정에 필요한 사용량 |
 | --- | --- | --- |
@@ -66,4 +68,4 @@
 | Cloudflare 정적 제공 | 정적 자산 요청은 무료·무제한(2026-10-02 공식 문서). 도메인 비용은 별도 | 도메인 보유 여부 |
 | 외부 AI(O06·O07 이후) | 호출당 입력·출력 토큰, 이미지 전송 여부, 재시도 | 회차당 분석 횟수, 건당 토큰, 실패·재시도율 |
 | 발도장 분석 서버(필요 시) | 외부 실행 서버 상시 비용 | 분석 방식 결정(O01·O02) 후 처리 시간·빈도 |
-| AWS 이전 시 | EC2·RDS·S3·전송·백업 | 위 사용량 실측값(MVP 운영 데이터) |
+| AWS 이전 시(현재 계획 없음, D29) | EC2·RDS·S3·전송·백업 | 위 사용량 실측값(MVP 운영 데이터) |

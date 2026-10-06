@@ -55,7 +55,7 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 - 업무 테이블은 Data API에 자동 노출하지 않고(`auto_expose_new_tables = false`) RLS를 켠 상태로 만듭니다. 브라우저 접근이 필요한 객체가 생기면 해당 마이그레이션에서 GRANT와 최소 RLS 정책을 함께 추가하고 이유를 적습니다(P19).
 - 최종확정은 한 DB 트랜잭션(DB 함수)에서 권한 확인 결과, 최신 입력 버전과 분석 입력 버전 비교, 확정본 개정 생성, 상담 상태 변경, 감사 기록을 함께 처리합니다. 하나라도 실패하면 전체를 취소합니다. 입력 수정과의 동시 요청, 중복 확정 요청, 담당자·권한 변경과의 경합을 막는 방법(예: 상담 행 잠금, `version` 비교, 확정 요청 키·개정 번호 유일 제약, 트랜잭션 안에서 담당자·역할 재확인)은 T15에서 구현하고 [검수](14_ACCEPTANCE_TESTS.md) AT-34~37로 검증합니다. 이번 문서는 방식을 확정하지 않습니다.
 - 낙관적 잠금은 `version` 열 비교로 처리하고(`UPDATE ... WHERE id = ? AND version = ?`), 영향 행이 0이면 `VERSION_CONFLICT`입니다.
-- 표준 PostgreSQL 기능을 먼저 씁니다. `gen_random_uuid()`(PostgreSQL 13+ 기본)처럼 RDS에서도 같은 기능을 우선합니다. Supabase 전용 기능·확장(pg_cron, pg_net, Vault, `auth` 스키마, Storage 스키마)을 쓰면 [이전 문서](19_PLATFORM_MIGRATION.md#supabase-전용-기능과-대체)에 필요성과 대체 방법을 적습니다.
+- 표준 PostgreSQL 기능을 먼저 씁니다. `gen_random_uuid()`(PostgreSQL 13+ 기본)처럼 RDS에서도 같은 기능을 우선합니다. Supabase 전용 기능·확장(pg_cron, pg_net, Vault, `auth` 스키마, Storage 스키마)을 쓰면 [플랫폼 의존 기록](19_PLATFORM_MIGRATION.md#supabase-전용-기능과-대체)에 사용 여부와 필요성을 기록하고, 이미 적은 대체 방법은 참고로 보존합니다(2026-10-06 D29 검토 보완: AWS 대체 방법을 새로 조사·구현하지 않음).
 - 시드 데이터는 합성 데이터만 `supabase/seed.sql`에 둡니다(T02).
 
 ## T02 구현 (2026-10-02, `supabase/migrations/20261002091646_t02_core_schema.sql`, 검토 보완 `20261002093918_t02_review_constraints.sql`)

@@ -1,6 +1,6 @@
 # 기술 아키텍처 기준
 
-2026-10-02 사용자 결정 D25·D26으로 MVP 구성을 바꿨습니다. 2026-09-22의 Cloudflare Workers API·D1·R2 구성(D19 일부·D22·P10)은 아래 [이전 구성](#이전-구성-2026-09-22)에 기록으로 남깁니다. 라이브러리 버전은 호환성·라이선스를 확인해 루트 lockfile로 고정하고, PrimeVue·테마 버전은 [디자인 문서](07_DESIGN_SYSTEM.md)에 기록합니다. AWS 이전 경계는 [플랫폼 이전 문서](19_PLATFORM_MIGRATION.md)를 따릅니다.
+2026-10-02 사용자 결정 D25·D26으로 MVP 구성을 바꿨습니다. 2026-09-22의 Cloudflare Workers API·D1·R2 구성(D19 일부·D22·P10)은 아래 [이전 구성](#이전-구성-2026-09-22)에 기록으로 남깁니다. 라이브러리 버전은 호환성·라이선스를 확인해 루트 lockfile로 고정하고, PrimeVue·테마 버전은 [디자인 문서](07_DESIGN_SYSTEM.md)에 기록합니다. AWS 이전 경계는 [플랫폼 이전 문서](19_PLATFORM_MIGRATION.md)를 따릅니다. 2026-10-06 D29로 운영도 이 구성으로 하며 AWS 이전 계획·일정은 없습니다. 이전 문서는 런타임 중립 경계·플랫폼 의존 기록의 참고 자료이고, AWS 전용 구현·추가 이전 준비는 하지 않습니다.
 
 ## MVP 구성 (2026-10-02~)
 
@@ -17,7 +17,7 @@
 | 비동기 작업 | DB 작업 테이블 + 원자적 선점 + 1분 주기 회수 | 제안 P21 | [작업 처리](#분석ai-작업-처리) |
 | 검증 | Zod(공용 계약), Vitest, Node 내장 테스트(스크립트·경계 규칙), ESLint 경계 규칙, Deno 타입 검사 | 제안 | 실행환경별 호환 확인 |
 
-초기 개발은 합성 데이터와 mock AI만 사용합니다(D23). 분석 모듈에 Python·OpenCV 서버가 필요한지는 샘플 실험 뒤 결정합니다(O01·O02).
+초기 개발은 합성 데이터와 mock AI만 사용합니다(D23). 2026-10-06 D28·D29에 따라 실제 발도장·AI 분석 전에 로컬과 원격 중간 검수 환경(T18A)에서 합성 데이터·mock 분석 공급자로 업무 흐름을 검수하며, mock 공급자는 합성 데이터 환경에서만 켭니다(P35). 실제 공급자의 원격 검증은 중간 검수 뒤 같은 스테이징을 확장해 합니다(P36). 분석 모듈에 Python·OpenCV 서버가 필요한지는 샘플 실험 뒤 결정합니다(O01·O02).
 
 ```mermaid
 flowchart LR
@@ -51,7 +51,7 @@ flowchart LR
 - 함수 앞 게이트웨이의 CORS(2026-10-02 재측정·문서 정정). 환경마다 근거가 다르므로 나눠 기록합니다.
   - 로컬 Supabase CLI(Kong): CLI가 만든 설정의 `functions-v1` 경로에 `cors` 플러그인이 기본값으로 붙어, 함수가 정한 `Access-Control-Allow-Origin`을 `*`로 덮고 OPTIONS 사전 요청을 함수에 넘기지 않고 200으로 답합니다(실행 확인).
   - 자체 호스팅 Docker 구성: 공식 저장소의 [kong.yml(커밋 3fc8af3, 2026-09-30)](https://github.com/supabase/supabase/blob/3fc8af387ec4dfb449510828a938e1f6e57a9575/docker/volumes/api/kong.yml)에도 같은 경로에 `cors` 플러그인이 있어 같은 동작이 예상되지만, 설정 파일을 읽은 근거일 뿐 실행하지 않았습니다. OUTFOOT는 자체 호스팅을 계획하지 않습니다.
-  - Supabase 호스팅 Edge Functions: [공식 문서](https://supabase.com/docs/guides/functions/cors)는 "브라우저에서 호출하려면 CORS 사전 요청을 처리해야 하고, `withSupabase`를 쓰지 않으면 헤더를 직접 추가"하라고 안내할 뿐, 게이트웨이가 CORS 헤더를 붙이는지는 밝히지 않습니다. 실제 동작은 **미확인**이며 T18(AT-40 원격)에서 확인합니다. 이전 기록의 "공식 문서상 호스팅 게이트웨이는 CORS 헤더를 붙이지 않는다"는 원문에 없는 추론이어서 정정했습니다.
+  - Supabase 호스팅 Edge Functions: [공식 문서](https://supabase.com/docs/guides/functions/cors)는 "브라우저에서 호출하려면 CORS 사전 요청을 처리해야 하고, `withSupabase`를 쓰지 않으면 헤더를 직접 추가"하라고 안내할 뿐, 게이트웨이가 CORS 헤더를 붙이는지는 밝히지 않습니다. 실제 동작은 **미확인**이며 T18(AT-40 원격, 2026-10-06 D29로 T18A)에서 확인합니다. 이전 기록의 "공식 문서상 호스팅 게이트웨이는 CORS 헤더를 붙이지 않는다"는 원문에 없는 추론이어서 정정했습니다.
   - 함수 자체의 CORS는 같은 Supabase 네트워크에서 Edge Runtime에 직접 요청해 정책대로임을 확인했습니다(허용 출처 반사, 허용 출처 사전 요청 204, 비허용 출처 GET·OPTIONS 403). 비허용 출처의 실제 요청은 게이트웨이 경유에서도 함수가 403으로 거부하므로 데이터 보호 경계는 함수의 출처 검사와 이후 인증에 있습니다. 다만 게이트웨이가 `*`를 붙이는 환경에서는 브라우저가 그 403 응답(오류 형식만, 업무 데이터 없음)을 읽을 수 있습니다.
 
 ## Cloudflare 정적 제공
@@ -85,7 +85,7 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 10. **외부 AI 중복 과금**: 공급자가 같은 요청 키로 중복 실행을 막는지 공급자 선택(O06) 때 공식 문서로 확인합니다. 확인 전에는 지원하지 않는다고 가정합니다. "정확히 한 번 실행"을 보장한다고 표현하지 않습니다.
 11. **무거운 분석 분리 경계**: 발도장 분석 실행부는 같은 작업 테이블을 선점·보고하는 계약(`analyze(input) -> normalizedResult`, [발도장 문서](11_FOOTPRINT_ANALYSIS.md))으로 두어, OpenCV 등이 필요하면 외부 실행 서버(추후 Node·Python 프로세스)가 같은 DB 함수로 작업을 가져가게 합니다.
 
-별도 큐 서버는 부하 근거가 생기기 전에는 두지 않습니다. pg_cron·pg_net·Vault는 Supabase 확장 기능이므로 [이전 문서](19_PLATFORM_MIGRATION.md#supabase-전용-기능과-대체)에 대체 방법을 적습니다.
+별도 큐 서버는 부하 근거가 생기기 전에는 두지 않습니다. pg_cron·pg_net·Vault는 Supabase 확장 기능이므로 [플랫폼 의존 기록](19_PLATFORM_MIGRATION.md#supabase-전용-기능과-대체)에 사용 여부와 필요한 이유를 기록하고, 이미 적은 대체 방법은 참고로 보존합니다(2026-10-06 D29 검토 보완: AWS 대체 방법을 새로 조사·구현하지 않음).
 
 ## 모듈 경계
 
@@ -105,13 +105,13 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 
 ## 환경
 
-로컬·스테이징·운영은 Supabase 프로젝트와 비밀값을 분리합니다. 환경변수 예시는 웹 공개값 `.env.example`(VITE_*), 함수 비밀값 `supabase/functions/.env.example`에 두고 실제 값은 Git에 넣지 않습니다. 함수에는 `SUPABASE_URL`·키·`SUPABASE_DB_URL`이 자동 주입되며 `SUPABASE_` 접두사 이름은 직접 만들 수 없습니다. T03부터 함수는 `SUPABASE_URL`(JWKS 주소 `…/auth/v1/.well-known/jwks.json`)·`SUPABASE_DB_URL`(직접 연결)과 함수 비밀값 `AUTH_JWT_ISSUER`(토큰 발급자. 로컬은 함수 안의 내부 주소와 공개 주소가 달라 `http://127.0.0.1:54321/auth/v1`로 따로 둠)를 읽고, 하나라도 없거나 형식이 틀리면 변수 이름만 로그에 남기고 직원 경로를 `CONFIG_INVALID`로 답합니다. 웹은 `VITE_SUPABASE_URL`·`VITE_SUPABASE_PUBLISHABLE_KEY`(공개 키만, secret·service_role 형식은 설정 단계에서 거부)·`VITE_AUTH_EMAIL_DOMAIN`을 씁니다. 웹 빌드는 `scripts/check-web-bundle.mjs`로 번들과 `VITE_` 환경변수를 검사합니다. 형식이 알려진 비밀값(Supabase `sb_secret_` 키, role이 `service_role`인 JWT, `sk-` 형식 키, DB 접속 문자열, 개인 키)과 비밀값으로 보이는 `VITE_` 이름만 찾을 수 있고, 형식이 없는 값은 찾지 못합니다. 공개 키(`sb_publishable_`, role이 `anon`인 JWT)는 허용합니다. 타입 선언(`env.d.ts`)은 오타를 줄이는 장치일 뿐 유출 방지 장치가 아닙니다.
+로컬·스테이징·운영은 Supabase 프로젝트와 비밀값을 분리합니다(2026-10-06 D29: 원격 스테이징 = 중간 검수 환경 T18A로 ④~⑤ 동안 합성 데이터·mock 분석 전용, ⑥에서 실제 공급자 검증용으로 확장(P36), 운영 = T18B). 환경변수 예시는 웹 공개값 `.env.example`(VITE_*), 함수 비밀값 `supabase/functions/.env.example`에 두고 실제 값은 Git에 넣지 않습니다. 함수에는 `SUPABASE_URL`·키·`SUPABASE_DB_URL`이 자동 주입되며 `SUPABASE_` 접두사 이름은 직접 만들 수 없습니다. T03부터 함수는 `SUPABASE_URL`(JWKS 주소 `…/auth/v1/.well-known/jwks.json`)·`SUPABASE_DB_URL`(직접 연결)과 함수 비밀값 `AUTH_JWT_ISSUER`(토큰 발급자. 로컬은 함수 안의 내부 주소와 공개 주소가 달라 `http://127.0.0.1:54321/auth/v1`로 따로 둠)를 읽고, 하나라도 없거나 형식이 틀리면 변수 이름만 로그에 남기고 직원 경로를 `CONFIG_INVALID`로 답합니다. 웹은 `VITE_SUPABASE_URL`·`VITE_SUPABASE_PUBLISHABLE_KEY`(공개 키만, secret·service_role 형식은 설정 단계에서 거부)·`VITE_AUTH_EMAIL_DOMAIN`을 씁니다. 웹 빌드는 `scripts/check-web-bundle.mjs`로 번들과 `VITE_` 환경변수를 검사합니다. 형식이 알려진 비밀값(Supabase `sb_secret_` 키, role이 `service_role`인 JWT, `sk-` 형식 키, DB 접속 문자열, 개인 키)과 비밀값으로 보이는 `VITE_` 이름만 찾을 수 있고, 형식이 없는 값은 찾지 못합니다. 공개 키(`sb_publishable_`, role이 `anon`인 JWT)는 허용합니다. 타입 선언(`env.d.ts`)은 오타를 줄이는 장치일 뿐 유출 방지 장치가 아닙니다.
 
-로컬 Supabase(`npx supabase start`, `npm run functions:serve`)는 컨테이너 런타임(OrbStack·Docker Desktop·Rancher Desktop·Podman·Colima 중 하나)이 필요합니다. 실행 순서는 README를 따릅니다. 운영 배포 전에 Cloudflare·Supabase 계정·도메인 소유자, 요금제·월 예산, 데이터 리전·보관 요구, 복구 목표를 확인합니다(O08).
+로컬 Supabase(`npx supabase start`, `npm run functions:serve`)는 컨테이너 런타임(OrbStack·Docker Desktop·Rancher Desktop·Podman·Colima 중 하나)이 필요합니다. 실행 순서는 README를 따릅니다. 운영 배포 전에 Cloudflare·Supabase 계정·도메인 소유자, 요금제·월 예산, 데이터 리전·보관 요구, 복구 목표를 확인합니다(O08). 2026-10-06 D29: 계정·도메인 소유자, 요금제·월 예산, 데이터 리전, 운영담당자는 원격 중간 검수 환경 배포(T18A) 전, 보관 요구(O07)·복구 목표·트래픽은 운영 전환(T18B) 전에 확인합니다.
 
 ## 기술 게이트
 
-발도장 샘플을 받으면 `experiments/footprint-*`에서 작은 실험을 합니다. 동일 샘플·기준값으로 OpenCV, OpenAI API, 병행 방식의 측정 가능성·실패율·비용을 비교하고 선택 기록을 갱신한 후 프로덕션 어댑터를 구현합니다.
+발도장 샘플을 받으면 `experiments/footprint-*`에서 작은 실험을 합니다. 동일 샘플·기준값으로 OpenCV, OpenAI API, 병행 방식의 측정 가능성·실패율·비용을 비교하고 선택 기록을 갱신한 후 프로덕션 어댑터를 구현합니다. 2026-10-06 D28·D29에 따라 이 실험(T11)은 원격 중간 검수 의견 반영 뒤(⑥) 진행합니다.
 
 ## 이전 구성 (2026-09-22)
 
