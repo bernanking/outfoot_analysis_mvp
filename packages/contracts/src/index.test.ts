@@ -5,6 +5,8 @@ import {
   apiErrorCodeSchema, apiErrorResponseSchema, authEmailDomainSchema, concernTypeSchema, consultationStatusSchema, healthResponseSchema,
   formatPatientPhone, loginIdSchema, loginIdToAuthEmail, looksLikePhone, maskPatientPhone, meResponseSchema, normalizeLoginId, normalizePatientPhone,
   patientCreateRequestSchema, patientDuplicateCandidateLimit, patientPhoneSummarySchema, patientSearchRequestSchema, patientUpdateRequestSchema,
+  consultationCreateRequestSchema, consultationPaths, consultationSearchRequestSchema, consultationUpdateRequestSchema, questionnaireLinkIssueRequestSchema,
+  questionnaireLinkPath, questionnaireLinkSummarySchema, questionnaireLinkTtlHours, questionnaireTokenPattern,
 } from "./index";
 
 describe("shared contracts", () => {
@@ -166,5 +168,41 @@ describe("환자 전화번호·입력 규칙(T05, 구현 제안 P31·P33)", () =
     }] } });
     expect(parsed.error.duplicateCandidates).toHaveLength(1);
     expect(patientPhoneSummarySchema.safeParse({ status: "AVAILABLE", masked: "010-****-5678", number: "010-1234-5678" }).data).toEqual({ status: "AVAILABLE", masked: "010-****-5678" });
+  });
+});
+
+describe("consultation contracts (T06)", () => {
+  const uuid = "00000000-0000-4000-8000-000000000101";
+
+  it("keeps organization, role and status out of intake bodies and needs the seen round and a request key", () => {
+    expect(consultationCreateRequestSchema.safeParse({ expectedSequence: 2, requestKey: uuid }).success).toBe(true);
+    expect(consultationCreateRequestSchema.safeParse({ expectedSequence: 2 }).success).toBe(false);
+    expect(consultationCreateRequestSchema.safeParse({ expectedSequence: 0, requestKey: uuid }).success).toBe(false);
+    expect(consultationCreateRequestSchema.safeParse({ expectedSequence: 2, requestKey: uuid, organizationId: uuid }).success).toBe(false);
+    expect(consultationCreateRequestSchema.safeParse({ expectedSequence: 2, requestKey: uuid, status: "FINALIZED" }).success).toBe(false);
+    expect(consultationUpdateRequestSchema.safeParse({ version: 1, practitionerId: uuid }).success).toBe(true);
+    expect(consultationUpdateRequestSchema.safeParse({ version: 1, practitionerId: uuid, status: "IN_VISIT" }).success).toBe(false);
+    expect(consultationSearchRequestSchema.safeParse({ status: "OPEN", assignee: "MINE" }).success).toBe(true);
+    expect(consultationSearchRequestSchema.safeParse({ status: "DONE" }).success).toBe(false);
+    expect(consultationSearchRequestSchema.safeParse({ assignee: "SOMEONE" }).success).toBe(false);
+    expect(questionnaireLinkIssueRequestSchema.safeParse({ expectedOpenLinkId: null }).success).toBe(true);
+    expect(questionnaireLinkIssueRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("puts the questionnaire token only in the URL fragment and never in link summaries", () => {
+    const token = "A".repeat(43);
+    expect(questionnaireTokenPattern.test(token)).toBe(true);
+    expect(questionnaireLinkPath(token)).toBe(`/q#${token}`);
+    expect(() => questionnaireLinkPath("short")).toThrow();
+    expect(questionnaireLinkTtlHours).toBe(72);
+    const summary = questionnaireLinkSummarySchema.parse({
+      id: uuid, state: "ACTIVE", issuedAt: "2026-10-06T00:00:00.000Z", expiresAt: "2026-10-09T00:00:00.000Z", revokedAt: null, revokeReason: null,
+      submittedAt: null, issuedBy: { id: uuid, displayName: "합성" }, token, tokenHash: "x",
+    });
+    expect(Object.keys(summary)).not.toContain("token");
+    expect(Object.keys(summary)).not.toContain("tokenHash");
+    expect(consultationPaths.revokeQuestionnaireLink(uuid, uuid)).toBe(`/consultations/${uuid}/questionnaire-links/${uuid}/revoke`);
+    expect(consultationPaths.create("a/b")).toBe("/patients/a%2Fb/consultations");
+    expect(apiErrorCodeSchema.options).toEqual(expect.arrayContaining(["SEQUENCE_CONFLICT", "REQUEST_KEY_REUSED"]));
   });
 });

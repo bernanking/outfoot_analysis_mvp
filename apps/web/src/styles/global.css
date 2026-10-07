@@ -247,6 +247,9 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
 .record-card .secondary-link { grid-column: 2; grid-row: 1; padding-inline: 14px; }
 .candidate-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-control); background: var(--color-surface-subtle); }
 .candidate-row p { margin: 4px 0 0; }
+/* 공백 없는 긴 환자 이름이 좁은 화면에서 가로로 넘치지 않게 줄바꿈합니다(2026-10-06 T06 실제 Chrome 375px 접수 화면에서 넘침 확인 후 보완). */
+.candidate-row > div { min-width: 0; }
+.candidate-row strong, .candidate-row p { overflow-wrap: anywhere; }
 .more-filters > summary { font-size: var(--text-md); }
 
 /* 접기: 모든 details·요약 토글에 같은 방향 표시를 씁니다. 접힘 ▶, 펼침 ▼ */

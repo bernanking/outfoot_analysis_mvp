@@ -1,5 +1,5 @@
 import { onMounted, onUnmounted, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute, useRouter, type LocationQuery } from "vue-router";
 import { useSessionStore } from "../stores/session";
 
 export type PendingLeave = { to: string; reason: "UNSAVED" | "BUSY" };
@@ -14,8 +14,11 @@ export type PendingLeave = { to: string; reason: "UNSAVED" | "BUSY" };
  * (2026-10-05 재검토 보완: 전에는 이동 중 도착한 등록 성공이 새 환자 상세로 목적지를 바꿈).
  * 인증 만료·계정 비활성·다른 탭 로그아웃으로 세션이 이미 끝난 뒤의 강제 이동은 막지 않습니다(입력은 화면과 함께 사라짐).
  * 사용자 로그아웃(/logout)은 이 확인을 먼저 거칩니다.
+ * 같은 경로 안의 이동(쿼리·해시)은 기본으로 막지 않습니다. guardQuery에 적은 쿼리 값(예: 신규 접수의 patientId)이 바뀌거나 사라지는 이동만
+ * 이 화면을 떠나는 것으로 보고 같은 확인을 거칩니다(메뉴 이동·환자 선택·뒤로/앞으로 이동 모두, 2026-10-07 재검토 보완). 이 경우 경로가 같아
+ * settleLeave()는 true를 돌려주므로, 화면은 결과를 적용하기 전에 자기 대상(예: 환자)이 그대로인지도 따로 확인해야 합니다.
  */
-export function useUnsavedGuard(options: { isDirty: () => boolean; isBusy?: () => boolean }) {
+export function useUnsavedGuard(options: { isDirty: () => boolean; isBusy?: () => boolean; guardQuery?: readonly string[] }) {
   const router = useRouter();
   const route = useRoute();
   const session = useSessionStore();
@@ -29,7 +32,8 @@ export function useUnsavedGuard(options: { isDirty: () => boolean; isBusy?: () =
     ownPath = route.path;
     removeGuard = router.beforeEach((to, from) => {
       if (session.status !== "authenticated") return;
-      if (from.path !== ownPath || to.path === from.path) return;
+      if (from.path !== ownPath) return;
+      if (to.path === from.path && !guardedQueryChanged(to.query, from.query)) return;
       if (bypass) { bypass = false; return; }
       if (options.isBusy?.()) { pending.value = { to: to.fullPath, reason: "BUSY" }; return false; }
       if (!options.isDirty()) return;
@@ -38,6 +42,10 @@ export function useUnsavedGuard(options: { isDirty: () => boolean; isBusy?: () =
     });
   });
   onUnmounted(() => removeGuard?.());
+  /** guardQuery에 적은 쿼리 값이 바뀌었는지(없어진 경우 포함). 그 밖의 쿼리·해시 변화는 이 화면에 머무는 이동으로 봅니다. */
+  function guardedQueryChanged(to: LocationQuery, from: LocationQuery): boolean {
+    return (options.guardQuery ?? []).some((key) => JSON.stringify(to[key] ?? null) !== JSON.stringify(from[key] ?? null));
+  }
   function stay(): void {
     pending.value = null;
   }

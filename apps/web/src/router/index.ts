@@ -36,17 +36,19 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/403", name: "forbidden", component: ErrorPage, props: { kind: "403" } },
       { path: "/404", name: "not-found", component: ErrorPage, props: { kind: "404" } },
       { path: "/error", name: "error", component: ErrorPage, props: { kind: "error" } },
+      // 실제 발급 링크(T06)는 토큰을 URL 조각에 둡니다(/q#<토큰>, P39). 질문지 작성·제출 연결(T07) 전에는 "연결 전" 안내만 보여 줍니다.
+      { path: "/q", name: "public-questionnaire-link", component: QuestionnairePage },
       { path: "/q/:token", name: "public-questionnaire", component: QuestionnairePage },
       { path: "/q/:token/complete", name: "public-questionnaire-complete", component: QuestionnairePage },
       {
         path: "/", name: "staff-layout", component: StaffLayout, meta: { requiresStaff: true }, children: [
-          { path: "consultations", name: "consultations", component: ConsultationsPage, meta: { nav: "consultations" } },
-          { path: "consultations/new", name: "consultation-new", component: IntakePage, meta: { nav: "consultation-new" } },
-          // connected: 실제 API·업무 DB에 연결된 화면(T03 사용자 관리, T05 환자 관리). 나머지 직원 화면은 합성 시안입니다(상단 배지·메뉴 안내).
+          // connected: 실제 API·업무 DB에 연결된 화면(T03 사용자 관리, T05 환자 관리, T06 상담 목록·접수·접수 상세). 나머지 직원 화면은 합성 시안입니다(상단 배지·메뉴 안내).
+          { path: "consultations", name: "consultations", component: ConsultationsPage, meta: { nav: "consultations", connected: true } },
+          { path: "consultations/new", name: "consultation-new", component: IntakePage, meta: { nav: "consultation-new", connected: true } },
           { path: "patients", name: "patients", component: PatientsPage, meta: { nav: "patients", connected: true } },
           { path: "patients/new", name: "patient-new", component: PatientsPage, meta: { nav: "patient-new", connected: true } },
           { path: "patients/:patientId", name: "patient-detail", component: PatientsPage, meta: { nav: "patients", connected: true } },
-          { path: "consultations/:consultationId/intake", name: "consultation-intake", component: IntakePage, meta: { nav: "consultations" } },
+          { path: "consultations/:consultationId/intake", name: "consultation-intake", component: IntakePage, meta: { nav: "consultations", connected: true } },
           { path: "consultations/:consultationId/questionnaire", name: "consultation-questionnaire", component: ConsultationWorkPage, meta: { nav: "consultations" } },
           { path: "consultations/:consultationId/visit", name: "consultation-visit", component: ConsultationWorkPage, meta: { nav: "consultations" } },
           { path: "consultations/:consultationId/media", name: "consultation-media", component: ConsultationWorkPage, meta: { nav: "consultations" } },
@@ -80,6 +82,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
     }
     if (to.meta.requiresAdmin && !session.isAdmin) return "/403";
     // 논리삭제된 상담(합성 시안 데이터)은 관리자 기록 조회에서만 열 수 있습니다. 시술자에게는 존재를 드러내지 않습니다.
+    // 실제 연결된 접수 상세(T06)는 서버가 삭제된 상담을 404로 답하므로 이 합성 시안 판정과 무관합니다.
     if (consultationFor(to.params.consultationId)?.deleted && !session.isAdmin) return "/404";
   });
   return router;

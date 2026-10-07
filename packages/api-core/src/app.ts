@@ -4,6 +4,8 @@ import { RouteError } from "./errors.ts";
 import type { AccountAdmin } from "./modules/admin/accounts.ts";
 import { adminUserRoutes } from "./modules/admin/routes.ts";
 import { toMeResponse } from "./modules/auth/staffAuthenticator.ts";
+import type { ConsultationService } from "./modules/consultations/consultations.ts";
+import { consultationRoutes } from "./modules/consultations/routes.ts";
 import type { PatientService } from "./modules/patients/patients.ts";
 import { patientRoutes } from "./modules/patients/routes.ts";
 import type { StaffAuthenticator, StaffPrincipal } from "./ports.ts";
@@ -33,6 +35,8 @@ export interface ApiDeps {
   accountAdmin?: AccountAdmin;
   /** 환자 구현(T05). 없으면(DB·전화번호 보호 키 설정 누락) 환자 경로는 인증 뒤 CONFIG_INVALID로 답하고 평문 저장으로 대신하지 않습니다. */
   patientService?: PatientService;
+  /** 상담 구현(T06). 없으면(DB·전화번호 보호 키 설정 누락) 상담 경로는 인증 뒤 CONFIG_INVALID로 답합니다. */
+  consultationService?: ConsultationService;
   /** 경로 표. 기본은 apiRoutes이며 테스트에서 역할 제한 경로 등을 검사할 때만 바꿉니다. */
   routes?: readonly ApiRoute[];
 }
@@ -56,6 +60,8 @@ const errorMessages: Record<ApiErrorCode, string> = {
   PASSWORD_RESET_FAILED: "비밀번호 초기화 결과를 확인하지 못했습니다. 이전 비밀번호가 이미 바뀌었을 수 있으니 다시 초기화해 주세요.",
   AUTH_ADMIN_FAILED: "인증 서버 처리에 실패했습니다. 계정 상태는 바뀌지 않았으니 잠시 후 다시 시도해 주세요.",
   PATIENT_DUPLICATE_CANDIDATES: "같은 전화번호로 등록된 환자가 있습니다. 기존 환자인지 확인한 뒤 진행해 주세요.",
+  SEQUENCE_CONFLICT: "그사이 이 환자의 다른 상담이 먼저 접수되었습니다. 환자의 상담 회차를 확인한 뒤 다시 접수해 주세요.",
+  REQUEST_KEY_REUSED: "같은 접수 요청이 다른 내용으로 이미 처리되었습니다. 화면을 새로 고친 뒤 다시 접수해 주세요.",
 };
 
 const maxBodyBytes = 16 * 1024;
@@ -90,6 +96,7 @@ export type RouteResult = { status: number; body: unknown; logDetail?: string };
 export interface RouteServices {
   accountAdmin?: AccountAdmin;
   patients?: PatientService;
+  consultations?: ConsultationService;
 }
 export interface RouteContext {
   config: ServerConfig;
@@ -142,6 +149,7 @@ export const apiRoutes: readonly ApiRoute[] = [
   },
   ...adminUserRoutes,
   ...patientRoutes,
+  ...consultationRoutes,
 ];
 
 /** 경로 패턴과 실제 경로를 맞춰 :이름 부분을 돌려줍니다. 맞지 않으면 null입니다. */
@@ -184,7 +192,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
   const log = deps.log ?? (() => undefined);
   const newRequestId = deps.newRequestId ?? (() => crypto.randomUUID());
   const routes = deps.routes ?? apiRoutes;
-  const services: RouteServices = { accountAdmin: deps.accountAdmin, patients: deps.patientService };
+  const services: RouteServices = { accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.
   let config: ServerConfig | null = null;
   let configError: ConfigError | null = null;

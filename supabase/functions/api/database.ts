@@ -6,14 +6,17 @@
 // AWS 이전 시 같은 postgres 패키지를 Node에서 그대로 쓰고 연결 정보만 바꿉니다.
 import postgres from "postgres";
 import type {
-  AccountRecord, AccountStore, AccountTransaction, PatientConsultationRecord, PatientListRow, PatientRecord, PatientStore, PatientTransaction, StaffDirectory,
-  StaffRecord,
+  AccountRecord, AccountStore, AccountTransaction, ConsultationListRow, ConsultationRecord, ConsultationStore, ConsultationTransaction, ConsultationView,
+  LockedStaffRecord, PatientConsultationRecord, PatientListRow, PatientRecord, PatientStore, PatientTransaction, QuestionnaireLinkRecord, StaffDirectory,
+  StaffMemberRecord, StaffRecord,
 } from "@outfoot/api-core";
 
 export const apiDatabaseRole = "outfoot_api";
 
 type Sql = postgres.Sql;
 type Transaction = postgres.TransactionSql;
+/** 다른 쿼리 안에 넣는 SQL 조각(tx`...`). */
+type Fragment = postgres.PendingQuery<postgres.Row[]>;
 
 export function createDatabase(url: string): Sql {
   return postgres(url, {
@@ -253,6 +256,9 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
       return withApiRole(sql, async (tx) => {
         const [patient] = await tx`select 1 from public.patients where organization_id = ${organizationId}::uuid and id = ${patientId}::uuid and deleted_at is null`;
         if (!patient) return null;
+        // 다음 회차(T06 P37): 삭제된 회차를 포함한 최대 회차 + 1(번호 재사용 안 함). 접수 요청은 이 값을 expectedSequence로 보냅니다.
+        const [next] = await tx<{ next: number }[]>`
+          select coalesce(max(sequence), 0)::int + 1 as next from public.consultations where organization_id = ${organizationId}::uuid and patient_id = ${patientId}::uuid`;
         const rows = await tx<(Omit<PatientConsultationRecord, "createdAt"> & { createdAt: Date })[]>`
           select c.id::text as "id", c.sequence as "sequence", c.status as "status", c.final_decision as "finalDecision", c.created_at as "createdAt",
             c.practitioner_id::text as "practitionerId", u.display_name as "practitionerName",
@@ -264,8 +270,217 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
           join public.app_users u on u.organization_id = c.organization_id and u.id = c.practitioner_id
           where c.organization_id = ${organizationId}::uuid and c.patient_id = ${patientId}::uuid and c.deleted_at is null
           order by c.sequence desc`;
-        return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
+        return { rows: rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })), nextSequence: next.next };
       });
+    },
+    transaction(work) {
+      return withApiRole(sql, (tx) => work(transactionFor(tx)));
+    },
+  };
+}
+
+type ConsultationRow = Omit<ConsultationRecord, "createdAt" | "updatedAt"> & { createdAt: Date; updatedAt: Date };
+const toConsultation = (row: ConsultationRow): ConsultationRecord => ({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
+type LinkRow = Omit<QuestionnaireLinkRecord, "issuedAt" | "expiresAt" | "revokedAt" | "submittedAt"> & { issuedAt: Date; expiresAt: Date; revokedAt: Date | null; submittedAt: Date | null };
+const toLink = (row: LinkRow): QuestionnaireLinkRecord => ({
+  ...row, issuedAt: row.issuedAt.toISOString(), expiresAt: row.expiresAt.toISOString(), revokedAt: row.revokedAt?.toISOString() ?? null,
+  submittedAt: row.submittedAt?.toISOString() ?? null,
+});
+type ViewRow = ConsultationRow & Omit<ConsultationView, keyof ConsultationRecord | "latestLink"> & {
+  cursorKey: string; linkId: string | null; linkIssuedById: string | null; linkIssuedByName: string | null; linkIssuedAt: Date | null; linkExpiresAt: Date | null;
+  linkRevokedAt: Date | null; linkRevokeReason: QuestionnaireLinkRecord["revokeReason"]; linkSubmittedAt: Date | null; linkExpired: boolean | null;
+};
+function toView(row: ViewRow): ConsultationListRow {
+  const {
+    linkId, linkIssuedById, linkIssuedByName, linkIssuedAt, linkExpiresAt, linkRevokedAt, linkRevokeReason, linkSubmittedAt, linkExpired, ...rest
+  } = row;
+  return {
+    ...rest, createdAt: rest.createdAt.toISOString(), updatedAt: rest.updatedAt.toISOString(),
+    latestLink: linkId ? toLink({
+      id: linkId, consultationId: rest.id, issuedById: linkIssuedById!, issuedByName: linkIssuedByName!, issuedAt: linkIssuedAt!, expiresAt: linkExpiresAt!,
+      revokedAt: linkRevokedAt, revokeReason: linkRevokeReason, submittedAt: linkSubmittedAt, expired: linkExpired === true,
+    }) : null,
+  };
+}
+
+/**
+ * 상담 접수·조회·담당자·질문지 링크(T06)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단은 @outfoot/api-core가 합니다.
+ * 열 목록은 마이그레이션 20261006120000_t06_consultations.sql에서 outfoot_api에 연 열과 같아야 합니다. 링크의 토큰 해시는 쓰기만 하고 읽지 않습니다.
+ * 링크 만료(expired)는 DB 현재 시각(트랜잭션 시작 시각)으로 판단합니다.
+ */
+export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
+  // 모든 쿼리에서 상담 테이블 별칭은 c입니다.
+  const columns = (tx: Transaction) => tx`
+    c.id::text as "id", c.organization_id::text as "organizationId", c.patient_id::text as "patientId", c.practitioner_id::text as "practitionerId",
+    c.sequence as "sequence", c.status as "status", c.final_decision as "finalDecision", c.version as "version",
+    c.create_request_key::text as "createRequestKey", c.initial_practitioner_id::text as "initialPractitionerId",
+    c.created_at as "createdAt", c.updated_at as "updatedAt"`;
+  // 링크 열(별칭 l, 발급자 이름은 같은 기관 직원). 토큰 해시는 고르지 않습니다.
+  const linkColumns = (tx: Transaction) => tx`
+    l.id::text as "id", l.consultation_id::text as "consultationId", l.issued_by::text as "issuedById",
+    (select iu.display_name from public.app_users iu where iu.organization_id = l.organization_id and iu.id = l.issued_by) as "issuedByName",
+    l.created_at as "issuedAt", l.expires_at as "expiresAt", l.revoked_at as "revokedAt", l.revoke_reason as "revokeReason", l.submitted_at as "submittedAt",
+    (l.expires_at <= now()) as "expired"`;
+  // 화면용 상담: 환자 이름·암호문, 담당자 이름·역할·상태, 상담 유형, 가장 최근 링크(발급 시각 순). 삭제되지 않은 상담만.
+  const viewQuery = (tx: Transaction, where: Fragment, tail: Fragment) => tx<ViewRow[]>`
+    select ${columns(tx)},
+      p.name as "patientName", p.phone_encrypted as "patientPhoneEncrypted",
+      u.display_name as "practitionerName", u.role as "practitionerRole", u.status as "practitionerStatus",
+      coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+        where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PATIENT_SELECTED'), '{}') as "patientSelected",
+      coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+        where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PRACTITIONER_CONFIRMED'), '{}') as "practitionerConfirmed",
+      to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorKey",
+      ll.id as "linkId", ll.issued_by as "linkIssuedById", ll.issued_by_name as "linkIssuedByName", ll.created_at as "linkIssuedAt", ll.expires_at as "linkExpiresAt",
+      ll.revoked_at as "linkRevokedAt", ll.revoke_reason as "linkRevokeReason", ll.submitted_at as "linkSubmittedAt", ll.expired as "linkExpired"
+    from public.consultations c
+    join public.patients p on p.organization_id = c.organization_id and p.id = c.patient_id
+    join public.app_users u on u.organization_id = c.organization_id and u.id = c.practitioner_id
+    left join lateral (
+      select l.id::text as id, l.issued_by::text as issued_by, iu.display_name as issued_by_name, l.created_at, l.expires_at, l.revoked_at, l.revoke_reason,
+        l.submitted_at, (l.expires_at <= now()) as expired
+      from public.questionnaire_links l
+      join public.app_users iu on iu.organization_id = l.organization_id and iu.id = l.issued_by
+      where l.organization_id = c.organization_id and l.consultation_id = c.id
+      order by l.created_at desc, l.id desc limit 1
+    ) ll on true
+    where c.deleted_at is null and ${where}
+    ${tail}`;
+  const viewById = async (tx: Transaction, organizationId: string, id: string) => {
+    const [row] = await viewQuery(tx, tx`c.organization_id = ${organizationId}::uuid and c.id = ${id}::uuid`, tx``);
+    return row ? toView(row) : null;
+  };
+  const linkById = async (tx: Transaction, organizationId: string, consultationId: string, linkId: string, lock: boolean) => {
+    const [row] = await tx<LinkRow[]>`
+      select ${linkColumns(tx)} from public.questionnaire_links l
+      where l.organization_id = ${organizationId}::uuid and l.consultation_id = ${consultationId}::uuid and l.id = ${linkId}::uuid
+      ${lock ? tx`for update of l` : tx``}`;
+    return row ? toLink(row) : null;
+  };
+
+  const transactionFor = (tx: Transaction): ConsultationTransaction => ({
+    async lockStaff(organizationId, ids) {
+      // 요청자·배정 대상 직원 행을 한 문장에서 ID 순서로 공유 잠금합니다(정렬 뒤 잠그므로 잠금도 ID 순서). 계정관리의 lockAccounts와 같은 순서라
+      // 서로 반대 순서로 잠가 교착하지 않습니다(2026-10-06 검토 보완). 사용 중지·역할 변경이 진행 중이면 그 커밋을 기다린 뒤 결과를 봅니다.
+      // 기관 행은 잠그지 않습니다(T05와 같은 경계, 기관 비활성화 직렬화는 T18B).
+      return tx<LockedStaffRecord[]>`
+        select u.id::text as "id", u.display_name as "displayName", u.role as "role", u.status as "status", o.status as "organizationStatus"
+        from public.app_users u join public.organizations o on o.id = u.organization_id
+        where u.organization_id = ${organizationId}::uuid and u.id = any(${ids as string[]}::uuid[])
+        order by u.id
+        for share of u`;
+    },
+    async lockPatient(organizationId, patientId) {
+      // 같은 환자의 접수를 차례로 처리합니다(회차 계산과 저장 사이에 다른 접수가 끼지 않게). 논리삭제된 환자는 잠그지 않습니다(정책).
+      const rows = await tx`select 1 from public.patients where organization_id = ${organizationId}::uuid and id = ${patientId}::uuid and deleted_at is null for update`;
+      return rows.length === 1;
+    },
+    async findByRequestKey(organizationId, requestKey) {
+      const [row] = await tx<ConsultationRow[]>`
+        select ${columns(tx)} from public.consultations c where c.organization_id = ${organizationId}::uuid and c.create_request_key = ${requestKey}::uuid`;
+      return row ? toConsultation(row) : null;
+    },
+    async nextSequence(organizationId, patientId) {
+      const [row] = await tx<{ next: number }[]>`
+        select coalesce(max(sequence), 0)::int + 1 as next from public.consultations where organization_id = ${organizationId}::uuid and patient_id = ${patientId}::uuid`;
+      return row.next;
+    },
+    async insertConsultation(input) {
+      // 같은 기관·같은 요청 키가 이미 있으면(동시 요청) 저장하지 않습니다. 단계는 기본값(INTAKE)이고, 최초 담당자는 접수 때 담당자로 고정합니다(재전송 판정용).
+      const rows = await tx<ConsultationRow[]>`
+        insert into public.consultations as c (id, organization_id, patient_id, practitioner_id, initial_practitioner_id, sequence, create_request_key)
+        values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.patientId}::uuid, ${input.practitionerId}::uuid, ${input.practitionerId}::uuid,
+          ${input.sequence}, ${input.createRequestKey}::uuid)
+        on conflict (organization_id, create_request_key) where create_request_key is not null do nothing
+        returning ${columns(tx)}`;
+      return rows.length === 1 ? toConsultation(rows[0]) : null;
+    },
+    async lockConsultation(organizationId, id) {
+      const [row] = await tx<ConsultationRow[]>`
+        select ${columns(tx)} from public.consultations c
+        where c.organization_id = ${organizationId}::uuid and c.id = ${id}::uuid and c.deleted_at is null
+        for update`;
+      return row ? toConsultation(row) : null;
+    },
+    async updateConsultation(id, changes, expectedVersion) {
+      const [row] = await tx<ConsultationRow[]>`
+        update public.consultations as c set
+          practitioner_id = coalesce(${changes.practitionerId ?? null}::uuid, c.practitioner_id),
+          status = coalesce(${changes.status ?? null}::text, c.status),
+          version = c.version + 1
+        where c.id = ${id}::uuid and c.version = ${expectedVersion} and c.deleted_at is null
+        returning ${columns(tx)}`;
+      return row ? toConsultation(row) : null;
+    },
+    async lockOpenLink(organizationId, consultationId) {
+      const [row] = await tx<LinkRow[]>`
+        select ${linkColumns(tx)} from public.questionnaire_links l
+        where l.organization_id = ${organizationId}::uuid and l.consultation_id = ${consultationId}::uuid and l.revoked_at is null and l.submitted_at is null
+        for update of l`;
+      return row ? toLink(row) : null;
+    },
+    async hasSubmittedLink(organizationId, consultationId) {
+      const [row] = await tx<{ submitted: boolean }[]>`
+        select exists (select 1 from public.questionnaire_links where organization_id = ${organizationId}::uuid and consultation_id = ${consultationId}::uuid
+          and submitted_at is not null) as submitted`;
+      return row.submitted;
+    },
+    async lockLink(organizationId, consultationId, linkId) {
+      // 열린 링크만 잠글 수 있습니다(서버 역할의 수정 정책이 폐기·제출된 링크를 대상에서 뺌). 폐기·제출된 링크는 이 역할로 바꿀 수 없으므로 잠그지 않고 읽습니다.
+      return (await linkById(tx, organizationId, consultationId, linkId, true)) ?? linkById(tx, organizationId, consultationId, linkId, false);
+    },
+    async revokeLink(linkId, input) {
+      const [row] = await tx<LinkRow[]>`
+        update public.questionnaire_links as l set revoked_at = now(), revoked_by = ${input.revokedBy}::uuid, revoke_reason = ${input.reason}
+        where l.id = ${linkId}::uuid and l.revoked_at is null and l.submitted_at is null
+        returning ${linkColumns(tx)}`;
+      if (!row) throw new Error("잠근 질문지 링크를 폐기하지 못했습니다.");
+      return toLink(row);
+    },
+    async insertLink(input) {
+      // 만료 시각은 DB 현재 시각 기준입니다(서버 시계 차이에 영향받지 않음). 열린 링크는 부분 유일 인덱스로 상담마다 하나입니다.
+      const [row] = await tx<LinkRow[]>`
+        insert into public.questionnaire_links as l (id, organization_id, consultation_id, token_hash, issued_by, expires_at)
+        values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.consultationId}::uuid, ${input.tokenHash}, ${input.issuedBy}::uuid,
+          now() + make_interval(hours => ${input.ttlHours}::int))
+        returning ${linkColumns(tx)}`;
+      return toLink(row);
+    },
+    view(organizationId, id) {
+      return viewById(tx, organizationId, id);
+    },
+    async appendAudit(entry) {
+      await tx`
+        insert into public.audit_logs (organization_id, actor_user_id, action, entity_type, entity_id, metadata, request_id)
+        values (${entry.organizationId}::uuid, ${entry.actorUserId}::uuid, ${entry.action}, ${entry.entityType}, ${entry.entityId}::uuid,
+          ${tx.json(entry.metadata)}, ${entry.requestId.slice(0, 100)})`;
+    },
+  });
+
+  return {
+    async search(filter) {
+      const rows = await withApiRole(sql, (tx) => {
+        const conditions = [
+          tx`c.organization_id = ${filter.organizationId}::uuid`,
+          filter.phoneLookupHash !== undefined ? tx`p.phone_lookup_hash = ${filter.phoneLookupHash}` : null,
+          filter.patientName !== undefined ? tx`p.name ilike ${`%${escapeLike(filter.patientName)}%`} escape '\\'` : null,
+          filter.status === "OPEN" ? tx`c.status <> 'FINALIZED'` : filter.status === "CLOSED" ? tx`c.status = 'FINALIZED'` : filter.status ? tx`c.status = ${filter.status}` : null,
+          filter.practitionerId !== undefined ? tx`c.practitioner_id = ${filter.practitionerId}::uuid` : null,
+          filter.after ? tx`(c.created_at, c.id) < (${filter.after.createdAt}::timestamptz, ${filter.after.id}::uuid)` : null,
+        ].filter((item): item is NonNullable<typeof item> => item !== null);
+        const where = conditions.reduce((joined, condition) => tx`${joined} and ${condition}`);
+        return viewQuery(tx, where, tx`order by c.created_at desc, c.id desc limit ${filter.limit}`);
+      });
+      return rows.map(toView);
+    },
+    get(organizationId, id) {
+      return withApiRole(sql, (tx) => viewById(tx, organizationId, id));
+    },
+    async listAssignees(organizationId) {
+      return withApiRole(sql, (tx) => tx<StaffMemberRecord[]>`
+        select id::text as "id", display_name as "displayName", role as "role", status as "status" from public.app_users
+        where organization_id = ${organizationId}::uuid and role = 'PRACTITIONER' and status = 'ACTIVE'
+        order by display_name, id`);
     },
     transaction(work) {
       return withApiRole(sql, (tx) => work(transactionFor(tx)));

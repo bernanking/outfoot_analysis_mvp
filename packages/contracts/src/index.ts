@@ -47,12 +47,15 @@ export type HealthResponse = z.infer<typeof healthResponseSchema>;
 // AUTH_ADMIN_FAILED(502): 인증 서버 처리 실패(업무 DB 상태는 그대로).
 // 환자(T05, 상세는 docs/10 "환자"): PATIENT_DUPLICATE_CANDIDATES(409): 같은 기관에 같은 전화번호(정규화 기준) 환자가 있어 저장하지 않음.
 // duplicateCandidates에 후보(마스킹 정보)를 담고, 사용자가 확인한 후보 ID를 acknowledgedDuplicateIds로 다시 보내야 저장합니다(자동 병합 없음).
+// 상담(T06, 상세는 docs/10 "상담 접수·질문지 링크"): SEQUENCE_CONFLICT(409): 화면이 본 다음 회차가 그사이 바뀜(다른 접수가 먼저 저장됨, 저장 안 함).
+// REQUEST_KEY_REUSED(409): 같은 접수 요청 키를 다른 환자·담당자로 다시 보냄(저장 안 함). FORBIDDEN(403)은 담당 외 상담 수정에도 씁니다.
 export const apiErrorCodeSchema = z.enum([
   "AUTH_INVALID", "ACCOUNT_DISABLED", "FORBIDDEN",
   "NOT_FOUND", "METHOD_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED", "CONFIG_INVALID", "INTERNAL_ERROR",
   "VALIDATION_ERROR", "VERSION_CONFLICT", "LOGIN_ID_TAKEN", "ACCOUNT_PROVISIONING_INCOMPLETE", "AUTH_ACCOUNT_CONFLICT",
   "SELF_CHANGE_NOT_ALLOWED", "INVALID_STATE", "PASSWORD_RESET_FAILED", "AUTH_ADMIN_FAILED",
   "PATIENT_DUPLICATE_CANDIDATES",
+  "SEQUENCE_CONFLICT", "REQUEST_KEY_REUSED",
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export const apiErrorResponseSchema = z.object({
@@ -365,7 +368,13 @@ export type PatientResponse = z.infer<typeof patientResponseSchema>;
 export const patientMutationResponseSchema = z.object({ patient: patientDetailSchema, changed: z.boolean() });
 export type PatientMutationResponse = z.infer<typeof patientMutationResponseSchema>;
 
-/** 환자 상세의 상담 회차(삭제되지 않은 회차만, 회차 내림차순). 상담 작업 화면 연결·수정 권한은 T06~T08입니다. */
+/** 환자 원선택과 시술자 확인 유형을 따로 담습니다(원선택을 덮어쓰지 않음). */
+export const consultationConcernTypesSchema = z.object({ patientSelected: z.array(concernTypeSchema), practitionerConfirmed: z.array(concernTypeSchema) });
+
+/**
+ * 환자 상세의 상담 회차(삭제되지 않은 회차만, 회차 내림차순). 상담 작업 화면(T07~T08)은 아직 연결 전입니다.
+ * canEdit(T06): 요청한 직원이 이 상담 입력을 수정할 수 있는지(관리자 또는 담당 시술자, 업무 DB 현재 값 기준 서버 판단). 화면 표시용이며 서버는 쓰기마다 다시 확인합니다.
+ */
 export const patientConsultationSchema = z.object({
   id: z.uuid(),
   sequence: z.int().positive(),
@@ -373,9 +382,176 @@ export const patientConsultationSchema = z.object({
   finalDecision: finalDecisionSchema.nullable(),
   createdAt: z.iso.datetime({ offset: true }),
   practitioner: z.object({ id: z.uuid(), displayName: z.string().min(1) }),
-  /** 환자 원선택과 시술자 확인 유형을 따로 담습니다(원선택을 덮어쓰지 않음). */
-  concernTypes: z.object({ patientSelected: z.array(concernTypeSchema), practitionerConfirmed: z.array(concernTypeSchema) }),
+  concernTypes: consultationConcernTypesSchema,
+  canEdit: z.boolean(),
 });
 export type PatientConsultation = z.infer<typeof patientConsultationSchema>;
-export const patientConsultationsResponseSchema = z.object({ consultations: z.array(patientConsultationSchema) });
+/** nextSequence(T06): 이 환자의 다음 상담 회차(삭제된 회차 번호도 다시 쓰지 않음, 구현 제안 P37). 접수 요청의 expectedSequence로 보냅니다. */
+export const patientConsultationsResponseSchema = z.object({ consultations: z.array(patientConsultationSchema), nextSequence: z.int().positive() });
 export type PatientConsultationsResponse = z.infer<typeof patientConsultationsResponseSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// 상담 접수·조회·담당자·질문지 링크(T06). 모든 경로는 직원 전용이며 서버가 요청마다 업무 DB에서 요청자의 기관·활성 상태·역할을 확인합니다.
+// 기관은 요청자의 업무 DB 기관이고 요청 본문의 기관 ID·역할은 받지 않습니다(정의하지 않은 항목은 VALIDATION_ERROR).
+// 아래 규칙은 구현 제안(P37~P39)이며 고객 확정이 아닙니다. 링크 유효 72시간·제출 1회는 P08 제안값입니다.
+
+export const consultationPaths = {
+  /** 목록 검색. 검색어(이름·전화번호)가 URL·플랫폼 로그에 남지 않도록 본문으로 보냅니다(POST). */
+  search: "/consultations/search",
+  create: (patientId: string) => `/patients/${encodeURIComponent(patientId)}/consultations`,
+  consultation: (consultationId: string) => `/consultations/${encodeURIComponent(consultationId)}`,
+  /** 담당자로 지정할 수 있는 기관 내 사용 중 시술자 목록. */
+  assignees: "/consultation-assignees",
+  questionnaireLinks: (consultationId: string) => `/consultations/${encodeURIComponent(consultationId)}/questionnaire-links`,
+  revokeQuestionnaireLink: (consultationId: string, linkId: string) =>
+    `/consultations/${encodeURIComponent(consultationId)}/questionnaire-links/${encodeURIComponent(linkId)}/revoke`,
+} as const;
+
+/** 질문지 링크 유효 시간(P08 제안값, 운영 확인 전). 발급 시각부터 계산하며 서버(DB 시각)가 정합니다. */
+export const questionnaireLinkTtlHours = 72;
+/** 질문지 토큰: 32바이트 난수의 base64url(패딩 없음) 43자. DB에는 SHA-256 해시만 저장하고 원문은 발급 응답에 한 번만 담습니다(P39). */
+export const questionnaireTokenPattern = /^[A-Za-z0-9_-]{43}$/;
+export const questionnaireTokenSchema = z.string().regex(questionnaireTokenPattern);
+/**
+ * 환자에게 전달하는 웹 링크의 경로·조각(P39). 토큰은 URL 조각(#)에 둬 정적 호스팅 요청 기록·Referer로 전송되지 않게 합니다.
+ * 기준 주소(출처)는 웹이 현재 출처로 붙입니다(로컬·원격 공통). 공개 질문지 API로 토큰을 보내는 방식은 T07에서 플랫폼 로그를 확인해 정합니다.
+ */
+export function questionnaireLinkPath(token: string): string {
+  if (!questionnaireTokenPattern.test(token)) throw new Error("질문지 토큰 형식이 올바르지 않습니다.");
+  return `/q#${token}`;
+}
+
+/**
+ * 링크 상태. ACTIVE(제출 가능), EXPIRED(유효 시간 지남), REVOKED(재발급·직원 폐기), SUBMITTED(제출 완료, T07).
+ * 링크가 한 번도 없으면 상세의 questionnaireLink가 null입니다(미발급).
+ */
+export const questionnaireLinkStateSchema = z.enum(["ACTIVE", "EXPIRED", "REVOKED", "SUBMITTED"]);
+export type QuestionnaireLinkState = z.infer<typeof questionnaireLinkStateSchema>;
+export const questionnaireLinkRevokeReasonSchema = z.enum(["REISSUED", "REVOKED_BY_STAFF"]);
+export type QuestionnaireLinkRevokeReason = z.infer<typeof questionnaireLinkRevokeReasonSchema>;
+
+/** 상담의 가장 최근 링크 요약. 토큰 원문·해시는 담지 않습니다. */
+export const questionnaireLinkSummarySchema = z.object({
+  id: z.uuid(),
+  state: questionnaireLinkStateSchema,
+  issuedAt: z.iso.datetime({ offset: true }),
+  expiresAt: z.iso.datetime({ offset: true }),
+  revokedAt: z.iso.datetime({ offset: true }).nullable(),
+  revokeReason: questionnaireLinkRevokeReasonSchema.nullable(),
+  submittedAt: z.iso.datetime({ offset: true }).nullable(),
+  issuedBy: z.object({ id: z.uuid(), displayName: z.string().min(1) }),
+});
+export type QuestionnaireLinkSummary = z.infer<typeof questionnaireLinkSummarySchema>;
+
+/** 담당 시술자. status·role은 업무 DB 현재 값이며, 사용 중지된 담당자의 상담도 자동 재배정하지 않고 그대로 보여 줍니다(P38). */
+export const consultationPractitionerSchema = z.object({
+  id: z.uuid(),
+  displayName: z.string().min(1),
+  role: staffRoleSchema,
+  status: accountStatusSchema,
+});
+
+/**
+ * 요청한 직원이 이 상담에서 할 수 있는 일(서버 판단, 화면 표시용). 서버는 쓰기마다 트랜잭션 안에서 다시 확인합니다.
+ * canEdit: 상담 입력 수정(관리자 또는 담당 시술자, docs/03). canManageLink: canEdit이고 링크를 발급·폐기할 수 있는 단계(접수·사전질문).
+ * canReassign: 담당자 변경(관리자만, 종결 전).
+ */
+export const consultationPermissionsSchema = z.object({ canEdit: z.boolean(), canManageLink: z.boolean(), canReassign: z.boolean() });
+export type ConsultationPermissions = z.infer<typeof consultationPermissionsSchema>;
+
+export const consultationDetailSchema = z.object({
+  id: z.uuid(),
+  sequence: z.int().positive(),
+  status: consultationStatusSchema,
+  finalDecision: finalDecisionSchema.nullable(),
+  version: z.int().positive(),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+  patient: z.object({ id: z.uuid(), name: z.string().min(1), phone: patientPhoneSummarySchema }),
+  practitioner: consultationPractitionerSchema,
+  concernTypes: consultationConcernTypesSchema,
+  /** 가장 최근 링크(없으면 null = 미발급). */
+  questionnaireLink: questionnaireLinkSummarySchema.nullable(),
+  permissions: consultationPermissionsSchema,
+});
+export type ConsultationDetail = z.infer<typeof consultationDetailSchema>;
+export const consultationResponseSchema = z.object({ consultation: consultationDetailSchema });
+export type ConsultationResponse = z.infer<typeof consultationResponseSchema>;
+
+/**
+ * POST /patients/:patientId/consultations(상담 접수, P37).
+ * - practitionerId: 시술자는 생략하거나 본인 ID만(본인 담당), 관리자는 기관 내 사용 중 시술자 ID 필수.
+ * - expectedSequence: 화면이 본 다음 회차(환자 회차 응답의 nextSequence). 그사이 다른 접수가 저장됐으면 409 SEQUENCE_CONFLICT.
+ * - requestKey: 이 접수 시도의 키(UUID, 화면이 만듦). 같은 키를 다시 보내면 새로 만들지 않고 처음 만든 상담을 돌려줍니다(응답 유실 뒤 재전송 안전).
+ */
+export const consultationCreateRequestSchema = z.strictObject({
+  practitionerId: z.uuid().optional(),
+  expectedSequence: z.int().positive(),
+  requestKey: z.uuid(),
+});
+export type ConsultationCreateRequest = z.input<typeof consultationCreateRequestSchema>;
+/** created=false는 같은 requestKey로 이미 만든 상담을 돌려준 경우입니다(새 회차 없음). */
+export const consultationCreateResponseSchema = z.object({ consultation: consultationDetailSchema, created: z.boolean() });
+export type ConsultationCreateResponse = z.infer<typeof consultationCreateResponseSchema>;
+
+/** PATCH /consultations/:id(담당자 변경, 관리자만, P38). 이미 같은 담당자면 버전과 관계없이 변경 없이 성공합니다. */
+export const consultationUpdateRequestSchema = z.strictObject({ version: z.int().positive(), practitionerId: z.uuid() });
+export type ConsultationUpdateRequest = z.input<typeof consultationUpdateRequestSchema>;
+export const consultationMutationResponseSchema = z.object({ consultation: consultationDetailSchema, changed: z.boolean() });
+export type ConsultationMutationResponse = z.infer<typeof consultationMutationResponseSchema>;
+
+/**
+ * POST /consultations/:id/questionnaire-links(발급·재발급, P39). expectedOpenLinkId는 화면이 본 "열린 링크"(ACTIVE 또는 EXPIRED, 없으면 null)입니다.
+ * 서버의 열린 링크와 다르면 409 VERSION_CONFLICT(다른 직원이 먼저 발급·폐기했거나 이전 요청이 응답을 잃고 발급됨)이며 아무것도 바꾸지 않습니다.
+ * 같으면 그 링크를 폐기(REISSUED)하고 새 링크를 한 트랜잭션에서 만듭니다.
+ */
+export const questionnaireLinkIssueRequestSchema = z.strictObject({ expectedOpenLinkId: z.uuid().nullable() });
+export type QuestionnaireLinkIssueRequest = z.input<typeof questionnaireLinkIssueRequestSchema>;
+/** 발급 응답. token은 이 응답에만 담기며 다시 조회할 수 없습니다(서버는 해시만 저장, 응답은 no-store). */
+export const questionnaireLinkIssueResponseSchema = z.object({ consultation: consultationDetailSchema, token: questionnaireTokenSchema });
+export type QuestionnaireLinkIssueResponse = z.infer<typeof questionnaireLinkIssueResponseSchema>;
+/** POST /consultations/:id/questionnaire-links/:linkId/revoke(직원 폐기). 이미 폐기된 링크면 changed=false입니다. 본문은 {}. */
+export const questionnaireLinkRevokeRequestSchema = z.strictObject({});
+export const questionnaireLinkRevokeResponseSchema = z.object({ consultation: consultationDetailSchema, changed: z.boolean() });
+export type QuestionnaireLinkRevokeResponse = z.infer<typeof questionnaireLinkRevokeResponseSchema>;
+
+/** GET /consultation-assignees: 담당자로 지정할 수 있는 기관 내 사용 중 시술자(이름순). */
+export const consultationAssigneesResponseSchema = z.object({ assignees: z.array(z.object({ id: z.uuid(), displayName: z.string().min(1) })) });
+export type ConsultationAssigneesResponse = z.infer<typeof consultationAssigneesResponseSchema>;
+
+/** 목록 상태 필터: 전체·진행 중(종결 전)·종결 또는 단계 하나. */
+export const consultationStatusFilterSchema = z.union([z.enum(["ALL", "OPEN", "CLOSED"]), consultationStatusSchema]);
+export type ConsultationStatusFilter = z.infer<typeof consultationStatusFilterSchema>;
+/**
+ * POST /consultations/search. query는 환자 이름(부분 일치) 또는 전화번호(전체 번호 일치, 뒤 네 자리 검색 없음 P32와 같음).
+ * assignee: ALL·MINE(요청자 담당)·담당자 ID. 최근 접수순 커서.
+ */
+export const consultationSearchRequestSchema = z.strictObject({
+  query: z.string().max(60).optional(),
+  status: consultationStatusFilterSchema.optional(),
+  assignee: z.union([z.enum(["ALL", "MINE"]), z.uuid()]).optional(),
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.int().min(1).max(50).optional(),
+});
+export type ConsultationSearchRequest = z.input<typeof consultationSearchRequestSchema>;
+export const consultationListItemSchema = z.object({
+  id: z.uuid(),
+  sequence: z.int().positive(),
+  status: consultationStatusSchema,
+  finalDecision: finalDecisionSchema.nullable(),
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+  patient: z.object({ id: z.uuid(), name: z.string().min(1), phone: patientPhoneSummarySchema }),
+  practitioner: consultationPractitionerSchema,
+  concernTypes: consultationConcernTypesSchema,
+  /** 가장 최근 링크의 상태(없으면 null = 미발급). */
+  questionnaireLink: z.object({ state: questionnaireLinkStateSchema, expiresAt: z.iso.datetime({ offset: true }) }).nullable(),
+  canEdit: z.boolean(),
+});
+export type ConsultationListItem = z.infer<typeof consultationListItemSchema>;
+export const consultationSearchResponseSchema = z.object({
+  mode: z.enum(["ALL", "NAME", "PHONE"]),
+  consultations: z.array(consultationListItemSchema),
+  nextCursor: z.string().nullable(),
+});
+export type ConsultationSearchResponse = z.infer<typeof consultationSearchResponseSchema>;

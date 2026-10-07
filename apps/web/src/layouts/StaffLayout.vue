@@ -10,8 +10,9 @@ import { consultationFor } from "../data/preview";
 const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
-// 현재 사용자·역할·기관은 실제 로그인 세션의 /me(업무 DB 현재 값)입니다. 업무 화면은 환자 관리(T05)·사용자 관리(T03 후속)만
-// 실제 API에 연결되어 있고, 상담·질문지·사진·분석·기록 화면은 합성 데이터 시안입니다. 상단 배지는 경로 meta.connected로 구분합니다.
+// 현재 사용자·역할·기관은 실제 로그인 세션의 /me(업무 DB 현재 값)입니다. 업무 화면은 환자 관리(T05)·상담 목록·접수·접수 상세(T06)·
+// 사용자 관리(T03 후속)만 실제 API에 연결되어 있고, 상담 작업(사전답변·방문상담·사진·분석·결과)·기록 화면은 합성 데이터 시안입니다.
+// 상단 배지는 경로 meta.connected로 구분합니다.
 const session = useSessionStore();
 const isAdmin = computed(() => session.isAdmin);
 const loggingOut = ref(false);
@@ -109,8 +110,8 @@ onUnmounted(() => {
       <div class="sidebar-foot">
         <button class="sidebar-logout" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
         <p>로그인: 실제 인증 연결</p>
-        <p>실제 연결: 환자 관리{{ isAdmin ? ' · 사용자 관리' : '' }}</p>
-        <p>합성 시안: 상담·질문지·사진·분석{{ isAdmin ? '·기록' : '' }} 화면</p>
+        <p>실제 연결: 환자 관리 · 상담 목록·접수{{ isAdmin ? ' · 사용자 관리' : '' }}</p>
+        <p>합성 시안: 상담 작업(사전답변·방문상담·사진·분석·결과){{ isAdmin ? '·기록' : '' }} 화면</p>
       </div>
     </aside>
 

@@ -1,0 +1,26 @@
+import { defineStore } from "pinia";
+import { ref } from "vue";
+import type { ConsultationStatusFilter } from "@outfoot/contracts";
+
+// 상담 목록의 검색어·조건 기억(T06). 환자 이름·전화번호가 브라우저 주소·방문 기록·정적 호스팅 요청 기록에 남지 않도록 URL에 넣지 않고
+// 이 탭의 메모리에만 둡니다(새로 고침하면 사라짐). 로그인 세션이 끝나면 지웁니다(다음 사용자에게 남지 않게).
+export const useConsultationListStore = defineStore("consultationList", () => {
+  const query = ref("");
+  const status = ref<ConsultationStatusFilter>("ALL");
+  /** ALL · MINE · 담당자 ID */
+  const assignee = ref<string>("ALL");
+  /** 접수 직후 접수 상세에 한 번 보여 줄 안내(상담 ID만, URL에 넣지 않음). REPLAYED는 같은 요청 키로 이미 만든 상담을 돌려받은 경우. */
+  const pendingNotice = ref<{ consultationId: string; kind: "CREATED" | "REPLAYED" } | null>(null);
+  function takeNotice(consultationId: string): "CREATED" | "REPLAYED" | null {
+    const notice = pendingNotice.value;
+    pendingNotice.value = null;
+    return notice && notice.consultationId === consultationId ? notice.kind : null;
+  }
+  function reset(): void {
+    query.value = "";
+    status.value = "ALL";
+    assignee.value = "ALL";
+    pendingNotice.value = null;
+  }
+  return { query, status, assignee, pendingNotice, takeNotice, reset };
+});

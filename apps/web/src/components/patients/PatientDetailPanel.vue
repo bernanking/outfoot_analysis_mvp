@@ -17,7 +17,8 @@ import { useUnsavedGuard } from "../../composables/useUnsavedGuard";
 import { usePatientListStore } from "../../stores/patientList";
 
 // 환자 상세·수정·상담 회차(T05, 실제 API 연결). 같은 기관 직원은 조회·수정할 수 있고(docs/03), 기관 경계는 서버가 지킵니다.
-// 수정은 화면에서 본 version으로 저장해 다른 직원의 최신 수정을 덮어쓰지 않습니다(AT-19). 상담 작업 화면 연결과 상담별 수정 권한은 T06~T08입니다.
+// 수정은 화면에서 본 version으로 저장해 다른 직원의 최신 수정을 덮어쓰지 않습니다(AT-19). T06부터 새 상담 접수와 회차의 접수 상세가 실제로 연결되고,
+// 회차별 수정 가능 여부(canEdit)는 서버가 판단한 값을 표시합니다. 상담 작업 화면(사전답변·방문상담 등)은 T07~T08입니다.
 // 충돌·결과 불명 뒤 다시 읽은 저장값은 상세 상태에도 반영해, 수정을 취소하거나 다시 편집할 때 그 값과 버전을 씁니다(2026-10-05 검토 보완).
 // 다시 읽지 못하면 화면 값을 "마지막으로 불러온 값"으로 표시하고 다시 불러오기 전에는 수정을 시작하지 않습니다.
 
@@ -120,7 +121,7 @@ async function loadHistory(): Promise<void> {
 }
 
 onMounted(() => {
-  if (usePatientListStore().takeNotice(props.patientId) === "CREATED") pageMessage.value = { tone: "success", title: "환자를 등록했습니다", body: "상담 접수는 아직 합성 시안이라 이 환자로 상담을 만들 수 없습니다(T06에서 연결)." };
+  if (usePatientListStore().takeNotice(props.patientId) === "CREATED") pageMessage.value = { tone: "success", title: "환자를 등록했습니다", body: "'새 상담 접수'로 이 환자의 상담을 시작할 수 있습니다." };
   void loadPatient();
   void loadHistory();
 });
@@ -271,7 +272,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
         </div>
         <div class="heading-actions">
           <RouterLink class="quiet-link" to="/patients">환자 목록으로</RouterLink>
-          <span class="action-row"><span class="pending-note">상담 접수 연결 예정(T06)</span><button class="primary-button" type="button" disabled>새 상담 접수</button></span>
+          <RouterLink class="primary-link" :to="`/consultations/new?patientId=${patient.id}`">새 상담 접수</RouterLink>
         </div>
       </div>
       <UiNotice v-if="pageMessage" live :title="pageMessage.title" :tone="pageMessage.tone">{{ pageMessage.body }}</UiNotice>
@@ -327,14 +328,14 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
           <h2 id="history-title">상담 회차</h2>
           <span v-if="historyState === 'ready'" id="history-count" class="muted" aria-live="polite">{{ historyCount }}</span>
         </div>
-        <p class="field-help">상담 작업 화면은 아직 합성 시안이라 이 목록에서 열 수 없습니다(T06~T08에서 연결). 상담별 수정 권한(담당 시술자·관리자)도 그때 서버가 판단합니다.</p>
+        <p class="field-help">회차에서는 접수 상세(담당자·질문지 링크)를 엽니다. 사전답변·방문상담 등 상담 작업 화면은 아직 합성 시안입니다(T07~T08). 수정 가능 여부는 서버가 판단한 값입니다(담당 시술자·관리자).</p>
         <p v-if="isAdmin" class="field-help">삭제된 상담은 이 목록에 나오지 않습니다. 관리자 상담 기록 조회는 아직 합성 예시입니다(T16).</p>
         <UiNotice v-if="historyState === 'loading'" live title="불러오는 중">상담 회차를 불러오고 있습니다.</UiNotice>
         <template v-else-if="historyState === 'error'">
           <UiNotice live tone="danger" title="상담 회차를 불러오지 못했습니다">잠시 후 다시 시도해 주세요.</UiNotice>
           <button class="secondary-button" type="button" @click="loadHistory">다시 시도</button>
         </template>
-        <div v-else-if="consultations.length === 0" class="empty-panel"><strong>상담 이력이 없습니다</strong><p>상담 접수 기능이 연결되면 첫 회차를 시작할 수 있습니다(T06).</p></div>
+        <div v-else-if="consultations.length === 0" class="empty-panel"><strong>상담 이력이 없습니다</strong><p>새 상담을 접수하면 첫 회차가 만들어집니다.</p><RouterLink class="secondary-link" :to="`/consultations/new?patientId=${patient.id}`">새 상담 접수</RouterLink></div>
         <template v-else>
           <div class="filter-bar filter-bar--short">
             <label for="history-status-filter">진행 상태
@@ -351,7 +352,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
           </div>
           <div v-else class="table-scroll">
             <table class="data-table">
-              <thead><tr><th>회차·접수일</th><th>상담 유형</th><th>담당자</th><th>진행 상태</th><th>결론</th></tr></thead>
+              <thead><tr><th>회차·접수일</th><th>상담 유형</th><th>담당자</th><th>진행 상태</th><th>결론</th><th><span class="sr-only">이동</span></th></tr></thead>
               <tbody>
                 <tr v-for="item in visibleConsultations" :key="item.id">
                   <td class="nowrap num">{{ item.sequence }}회 · {{ formatDate(item.createdAt) }}</td>
@@ -359,9 +360,10 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
                     {{ concernText(item.concernTypes.patientSelected) || '환자 미선택' }}
                     <small v-if="item.concernTypes.practitionerConfirmed.length">시술자 확인: {{ concernText(item.concernTypes.practitionerConfirmed) }}</small>
                   </td>
-                  <td>{{ item.practitioner.displayName }}<small v-if="isMine(item)">내 담당</small></td>
+                  <td>{{ item.practitioner.displayName }}<small>{{ isMine(item) ? '내 담당 · ' : '' }}{{ item.canEdit ? '수정 가능' : '조회 전용' }}</small></td>
                   <td><UiStatusBadge :label="consultationStatusLabel[item.status]" :tone="consultationStatusTone[item.status]" /></td>
                   <td>{{ item.finalDecision ? decisionLabel[item.finalDecision] : '미확정' }}</td>
+                  <td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
                 </tr>
               </tbody>
             </table>

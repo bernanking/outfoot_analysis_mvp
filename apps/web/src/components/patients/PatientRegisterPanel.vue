@@ -68,6 +68,11 @@ async function submit(): Promise<void> {
     guard.clearBusy();
     submitting.value = false;
     draft.value = emptyDraft();
+    // 상담 접수에서 왔으면 등록한 환자를 고른 채로 접수 화면으로 돌아갑니다(T06). 그 밖에는 환자 상세로 이동합니다.
+    if (fromIntake.value) {
+      await router.push({ path: "/consultations/new", query: { patientId: result.patient.id } });
+      return;
+    }
     usePatientListStore().pendingNotice = { patientId: result.patient.id, kind: "CREATED" };
     await router.push(`/patients/${result.patient.id}`);
   } catch (error) {
@@ -111,7 +116,7 @@ async function submit(): Promise<void> {
       </div>
     </div>
     <UiNotice title="환자 관리는 실제 서버에 연결되어 있습니다">입력한 내용은 업무 DB에 저장되며 전화번호는 암호화해 보관합니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요(동의·보관 정책 O07 확정 전).</UiNotice>
-    <UiNotice v-if="fromIntake" title="상담 접수에서 이동했습니다">상담 접수 화면은 아직 합성 시안이라 등록한 환자를 이어 받지 못합니다(상담 연결은 T06). 등록을 마치면 환자 상세로 이동합니다.</UiNotice>
+    <UiNotice v-if="fromIntake" title="상담 접수에서 이동했습니다">등록을 마치면 상담 접수로 돌아가 이 환자를 선택합니다. 같은 전화번호 환자가 있으면 기존 환자인지 먼저 확인해 주세요.</UiNotice>
     <form class="form-stack" novalidate @submit.prevent="submit">
       <section class="surface-card form-stack" aria-labelledby="patient-basic-title">
         <div class="surface-heading"><h2 id="patient-basic-title">기본정보</h2><span class="field-help">필수·선택 구분은 확정 전 제안입니다</span></div>

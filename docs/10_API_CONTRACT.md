@@ -2,7 +2,7 @@
 
 업무 API는 Supabase Edge Function `api` 하나가 처리하며(D25·P18) 기준 주소는 `<SUPABASE_URL>/functions/v1/api/v1`입니다(웹 설정 `VITE_API_BASE_URL`). 아래 경로는 이 기준 주소 뒤에 붙습니다. JSON 응답은 `{ data, meta }`, 오류는 `{ error: { code, message, fieldErrors?, requestId } }` 형태이며 공용 Zod 계약(`packages/contracts`)으로 서버·웹이 함께 검증합니다. 목록은 cursor 또는 page 기반 중 하나로 초기 구현에서 통일합니다(T05에서 커서 방식으로 정함, P32).
 
-현재 구현은 `GET /health`(T01A, 공개), `GET /me`(T03 1단계, 직원), 관리자 계정관리 6개 경로(T03 후속, 관리자, 아래 "관리자 계정관리"), 환자 5개 경로(T05, 직원, 아래 "환자")입니다. 상태 확인은 직원 인증 구현이 주입되면 인증·DB를 `CONFIGURED`(설정됨, 실연결 점검 아님), 없으면 `NOT_CONNECTED`로 답하고 파일은 `NOT_CONNECTED`, AI는 `mock`/`disabled`입니다. 아래 표의 나머지 경로는 계획입니다.
+현재 구현은 `GET /health`(T01A, 공개), `GET /me`(T03 1단계, 직원), 관리자 계정관리 6개 경로(T03 후속, 관리자, 아래 "관리자 계정관리"), 환자 5개 경로(T05, 직원, 아래 "환자"), 상담 7개 경로(T06, 직원, 아래 "상담 접수·질문지 링크")입니다. 상태 확인은 직원 인증 구현이 주입되면 인증·DB를 `CONFIGURED`(설정됨, 실연결 점검 아님), 없으면 `NOT_CONNECTED`로 답하고 파일은 `NOT_CONNECTED`, AI는 `mock`/`disabled`입니다. 아래 표의 나머지 경로는 계획입니다.
 
 ### GET /me (T03 1단계 구현)
 
@@ -59,15 +59,36 @@
 | POST `/patients` | `{ name, phone, sex?, birthYear?, ageAtRegistration?, acknowledgedDuplicateIds? }` — 이름 1~50자, 전화번호 필수, 성별 `FEMALE`·`MALE`·`UNDISCLOSED`·null, 출생연도(1900~올해)와 등록 시 나이(0~150)는 하나만 | 201 `{ patient: PatientDetail }` (`id, name, phone(마스킹·전체), sex, birthYear, ageAtRegistration, version, createdAt, updatedAt`) | 400, 409 `PATIENT_DUPLICATE_CANDIDATES`(같은 기관 같은 번호 후보가 있고 `acknowledgedDuplicateIds`가 후보를 모두 포함하지 않음 → 저장 안 함, 오류 객체의 `duplicateCandidates`에 후보 `PatientSummary[]`(최근 등록순 최대 50명)와 `duplicateCandidateTotal`(후보 전체 수). 전체가 50명을 넘으면 확인 목록(최대 50개)과 관계없이 저장하지 않음) |
 | GET `/patients/:patientId` | 없음 | `{ patient: PatientDetail }` | 404 |
 | PATCH `/patients/:patientId` | `{ version, name, phone, sex, birthYear, ageAtRegistration, acknowledgedDuplicateIds? }` — 수정할 전체 값(비울 값은 null, 빠진 항목을 "유지"로 추측하지 않음) | `{ patient, changed }` — 값이 모두 같고 저장된 번호를 읽을 수 있으면 버전과 관계없이 `changed=false`(감사 없음, 재전송 안전), 바뀌면 `version` +1. 저장된 암호문을 읽을 수 없는 환자에 같은 번호를 다시 보내면 복구 변경(`changed=true`, 버전 확인·재암호화·감사) | 400, 404, 409 `VERSION_CONFLICT`(다른 값인데 버전이 다름 → 저장 안 함, 다시 조회), 409 `PATIENT_DUPLICATE_CANDIDATES`(전화번호를 다른 환자와 같은 번호로 바꿀 때, 자기 자신 제외, 등록과 같은 50명 판정) |
-| GET `/patients/:patientId/consultations` | 없음 | `{ consultations: [{ id, sequence, status, finalDecision, createdAt, practitioner: { id, displayName }, concernTypes: { patientSelected, practitionerConfirmed } }] }` 삭제되지 않은 회차만, 회차 내림차순 | 404 |
+| GET `/patients/:patientId/consultations` | 없음 | `{ consultations: [{ id, sequence, status, finalDecision, createdAt, practitioner: { id, displayName }, concernTypes: { patientSelected, practitionerConfirmed }, canEdit }], nextSequence }` 삭제되지 않은 회차만, 회차 내림차순. T06에서 `canEdit`(요청자가 수정할 수 있는지, 서버 판단)과 `nextSequence`(삭제된 회차 포함 최대 + 1, 접수 확인값)를 더함 | 404 |
 
 - 중복 제출·재시도: 응답을 받지 못한 등록을 같은 정보로 다시 보내면, 앞 요청이 저장됐다면 같은 번호 후보로 돌아오므로 중복 등록을 사용자가 알아챌 수 있습니다(별도 `Idempotency-Key` 없음). 수정 재전송은 값이 같으면 변경 없이 성공합니다.
-- 웹 연결: `apps/web/src/services/patients.ts` → `/patients`·`/patients/new`·`/patients/:patientId` 화면(`components/patients/*`). 상담 접수·상담 작업 화면은 아직 합성 시안이라 환자 상세의 회차에서 열지 않습니다(T06~T08).
+- 웹 연결: `apps/web/src/services/patients.ts` → `/patients`·`/patients/new`·`/patients/:patientId` 화면(`components/patients/*`). 상담 접수·상담 작업 화면은 아직 합성 시안이라 환자 상세의 회차에서 열지 않습니다(T06~T08). (2026-10-06 T06: 회차에서는 실제 접수 상세를 열고, 상담 작업 화면은 T07~T08까지 열지 않습니다.)
+
+### 상담 접수·질문지 링크 (T06 구현, 구현 제안 P37~P39)
+
+공용 계약: `packages/contracts`의 `consultationPaths`·`consultationCreateRequestSchema`·`consultationCreateResponseSchema`·`consultationResponseSchema`·`consultationUpdateRequestSchema`·`consultationMutationResponseSchema`·`consultationSearchRequestSchema`·`consultationSearchResponseSchema`·`consultationAssigneesResponseSchema`·`questionnaireLinkIssueRequestSchema`·`questionnaireLinkIssueResponseSchema`·`questionnaireLinkRevokeResponseSchema`·`questionnaireLinkSummarySchema`와 `questionnaireLinkPath`·`questionnaireLinkTtlHours`(72, P08 제안값). 서버 규칙: `packages/api-core/src/modules/consultations`.
+
+- 권한: 모든 경로는 직원 인증 후 업무 DB 현재 상태가 사용 중인 직원만 처리하고 대상은 요청자의 업무 DB 기관입니다(본문의 기관 ID·역할·단계 등 정의하지 않은 항목은 `400 VALIDATION_ERROR`). 다른 기관 상담·환자·담당자, 없는 ID, UUID가 아닌 ID, 논리삭제된 상담은 `404 NOT_FOUND`이고 다른 기관 직원을 담당자로 보내면 존재를 드러내지 않고 `400`입니다. 상담 입력 수정(링크 발급·폐기)은 관리자 또는 담당 시술자만이며 그 밖의 시술자는 `403 FORBIDDEN`, 담당자 변경은 경로 표에서 ADMIN만 들어오고 트랜잭션 안에서 현재 역할을 다시 확인합니다. 역할을 관리자 → 시술자로 바꾼 직후 같은 접근 토큰으로 조회와 본인 담당 상담의 링크 관리는 계속되고 남의 상담·담당자 변경은 거부됩니다(AT-24). 쓰기는 트랜잭션 안에서 요청자를 다시 확인해 사용 중지·기관 비활성이면 `403 ACCOUNT_DISABLED`입니다(기관 비활성화 직렬화 한계는 환자와 같음).
+- 응답의 상담(`ConsultationDetail`): `id, sequence, status, finalDecision, version, createdAt, updatedAt, patient { id, name, phone(마스킹) }, practitioner { id, displayName, role, status }, concernTypes, questionnaireLink(가장 최근 링크 요약 또는 null), permissions { canEdit, canManageLink, canReassign }`. 링크 요약은 `id, state(ACTIVE·EXPIRED·REVOKED·SUBMITTED), issuedAt, expiresAt, revokedAt, revokeReason, submittedAt, issuedBy`이며 토큰 원문·해시는 담지 않습니다. 모든 응답은 `cache-control: no-store`입니다.
+
+| 메서드·경로 | 요청 본문 | 성공 응답 `data` | 주요 오류 |
+| --- | --- | --- | --- |
+| POST `/consultations/search` | `{ query?, status?, assignee?, cursor?, limit? }` — `query`는 환자 이름 일부 또는 전체 전화번호(환자 검색과 같은 규칙, 뒤 네 자리 검색 없음), `status`는 `ALL`·`OPEN`(종결 전)·`CLOSED`·단계 하나, `assignee`는 `ALL`·`MINE`·담당자 ID, `limit` 1~50(기본 20) | `{ mode, consultations: [{ id, sequence, status, finalDecision, createdAt, updatedAt, patient, practitioner, concernTypes, questionnaireLink: { state, expiresAt } \| null, canEdit }], nextCursor }` 최근 접수순 | 400(`fieldErrors.query`·`cursor`) |
+| POST `/patients/:patientId/consultations` | `{ practitionerId?, expectedSequence, requestKey }` — 시술자는 `practitionerId` 생략 또는 본인, 관리자는 사용 중 시술자 필수 | 201 `{ consultation, created: true }`, 같은 요청(같은 `requestKey`·환자·최초 담당자·`expectedSequence`) 재전송은 200 `{ consultation, created: false }`(처음 만든 상담의 현재 값, 그사이 담당자가 바뀌었어도) | 400(`fieldErrors.practitionerId` 등), 403 `FORBIDDEN`(시술자가 다른 사람 지정), 404(환자), 409 `SEQUENCE_CONFLICT`(다음 회차가 바뀜, 이 키의 상담 없음), 409 `REQUEST_KEY_REUSED`(같은 키를 다른 환자·최초 담당자·회차로 보냄, 또는 그 키의 상담이 논리삭제됨 — 새 회차를 만들지 않음) |
+| GET `/consultations/:consultationId` | 없음 | `{ consultation }` | 404 |
+| PATCH `/consultations/:consultationId` | `{ version, practitionerId }` (관리자) | `{ consultation, changed }` — 같은 담당자면 버전과 관계없이 `changed=false` | 400(사용 중 시술자 아님), 403, 404, 409 `VERSION_CONFLICT`, 409 `INVALID_STATE`(종결) |
+| POST `/consultations/:consultationId/questionnaire-links` | `{ expectedOpenLinkId }` — 화면이 본 열린 링크(사용 가능·만료) ID 또는 null | 201 `{ consultation, token }` — `token`은 원문 43자이며 이 응답에만 담김. 웹은 `현재 출처 + /q#<토큰>`으로 링크를 만듦 | 403, 404, 409 `VERSION_CONFLICT`(열린 링크가 화면과 다름: 다른 직원이 먼저 발급·폐기했거나 이전 요청이 응답을 잃고 처리됨 → 아무것도 바꾸지 않음), 409 `INVALID_STATE`(접수·사전질문 단계가 아님, 제출된 링크 있음) |
+| POST `/consultations/:consultationId/questionnaire-links/:linkId/revoke` | `{}` | `{ consultation, changed }` — 이미 폐기된 링크는 `changed=false` | 403, 404, 409 `INVALID_STATE`(제출된 링크) |
+| GET `/consultation-assignees` | 없음 | `{ assignees: [{ id, displayName }] }` 기관 내 사용 중 시술자(이름순) | 401·403 |
+
+- 중복 제출·재시도: 접수는 같은 `requestKey`로 다시 보내면 안전합니다(새 회차 없음). 같은 요청인지는 최초 접수 정보(환자·최초 담당자·`expectedSequence`)로 판정합니다(2026-10-06 검토 보완). 서버는 현재 요청자 확인(사용 중·역할)과 입력 조건(시술자의 다른 담당자 지정 403, 관리자의 담당자 미지정 400)·환자 확인(404)을 먼저 하고, 그 뒤 같은 키를 찾으며, 키가 없을 때만 담당자 유효성·회차를 확인합니다. `SEQUENCE_CONFLICT`는 키 조회 뒤에만 나므로 그 키의 상담이 없다는 뜻이지만, 400(담당자 관련 포함)·403·404는 키 조회 전에 날 수 있어 그것만으로 이전 요청의 저장 여부를 단정할 수 없습니다(예: 담당자 없이 접수한 시술자가 관리자로 승격된 뒤 같은 요청을 다시 보내면 기존 상담이 있어도 400 `fieldErrors.practitionerId`, 기존 상담 유지·새 회차 없음). 2026-10-07 재검토 보완: 이전 문장("`SEQUENCE_CONFLICT`·담당자 400은 그 키의 상담이 없다는 뜻")은 담당자 관련 400 전체를 일반화한 잘못된 설명이라 정정했습니다. 화면은 결과를 모르는 실패(응답 유실·5xx) 뒤 보낸 값(환자·담당자·회차·키)을 고정해 같은 값으로 다시 확인하고, 회차 충돌 뒤에는 새 키를 만들며, `REQUEST_KEY_REUSED` 뒤에는 "미접수"로 단정하지 않고 회차를 다시 보여 준 뒤 사용자가 새 접수를 시작할 때만 새 키를 만듭니다. 다시 확인한 요청이 거부되면 `SEQUENCE_CONFLICT`·`REQUEST_KEY_REUSED`를 뺀 오류(키 조회 전일 수 있는 400·403·404 등, 예: 역할 승격 뒤 담당자 필수 400·강등 뒤 403·환자 삭제 404)는 이전 결과를 여전히 모름("접수 결과를 아직 확인하지 못했습니다")으로 안내하고 같은 요청을 고정해 둡니다. 접수 처리 중 같은 화면에서 환자(`patientId` 쿼리)만 바뀌는 이동도 처리 중 확인을 거치며, 이동을 허용하면 그 요청의 늦은 응답(성공·`SEQUENCE_CONFLICT`·`REQUEST_KEY_REUSED`·결과 불명)은 새 환자의 화면·요청 키·회차·담당자·목적지를 바꾸지 않고 원래 환자에 묶인 알림으로만 보여 줍니다(2026-10-07 재검토 보완). 링크 발급은 `expectedOpenLinkId`로 한 번만 성공하며, 응답을 잃은 발급을 같은 값으로 다시 보내면 409로 알려 화면이 현재 상태를 다시 읽습니다(원문은 다시 받을 수 없으므로 재발급). 담당자 변경·폐기는 같은 요청을 다시 보내도 변경이 겹치지 않습니다.
+- 단계: T06에서 바뀌는 단계는 첫 링크 발급 때 접수 → 사전질문뿐입니다. 단계를 직접 바꾸는 경로는 없고 DB 트리거도 그 밖의 전이를 막습니다(T07·T08·T15).
+- 웹 연결: `apps/web/src/services/consultations.ts` → `/consultations`(목록)·`/consultations/new`(신규 접수)·`/consultations/:consultationId/intake`(접수 상세) 화면(`components/consultations/*`). 상담 작업 화면(`/consultations/:id/questionnaire` 등)은 아직 합성 시안입니다(T07~).
 
 ## 인증과 호출 경로
 
 - 직원 경로: 브라우저가 Supabase Auth로 로그인해 받은 접근 토큰을 `Authorization: Bearer`로 보냅니다. 함수는 비대칭 서명(ES256·RS256)을 JWKS 공개키로 검증하고 만료·발급자·대상(`authenticated`)·`sub`를 확인한 뒤(P25) `authUserId`로 업무 사용자를 조회해 현재 활성·역할·기관을 확인합니다(JWT 역할 클레임을 쓰지 않음). 미매핑은 `AUTH_INVALID`(401), 사용자·기관 비활성은 `ACCOUNT_DISABLED`(403), 경로에 필요한 역할이 아니면 `FORBIDDEN`(403).
-- 공개 질문지 경로(`/public/...`): 직원 토큰을 받지 않고 질문지 토큰의 해시로 상담을 찾습니다. 그 상담의 질문지·허용된 사진 업로드만 다룹니다. 토큰을 경로·헤더·본문 중 어디로 보낼지는 플랫폼 로그 기록 여부를 검증한 뒤 T07에서 확정합니다([보안](13_SECURITY_OPERATIONS.md#공개-질문지-링크)). 표의 `:token` 경로는 현재 초안입니다.
+- 공개 질문지 경로(`/public/...`): 직원 토큰을 받지 않고 질문지 토큰의 해시로 상담을 찾습니다. 그 상담의 질문지·허용된 사진 업로드만 다룹니다. 환자에게 주는 웹 링크는 T06에서 `/q#<토큰>`(URL 조각, P39)으로 정했고, 공개 API로 토큰을 경로·헤더·본문 중 어디로 보낼지는 플랫폼 로그 기록 여부를 검증한 뒤 T07에서 확정합니다([보안](13_SECURITY_OPERATIONS.md#공개-질문지-링크)). 표의 `:token` 경로는 현재 초안입니다.
 - 내부 작업 경로(`/internal/jobs/run`): pg_cron이 호출하며 함수 비밀값으로 만든 전용 키를 확인합니다. 브라우저 출처를 받지 않습니다(T10A).
 - 함수 게이트웨이의 JWT 검사는 끄고(`verify_jwt = false`) 위 세 가지를 경로별로 검사합니다. 검사 없는 경로를 추가하지 않습니다. `packages/api-core`의 경로 표(`apiRoutes`)는 경로마다 접근 방식(`public`·`staff`, 이후 질문지 토큰·내부 작업)을 반드시 정하고, 테스트가 공개 경로 목록이 `health` 하나인지, 모든 직원 경로가 토큰 없이·무효 토큰으로 처리기 실행 전에 401이 되는지, `/admin`으로 시작하는 경로가 모두 ADMIN 전용이며 시술자·비활성·생성 미완료 사용자·비활성 기관 요청에서 처리기가 실행되지 않는지(본문에 ADMIN 역할·다른 기관 ID를 넣어도) 확인합니다.
 - 브라우저 요청은 함수 비밀값 `ALLOWED_ORIGINS`에 등록한 출처만 받습니다(CORS).
@@ -81,10 +102,11 @@
 | GET `/health` | 서버 골격 상태. 인증·DB는 설정 여부(`CONFIGURED`·`NOT_CONNECTED`)만, 실연결 점검 아님 | 공개(구현됨) |
 | POST `/patients/search`, POST `/patients` | 검색(본문, T05에서 `GET /patients` 초안 대체)·등록 | 직원(구현됨, T05) |
 | GET·PATCH `/patients/:id` | 상세·수정 | 직원(구현됨, T05) |
-| GET·POST `/patients/:id/consultations` | 회차 조회(구현됨, T05)·생성(T06) | 직원 |
-| GET·PATCH `/consultations/:id` | 상담 작업 조회·저장 | 조회 권한/담당자·관리자 |
+| GET·POST `/patients/:id/consultations` | 회차 조회(구현됨, T05)·생성(구현됨, T06) | 직원(생성 담당자 지정은 관리자) |
+| POST `/consultations/search`, GET `/consultation-assignees` | 기관 내 상담 목록·담당자 후보(구현됨, T06) | 직원 |
+| GET·PATCH `/consultations/:id` | 상담 조회·담당자 변경(구현됨, T06). 상담 작업 입력 저장은 T08에서 별도 정함 | 조회 권한/담당자 변경은 관리자 |
 | DELETE `/consultations/:id` | 사유 있는 논리삭제 | 관리자 |
-| POST `/consultations/:id/questionnaire-links` | 링크 발급·재발급 | 담당자·관리자 |
+| POST `/consultations/:id/questionnaire-links`, POST `/consultations/:id/questionnaire-links/:linkId/revoke` | 링크 발급·재발급·폐기(구현됨, T06) | 담당자·관리자 |
 | GET `/public/questionnaires/:token` | 질문 정의·제출 가능 상태. 기존 답변·환자 상세는 반환하지 않음 | 링크 |
 | POST `/public/questionnaires/:token/submissions` | 원자적 제출 | 링크 |
 | POST `/consultations/:id/media/upload-request` | 권한·형식·크기 확인 후 서버가 정한 객체 경로의 서명 업로드 URL 발급 | 허용된 주체 |
@@ -128,6 +150,6 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 
 ## 오류코드 예시
 
-`AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`, `ORIGIN_NOT_ALLOWED`, `METHOD_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, `NOT_FOUND`, `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LINK_EXPIRED`, `LINK_REVOKED`, `ALREADY_SUBMITTED`, `MEDIA_TOO_LARGE`, `MEDIA_INVALID`, `ANALYSIS_NOT_CONFIGURED`, `ANALYSIS_INPUT_INCOMPLETE`, `ANALYSIS_FAILED`, `AI_OUTPUT_INVALID`, `AI_OUTCOME_UNKNOWN`, `RESULT_STALE`, `RATE_LIMITED`. 현재 계약에 구현된 코드는 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`(T03 1단계), `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, 그리고 계정관리용 `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LOGIN_ID_TAKEN`, `ACCOUNT_PROVISIONING_INCOMPLETE`, `AUTH_ACCOUNT_CONFLICT`, `SELF_CHANGE_NOT_ALLOWED`, `INVALID_STATE`, `PASSWORD_RESET_FAILED`, `AUTH_ADMIN_FAILED`(T03 후속), 환자용 `PATIENT_DUPLICATE_CANDIDATES`(T05, 오류 객체에 `duplicateCandidates`)입니다. `VALIDATION_ERROR`는 입력값 원문 없이 항목별 안내(`fieldErrors`)를 담습니다. `FORBIDDEN`은 실제 관리자 경로(계정관리)에서 쓰입니다. 경로 표는 경로마다 `path`(`:이름` 부분 허용)·`method`를 두며, 같은 경로의 다른 방식은 `405`와 `Allow`로 답합니다.
+`AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`, `ORIGIN_NOT_ALLOWED`, `METHOD_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, `NOT_FOUND`, `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LINK_EXPIRED`, `LINK_REVOKED`, `ALREADY_SUBMITTED`, `MEDIA_TOO_LARGE`, `MEDIA_INVALID`, `ANALYSIS_NOT_CONFIGURED`, `ANALYSIS_INPUT_INCOMPLETE`, `ANALYSIS_FAILED`, `AI_OUTPUT_INVALID`, `AI_OUTCOME_UNKNOWN`, `RESULT_STALE`, `RATE_LIMITED`. 현재 계약에 구현된 코드는 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`(T03 1단계), `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, 그리고 계정관리용 `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LOGIN_ID_TAKEN`, `ACCOUNT_PROVISIONING_INCOMPLETE`, `AUTH_ACCOUNT_CONFLICT`, `SELF_CHANGE_NOT_ALLOWED`, `INVALID_STATE`, `PASSWORD_RESET_FAILED`, `AUTH_ADMIN_FAILED`(T03 후속), 환자용 `PATIENT_DUPLICATE_CANDIDATES`(T05, 오류 객체에 `duplicateCandidates`), 상담용 `SEQUENCE_CONFLICT`·`REQUEST_KEY_REUSED`(T06)입니다. `FORBIDDEN`은 T06부터 담당 외 상담 수정 거부에도 씁니다. `VALIDATION_ERROR`는 입력값 원문 없이 항목별 안내(`fieldErrors`)를 담습니다. `FORBIDDEN`은 실제 관리자 경로(계정관리)에서 쓰입니다. 경로 표는 경로마다 `path`(`:이름` 부분 허용)·`method`를 두며, 같은 경로의 다른 방식은 `405`와 `Allow`로 답합니다.
 
 모든 오류 메시지는 개인정보·내부 프롬프트·공급자 키·스택트레이스를 노출하지 않습니다. 실제 OpenAPI 파일은 `packages/contracts/openapi.yaml`에서 관리합니다.

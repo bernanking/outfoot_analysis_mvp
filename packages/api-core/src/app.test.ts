@@ -4,6 +4,7 @@ import { apiRoutes, createApiHandler, matchRoutePath, type ApiDeps, type ApiLogE
 import { ConfigError, loadServerConfig } from "./config.ts";
 import { RouteError } from "./errors.ts";
 import type { AccountAdmin } from "./modules/admin/accounts.ts";
+import type { ConsultationService } from "./modules/consultations/consultations.ts";
 import type { PatientService } from "./modules/patients/patients.ts";
 import { createStaffAuthenticator } from "./modules/auth/staffAuthenticator.ts";
 import type { StaffAuthenticator, StaffRecord } from "./ports.ts";
@@ -347,7 +348,7 @@ describe("role-limited staff routes", () => {
 });
 
 describe("patient routes (T05)", () => {
-  const patientRoutes = apiRoutes.filter((route) => route.path.startsWith("/patients"));
+  const patientRoutes = apiRoutes.filter((route) => route.name.startsWith("patients."));
   // 처리기 호출만 세는 가짜 환자 서비스. 실제 규칙은 modules/patients/patients.test.ts에서 확인합니다.
   const fakePatients = () => {
     const calls: string[] = [];
@@ -436,5 +437,85 @@ describe("patient routes (T05)", () => {
     const response = await handler(new Request("http://localhost/api/v1/patients?q=%ED%95%A9%EC%84%B1", { headers: bearer() }));
     expect(response.status).toBe(405);
     expect(response.headers.get("allow")).toBe("POST");
+  });
+});
+
+describe("consultation routes (T06)", () => {
+  const consultationRoutes = apiRoutes.filter((route) => route.name.startsWith("consultations."));
+  // 처리기 호출만 세는 가짜 상담 서비스. 실제 규칙은 modules/consultations/consultations.test.ts에서 확인합니다.
+  const syntheticToken = "SyntheticTokenForLogCheck_0000000000000000";
+  const fakeConsultations = () => {
+    const calls: string[] = [];
+    const service = {
+      search: async (principal: { role: string }) => { calls.push(`search:${principal.role}`); return { data: { mode: "ALL", consultations: [], nextCursor: null } }; },
+      get: async () => { calls.push("get"); return { data: { consultation: {} } }; },
+      create: async () => { calls.push("create"); return { status: 201, data: { consultation: {}, created: true } }; },
+      update: async () => { calls.push("update"); return { consultation: {}, changed: true }; },
+      issueLink: async (principal: { role: string }) => { calls.push(`issue:${principal.role}`); return { consultation: {}, token: syntheticToken }; },
+      revokeLink: async () => { calls.push("revoke"); return { consultation: {}, changed: true }; },
+      listAssignees: async () => { calls.push("assignees"); return { assignees: [] }; },
+    } as unknown as ConsultationService;
+    return { calls, service };
+  };
+
+  it("registers seven staff routes, with only the reassignment (PATCH) limited to the current ADMIN role", () => {
+    expect(consultationRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
+      "GET /consultation-assignees", "GET /consultations/:consultationId", "PATCH /consultations/:consultationId",
+      "POST /consultations/:consultationId/questionnaire-links", "POST /consultations/:consultationId/questionnaire-links/:linkId/revoke",
+      "POST /consultations/search", "POST /patients/:patientId/consultations",
+    ]);
+    for (const route of consultationRoutes) {
+      expect(route.access).toBe("staff");
+      expect(route.access === "staff" ? route.roles ?? null : "public").toEqual(route.method === "PATCH" ? ["ADMIN"] : null);
+    }
+  });
+
+  it("refuses inactive, pending and inactive-organization callers before every consultation handler", async () => {
+    const records = new Map<string, StaffRecord>();
+    const { calls, service } = fakeConsultations();
+    const { handler } = setup(validEnv, { staffAuthenticator: staffAuth(records), consultationService: service });
+    for (const record of [{ ...kim, status: "INACTIVE" as const }, { ...kim, status: "PENDING" as const }, { ...kim, organizationStatus: "INACTIVE" as const }]) {
+      records.set(kimAuthId, record);
+      for (const route of consultationRoutes) {
+        const response = await handler(jsonRequest(route, bearer(), {}));
+        expect(response.status).toBe(403);
+        expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("ACCOUNT_DISABLED");
+      }
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("re-evaluates the DB role on the same token: a demoted admin keeps link management but loses reassignment (AT-24)", async () => {
+    const records = new Map<string, StaffRecord>([[kimAuthId, { ...kim, role: "ADMIN" }]]);
+    const { calls, service } = fakeConsultations();
+    const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(records), consultationService: service });
+    const issue = consultationRoutes.find((route) => route.name === "consultations.links.issue")!;
+    const reassign = consultationRoutes.find((route) => route.name === "consultations.update")!;
+    expect((await handler(jsonRequest(reassign, bearer(), { version: 1, practitionerId: kim.appUserId }))).status).toBe(200);
+    records.set(kimAuthId, { ...kim, role: "PRACTITIONER" });
+    const refused = await handler(jsonRequest(reassign, bearer(), { version: 1, practitionerId: kim.appUserId }));
+    expect(refused.status).toBe(403);
+    expect(apiErrorResponseSchema.parse(await refused.json()).error.code).toBe("FORBIDDEN");
+    const issued = await handler(jsonRequest(issue, bearer(), { expectedOpenLinkId: null }));
+    expect(issued.status).toBe(201);
+    expect(issued.headers.get("cache-control")).toBe("no-store");
+    expect(await issued.text()).toContain(syntheticToken);
+    expect(calls).toEqual(["update", "issue:PRACTITIONER"]);
+    // 발급 응답의 원문 토큰은 로그에 남지 않습니다(경로 이름·상태만).
+    expect(JSON.stringify(logs)).not.toContain(syntheticToken);
+    expect(logs.at(-1)).toMatchObject({ route: "consultations.links.issue", status: 201 });
+  });
+
+  it("answers CONFIG_INVALID after authentication when the consultation service is not configured, and 404 for non-UUID IDs", async () => {
+    const { handler, logs } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, { ...kim, role: "ADMIN" }]])) });
+    for (const route of consultationRoutes) {
+      const response = await handler(jsonRequest(route, bearer(), {}));
+      expect(response.status).toBe(500);
+      expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("CONFIG_INVALID");
+      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: "상담 설정 없음" });
+    }
+    const { handler: configured } = setup(validEnv, { staffAuthenticator: staffAuth(new Map([[kimAuthId, kim]])), consultationService: fakeConsultations().service });
+    const response = await configured(new Request("http://localhost/api/v1/consultations/not-a-uuid", { headers: bearer() }));
+    expect(response.status).toBe(404);
   });
 });

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import {
   formatPatientPhone, looksLikePhone, maskPatientPhone, normalizePatientPhone, patientCreateRequestSchema, patientDetailSchema, patientDuplicateCandidateLimit,
   patientSearchLimitDefault,
@@ -6,6 +6,9 @@ import {
   type PatientConsultationsResponse, type PatientDetail, type PatientMutationResponse, type PatientResponse, type PatientSearchResponse, type PatientSummary,
 } from "@outfoot/contracts";
 import { RouteError } from "../../errors.ts";
+import { canEditConsultation } from "../consultations/access.ts";
+import { decodeListCursor, encodeListCursor } from "../shared/listCursor.ts";
+import { parseRequestBody } from "../shared/requestBody.ts";
 import type { AuditEntry, PatientChanges, PatientListRow, PatientPhoneProtector, PatientRecord, PatientStore, PatientTransaction, StaffPrincipal } from "../../ports.ts";
 import { PatientPhoneUnreadable } from "./phoneProtection.ts";
 
@@ -49,36 +52,12 @@ const fieldMessages: Record<string, string> = {
   limit: "한 번에 볼 개수를 확인해 주세요.",
 };
 
-/** 본문 검사. 항목별 안내만 돌려주고 입력값 원문은 담지 않습니다. 정의하지 않은 항목(기관 ID 등)은 받지 않습니다. */
+/** 본문 검사(공통 규칙, 환자 항목 안내). 입력값 원문은 담지 않고 정의하지 않은 항목(기관 ID 등)은 받지 않습니다. */
 function parseBody<T extends z.ZodType>(schema: T, body: unknown): z.output<T> {
-  const parsed = schema.safeParse(body);
-  if (parsed.success) return parsed.data;
-  const fieldErrors: Record<string, string> = {};
-  for (const issue of parsed.error.issues) {
-    if (issue.code === "unrecognized_keys") fieldErrors._unknown = "정의하지 않은 항목은 보낼 수 없습니다(기관·권한은 서버가 정합니다).";
-    else {
-      const key = typeof issue.path[0] === "string" ? issue.path[0] : "_body";
-      fieldErrors[key] = fieldMessages[key] ?? "입력값을 확인해 주세요.";
-    }
-  }
-  throw new RouteError(400, "VALIDATION_ERROR", { fieldErrors, detail: `validation:${Object.keys(fieldErrors).sort().join(",")}` });
+  return parseRequestBody(schema, body, fieldMessages);
 }
 
 const notFound = () => new RouteError(404, "NOT_FOUND", { detail: "patient:not_found" });
-
-// 목록 위치(커서): 마지막 행의 등록 시각(마이크로초 문자열)과 ID. 내용을 숨기려는 값이 아니라 형식만 감싼 것입니다.
-const cursorSchema = z.object({ c: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/), i: z.uuid() });
-function encodeCursor(row: PatientListRow): string {
-  return btoa(JSON.stringify({ c: row.cursorKey, i: row.id })).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-function decodeCursor(raw: string): { createdAt: string; id: string } {
-  try {
-    const parsed = cursorSchema.parse(JSON.parse(atob(raw.replace(/-/g, "+").replace(/_/g, "/"))));
-    return { createdAt: parsed.c, id: parsed.i.toLowerCase() };
-  } catch {
-    throw new RouteError(400, "VALIDATION_ERROR", { fieldErrors: { cursor: fieldMessages.cursor }, detail: "validation:cursor" });
-  }
-}
 
 export function createPatientService(deps: PatientServiceDeps): PatientService {
   const newPatientId = deps.newPatientId ?? (() => crypto.randomUUID());
@@ -144,7 +123,7 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
       const input = parseBody(patientSearchRequestSchema, body ?? {});
       const raw = (input.query ?? "").trim();
       const limit = input.limit ?? patientSearchLimitDefault;
-      const after = input.cursor ? decodeCursor(input.cursor) : undefined;
+      const after = input.cursor ? decodeListCursor(input.cursor, fieldMessages.cursor) : undefined;
       let mode: PatientSearchResponse["mode"] = "ALL";
       let filter: { name?: string; phoneLookupHash?: string } = {};
       if (raw !== "" && looksLikePhone(raw)) {
@@ -169,7 +148,7 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
         if (phone.status === "UNREADABLE") unreadable += 1;
         patients.push(toSummary(row, phone.status === "AVAILABLE" ? { status: "AVAILABLE", masked: maskPatientPhone(phone.phone) } : { status: phone.status }));
       }
-      const nextCursor = rows.length > limit && page.length > 0 ? encodeCursor(page[page.length - 1]) : null;
+      const nextCursor = rows.length > limit && page.length > 0 ? encodeListCursor(page[page.length - 1]) : null;
       return { data: { mode, patients, nextCursor }, logDetail: unreadable > 0 ? `phone:unreadable=${unreadable}` : undefined };
     },
 
@@ -250,14 +229,17 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
     },
 
     async listConsultations(principal, patientId) {
-      const rows = await deps.store.listConsultations(principal.organizationId, patientId);
-      if (rows === null) throw notFound();
+      const result = await deps.store.listConsultations(principal.organizationId, patientId);
+      if (result === null) throw notFound();
       return {
-        consultations: rows.map((row) => patientConsultationSchema.parse({
+        // canEdit(T06): 요청자의 업무 DB 현재 역할·ID로 서버가 판단한 표시값입니다(관리자 또는 담당 시술자). 쓰기는 상담 경로가 다시 확인합니다.
+        consultations: result.rows.map((row) => patientConsultationSchema.parse({
           id: row.id, sequence: row.sequence, status: row.status, finalDecision: row.finalDecision, createdAt: row.createdAt,
           practitioner: { id: row.practitionerId, displayName: row.practitionerName },
           concernTypes: { patientSelected: row.patientSelected, practitionerConfirmed: row.practitionerConfirmed },
+          canEdit: canEditConsultation(principal, row.practitionerId),
         })),
+        nextSequence: result.nextSequence,
       };
     },
   };

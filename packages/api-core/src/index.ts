@@ -13,10 +13,14 @@ export {
 } from "./modules/auth/accessToken.ts";
 export { StaffRecordInvalid, createStaffAuthenticator, toMeResponse } from "./modules/auth/staffAuthenticator.ts";
 export { createPatientService, type PatientService, type PatientServiceDeps } from "./modules/patients/patients.ts";
+export { createConsultationService, type ConsultationService, type ConsultationServiceDeps } from "./modules/consultations/consultations.ts";
+export { canEditConsultation, linkIssuableStatuses, questionnaireLinkState } from "./modules/consultations/access.ts";
+export { generateQuestionnaireToken, hashQuestionnaireToken, type IssuedQuestionnaireToken } from "./modules/consultations/questionnaireToken.ts";
 export { PatientPhoneUnreadable, createWebCryptoPhoneProtector, parsePhoneKey, phoneCipherFormatVersion } from "./modules/patients/phoneProtection.ts";
 export type {
   AccessTokenVerification, AccessTokenVerifier, AccountRecord, AccountStore, AccountTransaction, AuditAction, AuditEntry, AuthAdmin,
-  AuthAdminUser, ObjectStorage, PatientChanges, PatientConsultationRecord, PatientListRow, PatientPhoneProtector, PatientRecord, PatientSearchFilter,
+  AuthAdminUser, ConsultationListRow, ConsultationRecord, ConsultationSearchFilter, ConsultationStore, ConsultationTransaction, ConsultationView,
+  LockedStaffRecord, ObjectStorage, QuestionnaireLinkRecord, StaffMemberRecord, PatientChanges, PatientConsultationRecord, PatientListRow, PatientPhoneProtector, PatientRecord, PatientSearchFilter,
   PatientStore, PatientTransaction, StaffAuthenticator, StaffAuthFailure, StaffAuthResult, StaffDirectory, StaffPrincipal, StaffRecord,
   StoredObjectRef,
 } from "./ports.ts";

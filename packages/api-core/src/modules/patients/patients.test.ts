@@ -60,11 +60,15 @@ function createFakeStore(seed: Partial<FakeState> = {}) {
     },
     async listConsultations(organizationId, patientId) {
       if (!state.patients.some((item) => item.organizationId === organizationId && item.id === patientId)) return null;
-      return state.consultations.filter((item) => item.organizationId === organizationId && item.patientId === patientId && !item.deleted)
+      const all = state.consultations.filter((item) => item.organizationId === organizationId && item.patientId === patientId);
+      // 다음 회차는 삭제된 회차까지 포함한 최대 회차 + 1입니다(실제 DB 쿼리와 같음, T06 P37).
+      const nextSequence = Math.max(0, ...all.map((item) => item.sequence)) + 1;
+      const rows = all.filter((item) => !item.deleted)
         .sort((a, b) => b.sequence - a.sequence).map((row): PatientConsultationRecord => ({
           id: row.id, sequence: row.sequence, status: row.status, finalDecision: row.finalDecision, createdAt: row.createdAt, practitionerId: row.practitionerId,
           practitionerName: row.practitionerName, patientSelected: row.patientSelected, practitionerConfirmed: row.practitionerConfirmed,
         }));
+      return { rows, nextSequence };
     },
     async transaction(work) {
       calls.transactions += 1;
@@ -306,7 +310,7 @@ describe("환자 상세·수정", () => {
     expect(Object.keys(error.fieldErrors ?? {}).sort()).toEqual(["ageAtRegistration", "birthYear", "sex"]);
   });
 
-  it("lists non-deleted consultations newest round first with patient-selected and confirmed types kept apart", async () => {
+  it("lists non-deleted consultations newest round first with patient-selected and confirmed types kept apart, next round and edit flags", async () => {
     const { service, state } = setup();
     const created = (await service.create(kim, createBody(), "req")).patient;
     const base = { organizationId: orgA, patientId: created.id, practitionerId: kim.appUserId, practitionerName: "시술자 김", finalDecision: null };
@@ -318,6 +322,13 @@ describe("환자 상세·수정", () => {
     const result = patientConsultationsResponseSchema.parse(await service.listConsultations(kim, created.id));
     expect(result.consultations.map((item) => item.sequence)).toEqual([3, 1]);
     expect(result.consultations[1].concernTypes).toEqual({ patientSelected: ["NAIL"], practitionerConfirmed: ["NAIL", "PAIN_INSOLE"] });
+    // T06: 다음 회차는 삭제된 2회도 다시 쓰지 않고 4회, 담당 시술자 본인에게는 수정 가능으로 표시합니다.
+    expect(result.nextSequence).toBe(4);
+    expect(result.consultations.every((item) => item.canEdit)).toBe(true);
+    const lee: StaffPrincipal = { ...kim, appUserId: "00000000-0000-4000-8000-000000000012", displayName: "시술자 이" };
+    const admin: StaffPrincipal = { ...kim, appUserId: "00000000-0000-4000-8000-000000000013", role: "ADMIN", displayName: "관리자 박" };
+    expect((await service.listConsultations(lee, created.id)).consultations.map((item) => item.canEdit)).toEqual([false, false]);
+    expect((await service.listConsultations(admin, created.id)).consultations.map((item) => item.canEdit)).toEqual([true, true]);
     const summary = (await service.search(kim, {})).data.patients[0];
     expect(summary).toMatchObject({ consultationCount: 2, lastConsultationAt: "2026-09-20T00:00:00.000Z", lastPractitionerName: "시술자 김" });
   });

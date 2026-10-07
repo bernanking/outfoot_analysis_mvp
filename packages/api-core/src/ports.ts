@@ -1,7 +1,9 @@
 // 플랫폼 연동 경계(타입만 있음). 업무 규칙은 이 타입에만 의존하고 Supabase SDK·Deno·Node 전용 API를 직접 쓰지 않습니다.
 // 구현체는 실행환경 진입점(현재 supabase/functions/*)에 두고, 해당 기능 작업 때 필요한 것만 만듭니다.
 // AWS 이전 시 같은 타입으로 RDS·S3·Node 구현을 붙입니다(docs/19_PLATFORM_MIGRATION.md).
-import type { AccountStatus, ConcernType, ConsultationStatus, FinalDecision, PatientSex, StaffRole } from "@outfoot/contracts";
+import type {
+  AccountStatus, ConcernType, ConsultationStatus, FinalDecision, PatientSex, QuestionnaireLinkRevokeReason, StaffRole,
+} from "@outfoot/contracts";
 
 /**
  * 요청한 직원. 인증 사용자 ID(authUserId, 예: Supabase auth.users.id)와 업무 사용자 ID(appUserId)를 분리합니다.
@@ -77,14 +79,18 @@ export interface AccountRecord {
 
 export type AuditAction =
   | "USER_CREATED" | "USER_DEACTIVATED" | "USER_REACTIVATED" | "USER_ROLE_CHANGED" | "USER_PASSWORD_RESET" | "USER_PROVISIONING_CANCELLED"
-  | "PATIENT_CREATED" | "PATIENT_UPDATED";
+  | "PATIENT_CREATED" | "PATIENT_UPDATED"
+  | "CONSULTATION_CREATED" | "CONSULTATION_REASSIGNED" | "QUESTIONNAIRE_LINK_ISSUED" | "QUESTIONNAIRE_LINK_REVOKED";
 
-/** 감사 기록 한 건. metadata는 바뀐 값의 요약(환자는 바뀐 항목 이름만)을 담고 비밀번호·토큰·키·이름·전화번호 값을 담지 않습니다. */
+/**
+ * 감사 기록 한 건. metadata는 바뀐 값의 요약(환자는 바뀐 항목 이름만, 상담·링크는 ID·회차·상태·사유)을 담고
+ * 비밀번호·토큰·토큰 해시·링크 주소·키·이름·전화번호 값을 담지 않습니다.
+ */
 export interface AuditEntry {
   organizationId: string;
   actorUserId: string;
   action: AuditAction;
-  entityType: "APP_USER" | "PATIENT";
+  entityType: "APP_USER" | "PATIENT" | "CONSULTATION" | "QUESTIONNAIRE_LINK";
   entityId: string;
   metadata: Record<string, string | boolean>;
   requestId: string;
@@ -211,9 +217,135 @@ export interface PatientStore {
   search(filter: PatientSearchFilter): Promise<PatientListRow[]>;
   /** 삭제되지 않은 환자. 다른 기관·없음·삭제면 null. */
   get(organizationId: string, id: string): Promise<PatientRecord | null>;
-  /** 환자의 삭제되지 않은 상담 회차(회차 내림차순). 환자가 없으면(다른 기관·삭제 포함) null. */
-  listConsultations(organizationId: string, patientId: string): Promise<PatientConsultationRecord[] | null>;
+  /**
+   * 환자의 삭제되지 않은 상담 회차(회차 내림차순)와 다음 회차 번호(삭제된 회차를 포함한 최대 회차 + 1, T06 P37).
+   * 환자가 없으면(다른 기관·삭제 포함) null.
+   */
+  listConsultations(organizationId: string, patientId: string): Promise<{ rows: PatientConsultationRecord[]; nextSequence: number } | null>;
   transaction<T>(work: (tx: PatientTransaction) => Promise<T>): Promise<T>;
+}
+
+/** 상담 행의 현재 값(T06). */
+export interface ConsultationRecord {
+  id: string;
+  organizationId: string;
+  patientId: string;
+  practitionerId: string;
+  sequence: number;
+  status: ConsultationStatus;
+  finalDecision: FinalDecision | null;
+  version: number;
+  /** 접수 요청 키(같은 키 재전송은 새로 만들지 않음). 기존 seed·T06 전 상담은 null. */
+  createRequestKey: string | null;
+  /** 접수 때의 담당자(바뀌지 않음, 2026-10-06 T06 검토 보완). 같은 요청 키의 재전송인지 판정할 때 현재 담당자 대신 씁니다. 요청 키가 없으면 null. */
+  initialPractitionerId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 질문지 링크 행(토큰 해시 없음). expired는 DB 현재 시각 기준 expires_at이 지났는지입니다. */
+export interface QuestionnaireLinkRecord {
+  id: string;
+  consultationId: string;
+  issuedById: string;
+  issuedByName: string;
+  issuedAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  revokeReason: QuestionnaireLinkRevokeReason | null;
+  submittedAt: string | null;
+  expired: boolean;
+}
+
+/** 화면에 보여 줄 상담(환자·담당자·유형·최근 링크 포함). 환자 전화번호는 암호문만 담고 마스킹은 api-core가 합니다. */
+export interface ConsultationView extends ConsultationRecord {
+  patientName: string;
+  patientPhoneEncrypted: Uint8Array | null;
+  practitionerName: string;
+  practitionerRole: StaffRole;
+  practitionerStatus: AccountStatus;
+  patientSelected: ConcernType[];
+  practitionerConfirmed: ConcernType[];
+  /** 가장 최근 링크(발급 시각 기준). 없으면 null. */
+  latestLink: QuestionnaireLinkRecord | null;
+}
+
+/** 목록 행. cursorKey는 접수 시각(마이크로초까지)의 문자열로 다음 페이지 기준에만 씁니다. */
+export interface ConsultationListRow extends ConsultationView {
+  cursorKey: string;
+}
+
+/** 상담 목록 조건. 기관은 요청자의 업무 DB 기관이며 환자 이름(부분 일치) 또는 전화번호 조회 해시(완전 일치) 중 하나만 씁니다. */
+export interface ConsultationSearchFilter {
+  organizationId: string;
+  patientName?: string;
+  phoneLookupHash?: string;
+  /** OPEN: 종결 전 전체, CLOSED: 종결, 단계 하나, 또는 없음(전체). */
+  status?: "OPEN" | "CLOSED" | ConsultationStatus;
+  practitionerId?: string;
+  after?: { createdAt: string; id: string };
+  limit: number;
+}
+
+/** 담당자 후보·검증용 직원 현재 값. */
+export interface StaffMemberRecord {
+  id: string;
+  displayName: string;
+  role: StaffRole;
+  status: AccountStatus;
+}
+
+/** 잠근 직원 행(소속 기관 상태 포함, 기관 행은 잠그지 않음). */
+export interface LockedStaffRecord extends StaffMemberRecord {
+  organizationStatus: "ACTIVE" | "INACTIVE";
+}
+
+/**
+ * 상담 쓰기 트랜잭션 안의 연산(T06). 구현은 모든 쿼리를 서버 전용 역할로 한 트랜잭션에서 실행하고, 판단(권한·담당자·회차·상태·링크)은 이 패키지가 합니다.
+ */
+export interface ConsultationTransaction {
+  /**
+   * 요청자와 배정 대상 직원 행을 한 문장에서 ID 순서로 공유 잠금(select ... order by id for share)하고 현재 값을 돌려줍니다(다른 기관·없는 ID는 빠짐).
+   * 계정관리(AccountTransaction.lockAccounts)도 직원 행을 같은 ID 순서로 잠그므로, 두 작업이 서로 반대 순서로 잠가 교착하지 않습니다
+   * (2026-10-06 T06 검토 보완: 전에는 요청자와 대상을 따로 잠가 대상 ID가 더 작으면 계정관리와 교착 40P01).
+   * 트랜잭션의 첫 잠금으로 부르며 직원 행을 더 잠그지 않습니다. 잠금 순서는 직원(ID 순) → 환자 → 상담 → 링크입니다.
+   * 직원 사용 중지·역할 변경(행 수정)이 진행 중이면 그 커밋을 기다린 뒤 결과를 봅니다.
+   */
+  lockStaff(organizationId: string, ids: readonly string[]): Promise<LockedStaffRecord[]>;
+  /** 삭제되지 않은 환자 행을 잠급니다(같은 환자의 접수를 차례로 처리해 회차가 겹치지 않게). 다른 기관·없음·삭제면 false. */
+  lockPatient(organizationId: string, patientId: string): Promise<boolean>;
+  /** 같은 기관에서 이 접수 요청 키로 만든 상담(삭제 포함). 없으면 null. */
+  findByRequestKey(organizationId: string, requestKey: string): Promise<ConsultationRecord | null>;
+  /** 환자의 다음 회차(삭제된 회차 포함 최대 회차 + 1). */
+  nextSequence(organizationId: string, patientId: string): Promise<number>;
+  /** 새 상담(접수 단계). 같은 기관에 같은 접수 요청 키가 이미 있으면(동시 요청) 저장하지 않고 null입니다. */
+  insertConsultation(input: { id: string; organizationId: string; patientId: string; practitionerId: string; sequence: number; createRequestKey: string }): Promise<ConsultationRecord | null>;
+  /** 삭제되지 않은 상담 행을 잠그고(select ... for update) 현재 값을 돌려줍니다. 다른 기관·없음·삭제면 null. */
+  lockConsultation(organizationId: string, id: string): Promise<ConsultationRecord | null>;
+  /** 잠근 행을 바꾸고 version을 1 올립니다. expectedVersion과 다르면 바꾸지 않고 null. */
+  updateConsultation(id: string, changes: { practitionerId?: string; status?: ConsultationStatus }, expectedVersion: number): Promise<ConsultationRecord | null>;
+  /** 상담의 열린 링크(폐기·제출 전, 만료 여부 무관)를 잠그고 돌려줍니다. 없으면 null(열린 링크는 상담마다 최대 하나, DB 부분 유일 인덱스). */
+  lockOpenLink(organizationId: string, consultationId: string): Promise<QuestionnaireLinkRecord | null>;
+  /** 상담에 제출된 링크가 있는지(T07에서 제출을 기록, T06에서는 발급을 막는 조건으로만 씀). */
+  hasSubmittedLink(organizationId: string, consultationId: string): Promise<boolean>;
+  /** 상담의 지정 링크를 잠그고 돌려줍니다. 다른 상담·기관이면 null. */
+  lockLink(organizationId: string, consultationId: string, linkId: string): Promise<QuestionnaireLinkRecord | null>;
+  /** 열린 링크를 폐기합니다(폐기 시각·폐기자·사유). */
+  revokeLink(linkId: string, input: { revokedBy: string; reason: QuestionnaireLinkRevokeReason }): Promise<QuestionnaireLinkRecord>;
+  /** 새 링크(토큰 해시만 저장). 만료 시각은 DB 현재 시각 + ttlHours입니다. */
+  insertLink(input: { id: string; organizationId: string; consultationId: string; tokenHash: string; issuedBy: string; ttlHours: number }): Promise<QuestionnaireLinkRecord>;
+  /** 이 트랜잭션에서 본 상담 화면 값(쓰기 직후 응답용). */
+  view(organizationId: string, id: string): Promise<ConsultationView | null>;
+  appendAudit(entry: AuditEntry): Promise<void>;
+}
+
+export interface ConsultationStore {
+  search(filter: ConsultationSearchFilter): Promise<ConsultationListRow[]>;
+  /** 삭제되지 않은 상담. 다른 기관·없음·삭제면 null. */
+  get(organizationId: string, id: string): Promise<ConsultationView | null>;
+  /** 기관 내 사용 중 시술자(이름순). */
+  listAssignees(organizationId: string): Promise<StaffMemberRecord[]>;
+  transaction<T>(work: (tx: ConsultationTransaction) => Promise<T>): Promise<T>;
 }
 
 /**

@@ -60,21 +60,21 @@ select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.consultations'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.consultations'::regclass, a.attnum, 'SELECT')),
-  array['created_at', 'deleted_at', 'final_decision', 'id', 'organization_id', 'patient_id', 'practitioner_id', 'sequence', 'status'],
-  'consultations 조회 열: 회차 표시용(삭제 사유·삭제자·버전 제외)');
+  array['create_request_key', 'created_at', 'deleted_at', 'final_decision', 'id', 'initial_practitioner_id', 'organization_id', 'patient_id', 'practitioner_id', 'sequence', 'status', 'updated_at', 'version'],
+  'consultations 조회 열: 회차 표시용 + T06 버전·수정 시각·접수 요청 키·최초 담당자(삭제 사유·삭제자 제외)');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.consultation_concern_types'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.consultation_concern_types'::regclass, a.attnum, 'SELECT')),
   array['concern_type', 'consultation_id', 'organization_id', 'source'], 'consultation_concern_types 조회 열: 유형 표시용(기록자 제외)');
 select ok(not has_table_privilege('outfoot_api', 'public.patients', 'DELETE'), 'patients 삭제 권한 없음');
-select ok(not has_any_column_privilege('outfoot_api', 'public.consultations', 'INSERT') and not has_any_column_privilege('outfoot_api', 'public.consultations', 'UPDATE'),
-  'consultations 추가·수정 권한 없음(T06 이후)');
+select ok(has_any_column_privilege('outfoot_api', 'public.consultations', 'INSERT') and has_any_column_privilege('outfoot_api', 'public.consultations', 'UPDATE'),
+  'consultations 추가·수정 권한은 T06에서 엶(열·정책 세부는 t06_consultations 검사)');
 select ok(has_function_privilege('outfoot_api', 'pg_advisory_xact_lock(bigint)', 'execute') and has_function_privilege('outfoot_api', 'hashtextextended(text,bigint)', 'execute'),
   '같은 전화번호 직렬화에 쓰는 트랜잭션 잠금 함수 실행 가능');
 select is((select array_agg(policyname::text order by policyname) from pg_policies where schemaname = 'public' and tablename in ('patients', 'consultations', 'consultation_concern_types')),
-  array['consultation_concern_types_select_for_api', 'consultations_select_for_api', 'patients_insert_for_api', 'patients_select_for_api', 'patients_update_for_api'],
-  '환자·상담·유형 정책은 outfoot_api 조회·환자 추가·수정뿐');
+  array['consultation_concern_types_select_for_api', 'consultations_insert_for_api', 'consultations_select_for_api', 'consultations_update_for_api', 'patients_insert_for_api', 'patients_select_for_api', 'patients_update_for_api'],
+  '환자·상담·유형 정책은 outfoot_api 조회·환자 추가·수정과 T06 상담 접수·수정뿐');
 select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename in ('patients', 'consultations', 'consultation_concern_types') and roles <> array['outfoot_api']::name[]),
   0, '환자·상담·유형 정책 대상은 outfoot_api뿐(Data API 역할 없음)');
 
@@ -103,7 +103,7 @@ select is((select count(*)::int from changed), 0, '서버 역할: 논리삭제�
 select throws_ok($$update public.patients set organization_id = '00000000-0000-4000-8000-0000000005f2' where id = '00000000-0000-4000-8000-0000000005b1'$$, '42501', null, '서버 역할: 환자 기관 변경 거부');
 select throws_ok($$update public.patients set deleted_at = now() where id = '00000000-0000-4000-8000-0000000005b1'$$, '42501', null, '서버 역할: 환자 삭제 상태 변경 거부');
 select throws_ok($$delete from public.patients where id = '00000000-0000-4000-8000-0000000005b1'$$, '42501', null, '서버 역할: 환자 삭제 거부');
-select throws_ok($$update public.consultations set status = 'FINALIZED'$$, '42501', null, '서버 역할: 상담 상태 변경 거부');
+select throws_ok($$update public.consultations set status = 'FINALIZED'$$, '23514', null, '서버 역할: 상담 단계 건너뛰기 거부(T06부터 단계 열은 수정 가능하지만 전이 트리거가 막음)');
 select lives_ok($$select pg_advisory_xact_lock(hashtextextended('patient-phone:t05-probe', 0))$$, '서버 역할: 전화번호 직렬화 잠금 실행');
 reset role;
 

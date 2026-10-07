@@ -4,8 +4,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import AdminPage from "./AdminPage.vue";
 import ConsultationWorkPage from "./ConsultationWorkPage.vue";
-import ConsultationsPage from "./ConsultationsPage.vue";
-import IntakePage from "./IntakePage.vue";
 import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
 import { installFakeAdminApi } from "../test/adminApi";
@@ -37,15 +35,7 @@ describe("T04A preview review fixes", () => {
     expect(crumb.get('[aria-current="page"]').text()).toBe("방문상담");
   });
 
-  it("keeps page state examples inside collapsed preview tools", async () => {
-    const { wrapper } = await open(ConsultationsPage, "/consultations");
-    const tools = wrapper.get<HTMLDetailsElement>("details.preview-tools");
-    expect(tools.element.open).toBe(false);
-    expect(wrapper.get(".filter-bar").text()).not.toContain("상태 예시");
-    await tools.get("select").setValue("ERROR");
-    expect(wrapper.get('[role="alert"]').text()).toContain("목록 조회 오류 상태 예시");
-    expect(tools.text()).toContain("화면 시안 · 합성 데이터");
-  });
+  // 상담 목록·접수(S02·S05)는 T06부터 실제 API에 연결되어 시안 검토 도구·합성 목록 검사를 components/consultations/ConsultationsPage.test.ts로 옮겼습니다.
 
   it("clears administrator selection and search when switching sections in either direction", async () => {
     const { wrapper, router } = await open(AdminPage, "/admin/users", "ADMIN");
@@ -95,18 +85,9 @@ describe("T04A preview review fixes", () => {
     expect(wrapper.text()).toContain("합성 중복 접수 정리 예시");
   });
 
-  it("excludes deleted consultation from the regular (synthetic) consultation list", async () => {
-    // 환자 목록·상세의 회차(T05부터 실제 API)는 서버가 삭제된 상담을 빼고 돌려줍니다(api-core 테스트·patients:check-local).
-    const list = await open(ConsultationsPage, "/consultations");
-    expect(list.wrapper.findAll("tbody tr")).toHaveLength(8);
-    expect(list.wrapper.text()).not.toContain("2026-09-24");
-  });
+  // 상담 목록(T06부터 실제 API)과 환자 회차(T05)는 서버가 삭제된 상담을 빼고 돌려줍니다(api-core 테스트·consultations:check-local).
 
-  it("shows unsubmitted type as unselected in list, header, and questionnaire", async () => {
-    const list = await open(ConsultationsPage, "/consultations");
-    const firstRow = list.wrapper.get("tbody tr");
-    expect(firstRow.text()).toContain("환자 미선택");
-    expect(firstRow.text()).not.toContain("발톱");
+  it("shows unsubmitted type as unselected in the work header and questionnaire", async () => {
     const work = await open(ConsultationWorkPage, "/consultations/c-101/questionnaire");
     const typeTerm = work.wrapper.findAll("dt").find((item) => item.text() === "환자 선택 유형")!;
     expect(typeTerm.element.nextElementSibling?.textContent).toBe("환자 미선택");
@@ -148,43 +129,14 @@ describe("T04A preview review fixes", () => {
     expect(result.wrapper.text()).toContain("미구성이며 측정값 없음");
   });
 
-  it("updates intake patient selection when patientId is removed from the same route", async () => {
-    const { wrapper, router } = await open(IntakePage, "/consultations/new?patientId=00000000-0000-4000-8000-0000000000a1");
-    expect(wrapper.get(".candidate-row").text()).toContain("합성 환자 가");
-    expect(wrapper.get(".candidate-row").text()).toContain("새 상담은 2회차");
-    await router.push("/consultations/new");
-    await flushPromises();
-    expect(wrapper.find(".candidate-row").exists()).toBe(false);
-    expect(wrapper.findAll('input[name="intake-patient"]').some((input) => (input.element as HTMLInputElement).checked)).toBe(false);
-    expect(wrapper.get(".action-bar").text()).toContain("환자를 선택해 주세요");
-  });
 });
 
 describe("T04B registration, intake, and admin flows", () => {
-  it("searches patients in intake and lets a preselected patient be changed", async () => {
-    const { wrapper } = await open(IntakePage, "/consultations/new?patientId=00000000-0000-4000-8000-0000000000a2");
-    await wrapper.get(".candidate-row button").trigger("click");
-    await wrapper.get('input[type="search"]').setValue("7833");
-    expect(wrapper.find('a[href="/patients/new?from=intake"]').exists()).toBe(true);
-    const options = wrapper.findAll('input[name="intake-patient"]');
-    expect(options).toHaveLength(1);
-    await options[0].setValue(true);
-    expect(wrapper.get(".candidate-row").text()).toContain("합성 환자 다");
-  });
+  // 접수 화면의 환자 찾기·링크 상태별 행동은 T06부터 실제 API 기준으로 components/consultations/ConsultationsPage.test.ts에서 확인합니다.
 
-  it.each([
-    ["NONE", "질문지 링크 발급"], ["ACTIVE", "링크 복사"], ["EXPIRED", "새 링크 발급"], ["REVOKED", "새 링크 발급"], ["SUBMITTED", "사전답변 확인"],
-  ])("shows one primary action for the %s link state", async (state, action) => {
-    const { wrapper } = await open(IntakePage, "/consultations/c-101/intake");
-    await wrapper.get("details.preview-tools select").setValue(state);
-    const primary = wrapper.get(".link-card .primary-button, .link-card .primary-link");
-    expect(primary.text()).toContain(action);
-    expect(wrapper.findAll(".link-card .primary-button, .link-card .primary-link")).toHaveLength(1);
-  });
-
-  it("keeps the intake return path for registration opened from intake and says the synthetic intake cannot take the new patient yet", async () => {
+  it("keeps the intake return path for registration opened from intake and says it returns to intake with the new patient", async () => {
     const { wrapper } = await open(PatientsPage, "/patients/new?from=intake");
-    expect(wrapper.text()).toContain("상담 접수 화면은 아직 합성 시안이라 등록한 환자를 이어 받지 못합니다");
+    expect(wrapper.text()).toContain("등록을 마치면 상담 접수로 돌아가 이 환자를 선택합니다");
     expect(wrapper.get(".action-bar .primary-button").text()).toBe("환자 등록");
     expect(wrapper.get(".action-bar a").attributes("href")).toBe("/consultations/new");
     await wrapper.get('input[value="AGE"]').setValue(true);
@@ -194,11 +146,12 @@ describe("T04B registration, intake, and admin flows", () => {
     expect(general.wrapper.get(".action-bar a").attributes("href")).toBe("/patients");
   });
 
-  it("hides deleted consultations from practitioners and marks them for administrators", async () => {
-    const practitioner = await open(IntakePage, "/consultations/c-106-deleted/intake");
+  it("hides deleted synthetic work consultations from practitioners and opens them read-only for administrators", async () => {
+    // 합성 시안 상담 작업 화면의 판정입니다. 실제 접수 상세(T06)는 서버가 삭제된 상담을 404로 답합니다.
+    const practitioner = await open(ConsultationWorkPage, "/consultations/c-106-deleted/questionnaire");
     expect(practitioner.router.currentRoute.value.path).toBe("/404");
-    const admin = await open(IntakePage, "/consultations/c-106-deleted/intake", "ADMIN");
-    expect(admin.router.currentRoute.value.path).toBe("/consultations/c-106-deleted/intake");
+    const admin = await open(ConsultationWorkPage, "/consultations/c-106-deleted/questionnaire", "ADMIN");
+    expect(admin.router.currentRoute.value.path).toBe("/consultations/c-106-deleted/questionnaire");
     expect(admin.wrapper.text()).toContain("삭제된 상담 · 조회 전용");
   });
 

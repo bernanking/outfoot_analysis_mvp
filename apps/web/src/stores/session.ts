@@ -10,6 +10,7 @@ import { WebConfigError } from "../services/config";
 import { ApiError } from "../services/http";
 import { getMe } from "../services/me";
 import { usePreviewStore } from "./preview";
+import { useConsultationListStore } from "./consultationList";
 import { usePatientListStore } from "./patientList";
 import { useWorkDraftStore } from "./workDraft";
 
@@ -104,6 +105,7 @@ export const useSessionStore = defineStore("session", () => {
     useWorkDraftStore().clearAll();
     usePreviewStore().resetPaths();
     usePatientListStore().reset();
+    useConsultationListStore().reset();
   }
 
   function accept(next: MeResponse, session: SessionRef): void {

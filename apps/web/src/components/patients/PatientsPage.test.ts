@@ -214,9 +214,14 @@ describe("신규 환자 등록", () => {
     expect(wrapper.text()).toContain("환자 기능의 서버 설정이 필요합니다");
   });
 
-  it("explains the intake link is not connected yet and confirms before leaving with unsaved input", async () => {
+  it("returns to intake with the new patient selected (T06) and confirms before leaving with unsaved input", async () => {
+    const created = await openApp("/patients/new?from=intake");
+    await fillRegister(created.wrapper, { name: "합성 접수 연결", phone: "010-0000-6161" });
+    await submitForm(created.wrapper);
+    expect(created.router.currentRoute.value.path).toBe("/consultations/new");
+    expect(created.router.currentRoute.value.query).toEqual({ patientId: "00000000-0000-4000-8000-00000000f001" });
     const { wrapper, router } = await openApp("/patients/new?from=intake");
-    expect(wrapper.text()).toContain("상담 접수 화면은 아직 합성 시안이라 등록한 환자를 이어 받지 못합니다");
+    expect(wrapper.text()).toContain("등록을 마치면 상담 접수로 돌아가 이 환자를 선택합니다");
     expect(wrapper.get(".action-bar a").attributes("href")).toBe("/consultations/new");
     await fillRegister(wrapper, { name: "합성 작성 중" });
     await wrapper.get(".action-bar a").trigger("click");
@@ -259,13 +264,17 @@ describe("환자 상세·수정·회차", () => {
     const history = rows(wrapper);
     expect(history.map((row) => row.text().split(" · ")[0])).toEqual(["3회", "2회", "1회"]);
     expect(history[0].text()).toContain("시술자 확인: 발톱 + 통증·인솔");
-    expect(history[0].text()).toContain("내 담당");
+    expect(history[0].text()).toContain("내 담당 · 수정 가능");
     expect(history[1].text()).toContain("의료기관 우선");
     expect(history[1].text()).not.toContain("내 담당");
-    expect(wrapper.text()).toContain("상담 작업 화면은 아직 합성 시안이라 이 목록에서 열 수 없습니다");
-    expect(wrapper.get("#main-content").find('a[href^="/consultations/"]').exists()).toBe(false);
-    expect(button(wrapper, "새 상담 접수").attributes("disabled")).toBeDefined();
-    expect(wrapper.text()).toContain("상담 접수 연결 예정(T06)");
+    // T06: 수정 가능 여부는 서버가 준 값(남의 담당은 조회 전용), 회차는 접수 상세만 열고 상담 작업(합성 시안)은 열지 않음
+    expect(history[1].text()).toContain("조회 전용");
+    expect(history.map((row) => row.get("a").attributes("href"))).toEqual([
+      "/consultations/00000000-0000-4000-8000-000000000104/intake", "/consultations/00000000-0000-4000-8000-000000000304/intake", "/consultations/00000000-0000-4000-8000-000000000404/intake",
+    ]);
+    expect(wrapper.text()).toContain("사전답변·방문상담 등 상담 작업 화면은 아직 합성 시안입니다");
+    expect(wrapper.get("#main-content").find('a[href$="/questionnaire"], a[href$="/visit"]').exists()).toBe(false);
+    expect(wrapper.get('a.primary-link[href^="/consultations/new"]').attributes("href")).toBe("/consultations/new?patientId=00000000-0000-4000-8000-0000000000a4");
     expect(wrapper.text()).not.toContain("삭제된 상담은 이 목록에 나오지 않습니다");
     const admin = await openApp(a4, { role: "ADMIN" });
     expect(admin.wrapper.get("#main-content").text()).toContain("삭제된 상담은 이 목록에 나오지 않습니다");
@@ -594,7 +603,7 @@ describe("재검토 보완(2026-10-05): 이동 확정 뒤 늦은 등록 결과",
     api.release("POST", "/patients");
     await flushPromises();
     // 이동이 끝나기 전에 같은 화면으로의 새 이동이 들어와 확정한 이동이 취소됨(화면 유지)
-    await router.replace("/patients/new?from=intake");
+    await router.replace("/patients/new?again=1");
     await flushPromises();
     api.release("GET", "/me");
     await flushPromises();
@@ -607,7 +616,7 @@ describe("재검토 보완(2026-10-05): 이동 확정 뒤 늦은 등록 결과",
     api.failNext("POST", "/patients", { status: 0, network: true });
     api.release("POST", "/patients");
     await flushPromises();
-    await router.replace("/patients/new?from=intake");
+    await router.replace("/patients/new?again=1");
     await flushPromises();
     api.release("GET", "/me");
     await flushPromises();

@@ -20,6 +20,9 @@ const typeChoice = computed({
 watch(typeChoice, (value) => { if (value) showTypeError.value = false; });
 const state = computed(() => String(route.params.token).replace("preview-", ""));
 const complete = computed(() => route.path.endsWith("/complete"));
+// 화면 시안은 미리보기 이름(/q/preview-…)으로만 엽니다. 실제 발급 링크(/q#<토큰>, T06)와 그 밖의 주소는 질문지 작성·제출 연결(T07) 전이라
+// "연결 전" 안내만 보여 주고 입력·제출 화면을 열지 않습니다(시안 제출이 실제 제출처럼 보이지 않게). 토큰은 읽거나 저장·전송하지 않습니다.
+const previewOnly = computed(() => typeof route.params.token === "string" && route.params.token.startsWith("preview-"));
 
 const steps = computed(() => patientSteps(nail.value, pain.value));
 const current = computed(() => steps.value[Math.min(step.value, steps.value.length - 1)]);
@@ -119,9 +122,13 @@ const closedStates: Record<string, { title: string; body: string; tone: "info" |
 
 <template>
   <main class="questionnaire-page">
-    <header class="questionnaire-header"><div class="brand"><span class="brand-mark" aria-hidden="true">O</span>OUTFOOT</div><span class="preview-pill">환자 질문지 시안 · 합성 데이터</span></header>
+    <header class="questionnaire-header"><div class="brand"><span class="brand-mark" aria-hidden="true">O</span>OUTFOOT</div><span class="preview-pill">{{ previewOnly ? '환자 질문지 시안 · 합성 데이터' : '환자 질문지 · 준비 중' }}</span></header>
     <div class="questionnaire-body">
-      <template v-if="complete">
+      <template v-if="!previewOnly">
+        <h1>질문지를 준비하고 있습니다</h1>
+        <UiNotice title="아직 질문지를 작성할 수 없습니다" tone="warning">이 링크의 질문지 작성·제출 기능은 아직 연결되지 않았습니다. 답변을 입력하거나 제출할 수 없으며, 아무것도 저장되지 않습니다. 담당자에게 문의해 주세요.</UiNotice>
+      </template>
+      <template v-else-if="complete">
         <h1>답변이 접수되었습니다</h1>
         <p>방문하시면 담당자가 답변을 함께 다시 확인합니다. 다시 작성하지 않아도 되며, 이 창을 닫아도 됩니다.</p>
         <dl class="detail-grid"><div><dt>제출시각</dt><dd>시안 · 표시 예정</dd></div></dl>
