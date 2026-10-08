@@ -21,6 +21,9 @@ export type {
   AccessTokenVerification, AccessTokenVerifier, AccountRecord, AccountStore, AccountTransaction, AuditAction, AuditEntry, AuthAdmin,
   AuthAdminUser, ConsultationListRow, ConsultationRecord, ConsultationSearchFilter, ConsultationStore, ConsultationTransaction, ConsultationView,
   LockedStaffRecord, ObjectStorage, QuestionnaireLinkRecord, StaffMemberRecord, PatientChanges, PatientConsultationRecord, PatientListRow, PatientPhoneProtector, PatientRecord, PatientSearchFilter,
-  PatientStore, PatientTransaction, StaffAuthenticator, StaffAuthFailure, StaffAuthResult, StaffDirectory, StaffPrincipal, StaffRecord,
-  StoredObjectRef,
+  PatientStore, PatientTransaction, PublicQuestionnaireLink, PublicQuestionnaireStore, PublicQuestionnaireTransaction, QuestionnaireSubmissionRecord,
+  StaffAuthenticator, StaffAuthFailure, StaffAuthResult, StaffDirectory, StaffPrincipal, StaffRecord, StoredObjectRef,
 } from "./ports.ts";
+export {
+  createPublicQuestionnaireService, publicQuestionnaireStateOf, type PublicQuestionnaireService, type PublicQuestionnaireServiceDeps,
+} from "./modules/questionnaires/publicQuestionnaire.ts";

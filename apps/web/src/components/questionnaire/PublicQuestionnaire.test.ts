@@ -1,0 +1,353 @@
+import { createPinia, setActivePinia } from "pinia";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
+import { createMemoryHistory } from "vue-router";
+import { currentQuestionnaire } from "@outfoot/questionnaire-definitions";
+import QuestionnairePage from "../../pages/QuestionnairePage.vue";
+import { createAppRouter } from "../../router";
+import { installFakePublicQuestionnaireApi, syntheticQuestionnaireToken } from "../../test/publicQuestionnaireApi";
+
+// 공개 질문지 작성·제출 화면(S06, T07). 서버는 가짜 공개 질문지 API(합성 데이터, 같은 공유 정의로 검증)이며,
+// 실제 서버 규칙(토큰 해시·잠금·동시성·트리거)과 게이트웨이·함수 로그 확인은 api-core 테스트와 로컬 통합 검사(npm run questionnaires:check-local)에서 합니다.
+
+const mounted: VueWrapper[] = [];
+afterEach(() => { mounted.splice(0).forEach((wrapper) => wrapper.unmount()); document.body.innerHTML = ""; });
+
+async function open(path = `/q#${syntheticQuestionnaireToken}`) {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  const router = createAppRouter(createMemoryHistory());
+  await router.push(path);
+  await router.isReady();
+  const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [pinia, router] } });
+  mounted.push(wrapper);
+  await flushPromises();
+  return wrapper;
+}
+const button = (wrapper: VueWrapper, label: string) => wrapper.findAll("button").find((item) => item.text() === label);
+async function click(wrapper: VueWrapper, label: string) {
+  await button(wrapper, label)!.trigger("click");
+  await flushPromises();
+}
+
+/** 지금 단계의 빈 칸을 첫 선택지·합성 문구로 채웁니다(새로 열리는 조건부 칸까지 두 번 반복). 숫자·한 줄 입력·토글(선택 칸)은 비워 둡니다. */
+async function fillStep(wrapper: VueWrapper) {
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (const group of wrapper.findAll("fieldset[data-field-id]")) {
+      const inputs = group.findAll("input");
+      if (inputs.some((input) => (input.element as HTMLInputElement).checked)) continue;
+      await inputs[0].setValue(true);
+    }
+    for (const select of wrapper.findAll("label[data-field-id] select")) {
+      const element = select.element as HTMLSelectElement;
+      if (element.value === "" && element.options.length > 1) await select.setValue(element.options[1].value);
+    }
+    for (const area of wrapper.findAll("label[data-field-id] textarea")) {
+      if ((area.element as HTMLTextAreaElement).value === "") await area.setValue("합성 답변 문구");
+    }
+    await flushPromises();
+  }
+}
+/** 안내 → 유형 선택 → 모든 단계 채우기 → 답변 확인까지 갑니다. */
+async function fillAll(wrapper: VueWrapper, type: "NAIL" | "PAIN_INSOLE" | "BOTH") {
+  await click(wrapper, "다음");
+  await wrapper.get(`input[name="consultation-type"][value="${type}"]`).setValue(true);
+  for (let guard = 0; guard < 20 && button(wrapper, "다음"); guard += 1) {
+    await fillStep(wrapper);
+    await click(wrapper, "다음");
+  }
+}
+const submits = (api: ReturnType<typeof installFakePublicQuestionnaireApi>) => api.state.requests.filter((item) => item.path === "/public/questionnaire/submit");
+
+describe("공개 질문지 열기(T07)", () => {
+  it("reads the token only from the address fragment, sends it in the body without staff authorization, and opens the intro", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    expect(wrapper.get("h1").text()).toBe("안내");
+    expect(wrapper.text()).toContain("시험 운영 중 · 안내 문구 확정 전");
+    expect(wrapper.text()).not.toContain("동의합니다");
+    const [request] = api.state.requests;
+    expect(request.path).toBe("/public/questionnaire/open");
+    expect(request.url).not.toContain(syntheticQuestionnaireToken);
+    expect(request.body).toEqual({ token: syntheticQuestionnaireToken });
+    expect(request.authorization).toBeNull();
+    expect(wrapper.text()).not.toContain(syntheticQuestionnaireToken);
+    expect(JSON.stringify({ ...window.localStorage, ...window.sessionStorage })).not.toContain(syntheticQuestionnaireToken);
+  });
+
+  it("starts over for another link opened in the same tab (only the fragment changes)", async () => {
+    const api = installFakePublicQuestionnaireApi({ state: "SUBMITTED" });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const router = createAppRouter(createMemoryHistory());
+    await router.push(`/q#${syntheticQuestionnaireToken}`);
+    await router.isReady();
+    const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [pinia, router] } });
+    mounted.push(wrapper);
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("이미 제출한 질문지입니다");
+    await router.push("/q#OtherSyntheticToken000000000000000000000001");
+    await flushPromises();
+    // 새 토큰으로 다시 확인합니다(가짜 서버는 모르는 토큰이라 404).
+    expect(api.state.requests.map((item) => item.body?.token)).toEqual([syntheticQuestionnaireToken, "OtherSyntheticToken000000000000000000000001"]);
+    expect(wrapper.get("h1").text()).toBe("링크를 확인할 수 없습니다");
+  });
+
+  it("refuses a missing or malformed token without calling the server", async () => {
+    for (const path of ["/q", "/q#too-short", "/q#"]) {
+      const api = installFakePublicQuestionnaireApi();
+      const wrapper = await open(path);
+      expect(wrapper.get("h1").text()).toBe("링크를 확인할 수 없습니다");
+      expect(api.state.requests).toHaveLength(0);
+    }
+  });
+
+  it.each([
+    [{ state: "SUBMITTED" as const }, "이미 제출한 질문지입니다", "다시 작성할 필요가 없습니다"],
+    [{ state: "EXPIRED" as const }, "링크 사용 기간이 지났습니다", "새 링크를 요청"],
+    [{ state: "REVOKED" as const, revokeReason: "REISSUED" as const }, "사용할 수 없는 링크입니다", "가장 최근에 받은 링크"],
+    [{ state: "REVOKED" as const, revokeReason: "REVOKED_BY_STAFF" as const }, "사용할 수 없는 링크입니다", "상담 기관에 문의"],
+    [{ state: "CLOSED" as const }, "이 링크로는 작성할 수 없습니다", "방문하실 때 담당자에게"],
+    [{ definitionVersion: "v9-unknown" }, "질문지가 새로 바뀌었습니다", "새로 고친 뒤"],
+  ])("shows a closed state without a form: %o", async (options, heading, guide) => {
+    installFakePublicQuestionnaireApi(options);
+    const wrapper = await open();
+    expect(wrapper.get("h1").text()).toBe(heading);
+    expect(wrapper.text()).toContain(guide);
+    expect(wrapper.find(".question-card").exists()).toBe(false);
+    expect(button(wrapper, "제출하기")).toBeUndefined();
+  });
+
+  it("treats an unknown token as not found and retries a failed load", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    api.failNext("/public/questionnaire/open", { status: 404, code: "NOT_FOUND" });
+    const missing = await open();
+    expect(missing.get("h1").text()).toBe("링크를 확인할 수 없습니다");
+    const retry = installFakePublicQuestionnaireApi();
+    retry.failNext("/public/questionnaire/open", { status: 0, network: true });
+    const wrapper = await open();
+    expect(wrapper.get("h1").text()).toBe("질문지를 불러오지 못했습니다");
+    expect(wrapper.text()).toContain("인터넷 연결을 확인");
+    await click(wrapper, "다시 시도");
+    expect(wrapper.get("h1").text()).toBe("안내");
+  });
+});
+
+describe("공개 질문지 작성·제출(T07)", () => {
+  it("follows the chosen type, reviews every answer with option labels, and submits the cleaned answers once", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await click(wrapper, "다음");
+    await click(wrapper, "다음");
+    expect(wrapper.text()).toContain("상담 유형을 선택해 주세요.");
+    expect(wrapper.text()).not.toContain("1 /");
+    await fillAll(wrapper, "NAIL");
+    expect(wrapper.get("h1").text()).toBe("답변 확인");
+    expect(wrapper.text()).toContain("9 / 9 단계");
+    expect(wrapper.text()).not.toContain("아직 답하지 않은 필수 질문이 있습니다");
+    expect(wrapper.get('[data-question-id="N01"] dd').text()).toBe("L1 · 왼쪽 엄지");
+    expect(wrapper.text()).not.toMatch(/\bC0\d\b|\bN0\d\b/);
+    await click(wrapper, "제출하기");
+    expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+    const [request] = submits(api);
+    expect(request.body).toMatchObject({ token: syntheticQuestionnaireToken, definitionVersion: currentQuestionnaire.version, answers: { C01: ["NAIL"], N01: ["L1"] } });
+    expect(request.body!.submissionKey).toMatch(/^[0-9a-f-]{36}$/);
+    expect(request.authorization).toBeNull();
+    expect(api.state.submission?.answers.N01).toEqual(["L1"]);
+    expect(JSON.stringify({ ...window.localStorage, ...window.sessionStorage })).not.toContain("합성 답변 문구");
+  });
+
+  it("drops answers hidden by a later type change before submitting", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await fillAll(wrapper, "BOTH");
+    // 상담 내용 단계로 돌아가 발톱만 남기면 통증·인솔 답은 보내지 않습니다.
+    await wrapper.findAll(".review-section button")[0].trigger("click");
+    await flushPromises();
+    await wrapper.get('input[name="consultation-type"][value="NAIL"]').setValue(true);
+    await click(wrapper, "답변 확인으로");
+    expect(wrapper.text()).not.toContain("불편 부위와 느낌");
+    await click(wrapper, "제출하기");
+    const body = submits(api)[0].body!;
+    expect(Object.keys(body.answers as object).some((key) => key.startsWith("P"))).toBe(false);
+    expect((body.answers as Record<string, unknown>).C01).toEqual(["NAIL"]);
+  });
+
+  it("blocks submitting with missing required answers on the review step and sends nothing", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await click(wrapper, "다음");
+    await wrapper.get('input[name="consultation-type"][value="NAIL"]').setValue(true);
+    for (let guard = 0; guard < 20 && button(wrapper, "다음"); guard += 1) await click(wrapper, "다음");
+    expect(wrapper.text()).toContain("아직 답하지 않은 필수 질문이 있습니다");
+    await click(wrapper, "제출하기");
+    expect(wrapper.text()).toContain("답하지 않았거나 확인할 질문이 있습니다");
+    expect(submits(api)).toHaveLength(0);
+  });
+
+  it("shows server field errors by question and resubmits with the same submission key after fixing them", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    api.failNext("/public/questionnaire/submit", { status: 400, code: "VALIDATION_ERROR", fieldErrors: { C03: "선택할 수 없는 값입니다." } });
+    await click(wrapper, "제출하기");
+    expect(wrapper.text()).toContain("제출하지 않았습니다");
+    expect(wrapper.get('[data-question-id="C03"]').text()).toContain("선택할 수 없는 값입니다.");
+    await click(wrapper, "제출하기");
+    expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+    const keys = submits(api).map((item) => item.body!.submissionKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it("keeps the answers fixed after an unknown submit result and confirms with the same key and answers", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    // 서버는 저장했지만 응답을 잃음
+    api.failNext("/public/questionnaire/submit", { status: 0, network: true, apply: () => api.acceptSubmission(String(submitsLast(api)?.body?.submissionKey), {}) });
+    await click(wrapper, "제출하기");
+    expect(wrapper.text()).toContain("제출 결과를 확인하지 못했습니다");
+    expect(wrapper.text()).not.toContain("제출하지 않았습니다");
+    expect(wrapper.findAll(".review-section button").every((item) => item.attributes("disabled") !== undefined)).toBe(true);
+    await click(wrapper, "같은 답변으로 다시 확인");
+    expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+    expect(wrapper.text()).toContain("앞서 보낸 답변이 이미 접수되어 있었습니다");
+    const [first, second] = submits(api);
+    expect(second.body).toEqual(first.body);
+  });
+
+  it.each<Parameters<ReturnType<typeof installFakePublicQuestionnaireApi>["failNext"]>[1]>([
+    { status: 500, code: "CONFIG_INVALID" },
+    { status: 400, code: "VALIDATION_ERROR" as const, fieldErrors: { _body: "요청 형식을 확인해 주세요." } },
+    { status: 400, code: "VALIDATION_ERROR" as const, fieldErrors: { C03: "선택할 수 없는 값입니다." } },
+    { status: 403, code: "ORIGIN_NOT_ALLOWED" as const },
+    { status: 404, code: "NOT_FOUND" as const },
+    { status: 405, code: "METHOD_NOT_ALLOWED" as const },
+    { status: 503, code: "INTERNAL_ERROR" as const },
+    { status: 502 },
+    { status: 409, code: "QUESTIONNAIRE_CONCERN_CONFLICT" as const },
+  ])("keeps a stored but unconfirmed submission unknown when confirmation is refused: %o", async (refusal) => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    // 저장 → 응답 유실 → 재확인 거부 → 같은 요청의 저장 확인 순서를 제어합니다.
+    api.holdNext("/public/questionnaire/submit");
+    api.failNext("/public/questionnaire/submit", {
+      status: 0, network: true,
+      apply: () => {
+        const sent = submitsLast(api)!.body!;
+        api.acceptSubmission(String(sent.submissionKey), structuredClone(sent.answers as Record<string, unknown>));
+      },
+    });
+    await click(wrapper, "제출하기");
+    expect(button(wrapper, "제출 중…")!.attributes("disabled")).toBeDefined();
+    expect(api.state.submission).toBeNull();
+    api.release("/public/questionnaire/submit");
+    await flushPromises();
+    const savedSubmission = api.state.submission;
+    expect(savedSubmission).not.toBeNull();
+    expect(wrapper.text()).toContain("제출 결과를 확인하지 못했습니다");
+
+    api.holdNext("/public/questionnaire/submit");
+    api.failNext("/public/questionnaire/submit", refusal);
+    await click(wrapper, "같은 답변으로 다시 확인");
+    expect(submits(api)).toHaveLength(2);
+    expect(button(wrapper, "제출 중…")!.attributes("disabled")).toBeDefined();
+    api.release("/public/questionnaire/submit");
+    await flushPromises();
+
+    expect(wrapper.get("h1").text()).toBe("답변 확인");
+    expect(wrapper.text()).toContain("제출 결과를 확인하지 못했습니다");
+    expect(wrapper.text()).not.toContain("제출하지 않았습니다");
+    expect(wrapper.text()).not.toContain("선택할 수 없는 값입니다.");
+    expect(wrapper.findAll(".review-section button").every((item) => item.attributes("disabled") !== undefined)).toBe(true);
+    expect(button(wrapper, "이전")!.attributes("disabled")).toBeDefined();
+    expect(button(wrapper, "제출하기")).toBeUndefined();
+    expect(button(wrapper, "같은 답변으로 다시 확인")!.attributes("disabled")).toBeUndefined();
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+
+    await click(wrapper, "같은 답변으로 다시 확인");
+    expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+    expect(wrapper.text()).toContain("앞서 보낸 답변이 이미 접수되어 있었습니다");
+    expect(submits(api)).toHaveLength(3);
+    expect(submits(api).every((item) => JSON.stringify(item.body) === JSON.stringify(submits(api)[0].body))).toBe(true);
+    expect(api.state.submission).toBe(savedSubmission);
+  });
+
+  it.each([
+    { status: 500, code: "CONFIG_INVALID" as const },
+    { status: 403, code: "ORIGIN_NOT_ALLOWED" as const },
+    { status: 405, code: "METHOD_NOT_ALLOWED" as const },
+    { status: 409, code: "QUESTIONNAIRE_CONCERN_CONFLICT" as const },
+  ])("does not lock answers when the first submission is refused before storage: %o", async (refusal) => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    api.failNext("/public/questionnaire/submit", refusal);
+    await click(wrapper, "제출하기");
+    expect(api.state.submission).toBeNull();
+    expect(wrapper.text()).toContain("제출하지 않았습니다");
+    if (refusal.code === "QUESTIONNAIRE_CONCERN_CONFLICT") expect(wrapper.text()).toContain("상담 기관에 문의해 주세요.");
+    expect(wrapper.findAll(".review-section button").every((item) => item.attributes("disabled") === undefined)).toBe(true);
+    expect(button(wrapper, "같은 답변으로 다시 확인")).toBeUndefined();
+    await click(wrapper, "제출하기");
+    expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+    expect(submits(api)[1].body).toEqual(submits(api)[0].body);
+  });
+
+  it.each([
+    ["QUESTIONNAIRE_ALREADY_SUBMITTED" as const, "이미 제출한 질문지입니다"],
+    ["QUESTIONNAIRE_EXPIRED" as const, "링크 사용 기간이 지났습니다"],
+    ["QUESTIONNAIRE_REVOKED" as const, "사용할 수 없는 링크입니다"],
+    ["QUESTIONNAIRE_CLOSED" as const, "이 링크로는 작성할 수 없습니다"],
+    ["QUESTIONNAIRE_VERSION_MISMATCH" as const, "질문지가 새로 바뀌었습니다"],
+  ])("keeps the confirmed questionnaire state after an unknown request: %s", async (code, heading) => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    // 첫 요청은 응답 유실만 흉내 내고 저장하지 않습니다. 재확인은 서버가 판정한 링크 상태입니다.
+    api.failNext("/public/questionnaire/submit", { status: 0, network: true });
+    await click(wrapper, "제출하기");
+    api.failNext("/public/questionnaire/submit", { status: 409, code });
+    await click(wrapper, "같은 답변으로 다시 확인");
+    expect(wrapper.get("h1").text()).toBe(heading);
+    expect(wrapper.text()).not.toContain("답변이 접수되었습니다");
+    expect(wrapper.find(".review-section").exists()).toBe(false);
+    expect(submits(api)[1].body).toEqual(submits(api)[0].body);
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it.each([
+    ["QUESTIONNAIRE_ALREADY_SUBMITTED" as const, "이미 제출한 질문지입니다"],
+    ["QUESTIONNAIRE_EXPIRED" as const, "링크 사용 기간이 지났습니다"],
+    ["QUESTIONNAIRE_REVOKED" as const, "사용할 수 없는 링크입니다"],
+    ["QUESTIONNAIRE_VERSION_MISMATCH" as const, "질문지가 새로 바뀌었습니다"],
+  ])("explains a %s refusal at submit time without claiming success", async (code, heading) => {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    api.failNext("/public/questionnaire/submit", { status: 409, code });
+    await click(wrapper, "제출하기");
+    expect(wrapper.get("h1").text()).toBe(heading);
+    expect(wrapper.text()).not.toContain("답변이 접수되었습니다");
+  });
+
+  it("asks the browser before closing while answers are entered", async () => {
+    installFakePublicQuestionnaireApi();
+    const wrapper = await open();
+    await click(wrapper, "다음");
+    await wrapper.get('input[name="consultation-type"][value="NAIL"]').setValue(true);
+    await flushPromises();
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    void wrapper;
+  });
+});
+
+const submitsLast = (api: ReturnType<typeof installFakePublicQuestionnaireApi>) => api.state.requests.filter((item) => item.path === "/public/questionnaire/submit").at(-1);

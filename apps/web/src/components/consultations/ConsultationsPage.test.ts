@@ -671,11 +671,14 @@ describe("환자 질문지 링크(T07 연결 전)", () => {
     expect(Math.abs(Date.now() - (performance.timeOrigin + performance.now()))).toBeLessThan(5_000);
   });
 
-  it("shows only a not-connected notice for issued links and other tokens, while preview names keep the static preview", async () => {
-    for (const path of ["/q#SyntheticToken00000000000000000000000000001", "/q/SyntheticToken00000000000000000000000000001", "/q/SyntheticToken00000000000000000000000000001/complete"]) {
-      const { wrapper } = await openApp(path);
-      expect(wrapper.text()).toContain("아직 질문지를 작성할 수 없습니다");
+  // T07부터 발급 링크(/q#<토큰>)는 공개 질문지 작성 화면이 처리합니다(components/questionnaire/PublicQuestionnaire.test.ts).
+  // 토큰을 경로에 넣은 주소(/q/<문자열>)는 지원하지 않는 링크로 안내하고 서버에 보내지 않습니다.
+  it("shows an unsupported-link notice for tokens in the path without calling the server, while preview names keep the static preview", async () => {
+    for (const path of ["/q/SyntheticToken00000000000000000000000000001", "/q/SyntheticToken00000000000000000000000000001/complete"]) {
+      const { wrapper, api } = await openApp(path);
+      expect(wrapper.text()).toContain("링크를 확인할 수 없습니다");
       expect(wrapper.text()).toContain("아무것도 저장되지 않습니다");
+      expect(api.state.requests.some((item) => item.path.startsWith("/public"))).toBe(false);
       expect(button(wrapper, "제출하기")).toBeUndefined();
       expect(button(wrapper, "다음")).toBeUndefined();
       expect(wrapper.text()).not.toContain("SyntheticToken");

@@ -54,7 +54,7 @@ T01에서 기존 AI 호출 실험 코드를 제거하고 workspace를 만들었�
 ## 파일 배치 규칙
 
 - 요구·결정·업무규칙: `docs/`.
-- 실제 질문 정의: `packages/questionnaire-definitions/versions/`.
+- 실제 질문 정의: `packages/questionnaire-definitions/src/`(버전 파일 `v1.ts`, 판단 함수 `engine.ts`, T07). 버전을 올리면 파일을 추가하고 이전 버전을 지우지 않습니다.
 - 공유 API schema·enum: `packages/contracts/`.
 - DB 구조·RLS: `supabase/migrations/`(대시보드에서만 바꾸지 않음).
 - 화면 캡처·클라이언트 문서: `references/client-originals/`, Git 제외.

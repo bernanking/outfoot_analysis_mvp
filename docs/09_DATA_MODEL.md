@@ -12,8 +12,8 @@
 | Consultation | patientId, practitionerId, sequence, status, finalDecision, version, deletedAt |
 | ConsultationConcernType | consultationId, concernType. `NAIL`, `PAIN_INSOLE` 복수 선택 관계 |
 | QuestionnaireLink | consultationId, tokenHash, expiresAt, revokedAt, submittedAt |
-| QuestionnaireSubmission | consultationId, definitionVersion, consentVersion, sourcePayload, submittedAt |
-| QuestionnaireAnswer | submissionId, questionId, originalValue. 제출 후 불변 |
+| QuestionnaireSubmission | consultationId, linkId, definitionVersion, submissionKey, answers(원답 스냅샷), submittedAt. 제출 후 불변(T07 구현: 상담마다 1회, consentVersion은 O07 전이라 없음) |
+| QuestionnaireAnswer | submissionId, questionId, originalValue. 제출 후 불변. T07은 문항별 행 대신 제출 행의 `answers`(jsonb 객체, 문항 ID → 원답)로 저장하고 확인값(T08)은 (submissionId, questionId)로 참조(P42) |
 | QuestionnaireConfirmation | consultationId, submissionId, questionId, confirmedValue, reason, confirmedBy, confirmedAt, version |
 | SafetyFlag | consultationId, code, sourceRef, severity, reviewStatus, reviewedBy, note |
 | VisitRecord | consultationId, commonData, nailData, painInsoleData, version |
@@ -26,7 +26,7 @@
 | Job | type, entityId, idempotencyKey(유일), inputVersion, status, attempt, maxAttempts, runAfter, lockedUntil, lockToken, dispatchState(`NOT_SENT`·`SENDING`·`RESPONSE_STORED`), dispatchedAt, retryOf, retryAcknowledgedBy, errorCode, providerRequestId |
 | AuditLog | organizationId, actorId, action, entityType, entityId, metadataRedacted, occurredAt. T03 후속에서 계정관리 작업만 `audit_logs`로 구현(아래), 나머지 대상·조회는 T16 |
 
-`questionnaire_definition`은 MVP에서 DB 편집 화면이 필요하지 않습니다. 코드 JSON 파일의 버전을 제출 스냅샷에 저장합니다.
+`questionnaire_definition`은 MVP에서 DB 편집 화면이 필요하지 않습니다. 코드 JSON 파일의 버전을 제출 스냅샷에 저장합니다(T07: `packages/questionnaire-definitions`의 버전 파일, `definition_version`).
 
 ## 값과 상태
 
@@ -157,6 +157,23 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 
 - 잠금 순서(P38 보완): 상담 접수·담당자 변경·링크 발급·폐기는 트랜잭션의 첫 잠금으로 요청자와 배정 대상 직원 행을 한 문장(`… where u.id = any(…) order by u.id for share of u`, 정렬 뒤 잠금)에서 ID 순서로 공유 잠금하고, 그 뒤 환자 → 상담 → 링크 순으로 잠급니다. 직원 행을 나중에 따로 잠그지 않습니다. 계정관리(`lockAccounts`, 같은 기관 직원 ID 순서 `for update`, 직원 행만)와 같은 순서라 서로 기다릴 뿐 교착하지 않습니다(전에는 요청자를 먼저 잠그고 배정 대상을 뒤에 따로 잠가, 대상 ID가 관리자 ID보다 작을 때 사용 중지·역할 변경과 교착 `40P01`). 환자 쓰기(요청자 1명 → 번호 잠금·환자 행)도 직원 행이 먼저입니다. 확인: `npm run consultations:check-locks`(접수·담당자 변경 × 사용 중지·역할 변경 × 대상 ID 대소 × 먼저 잠그는 쪽 = 16경우, 실제 PostgreSQL에서 잠금 획득 순서를 관문으로 제어). 검사 자체의 실패 경로(2026-10-07 재검토 보완): 관문은 어떤 예외에도 열고, 최초 잠금 대기·관찰 쿼리·두 작업 완료 대기에 시간제한을 두며, 중단되면 다음 경우를 실행하지 않고 이 검사의 연결만 정리(대기 쿼리 취소·클라이언트 연결 닫음)해 열린 트랜잭션 0을 확인한 뒤에만 임시 데이터를 지웁니다. 연결 이름(application_name)에는 실행마다 고유한 실행 식별자를 넣고(`outfoot-lockcheck-<12자리>-consultation|account|owner`, ASCII 44바이트 이하라 63바이트 제한에 잘리지 않음), 관찰·열린 트랜잭션 집계·쿼리 취소는 이 실행의 이름과 정확히 같은 연결만 대상으로 해 다른 실행·다른 연결에 영향을 주지 않습니다(2026-10-07 재검토 보완).
 - 검사: `npm run db:test` pgTAP 224개(T06 파일 60 = 기존 50 + 최초 담당자 열 형식, Data API 역할 권한 없음, seed null 유지, 요청 키만 있고 최초 담당자 없으면 거부, 다른 기관 직원 거부, 서버 역할의 다른 최초 담당자 거부·최초 담당자 변경 거부·담당자 변경 뒤 최초 담당자 유지, 접수 정책 조건. T05 파일은 조회 열 목록 갱신), `npm run db:check-access` 186건 차단·허용 0. 로컬 DB에 `supabase migration up`(초기화 없음), 일회용 빈 데이터베이스에 마이그레이션 7개·seed 적용 뒤 pgTAP 224개 통과·삭제.
+
+## 공개 질문지 제출 (T07, 2026-10-07)
+
+구현 제안 P40~P42입니다(고객 확정 아님). 마이그레이션 `20261007120000_t07_questionnaire_submissions.sql`(기존 행 보존, 앞선 마이그레이션은 고치지 않음).
+
+| 변경 | 내용 |
+| --- | --- |
+| `questionnaire_submissions`(새 테이블) | `organization_id`, `consultation_id`(기관과 복합 외래키), `link_id`(같은 상담의 링크와 복합 외래키 — 링크에 `(consultation_id, id)` 유일 제약 추가), `definition_version`(형식 검사), `submission_key`(UUID, 같은 키 재전송 판정), `answers`(jsonb 객체, 서버가 검증·정리한 원답), `submitted_at`·`created_at`. 상담마다 1건·링크마다 1건(유일 제약). `updated_at`은 없음(불변). RLS 켜짐·Data API 역할 권한 회수 |
+| 원답 불변 트리거 `questionnaire_submissions_no_update` | 모든 DB 역할의 수정을 거부(`23514`). 삭제는 서버 역할 권한이 없고 소유자만 가능(검사 정리) |
+| 제출 조건 트리거 `questionnaire_submissions_check_link` | 추가 전에 같은 기관·같은 상담의 열린 링크(폐기·제출 전, `expires_at > now()`)이고 상담이 사전질문 단계·삭제 아님을 다시 확인(`23514`) |
+| 링크 제출 트리거 `questionnaire_links_check_submission` | `submitted_at`은 그 링크의 제출 행이 있을 때만 기록하고, 기록한 뒤에는 바꿀 수 없음(`23514`) |
+| 감사 행위자 | `audit_logs.actor_type`(`STAFF` 기본·`QUESTIONNAIRE_LINK`) 추가, `actor_user_id`는 직원일 때만 필수(CHECK), 링크 행위자는 `QUESTIONNAIRE_SUBMITTED`만. 작업·대상 종류에 `QUESTIONNAIRE_SUBMITTED`·`QUESTIONNAIRE_SUBMISSION` 추가, metadata 금지 키에 `answers`·`answer` 추가. 기존 행은 모두 `STAFF` |
+| `outfoot_api` 권한 | 링크: 토큰 해시 조회(공개 경로의 유일한 입력)·제출 시각 수정 추가, 수정 정책을 "폐기와 제출 중 하나만 기록"으로 다시 만듦. 제출: 추가(ID·기관·상담·링크·버전·제출 키·원답)와 원답을 뺀 조회만, 수정·삭제 없음. 상담 유형: 환자 선택(`PATIENT_SELECTED`, 기록자 없음)만 추가. 감사: `actor_type` 추가 |
+
+- 제출 트랜잭션(P42): 상담 행 공유 잠금(`for share`, 같은 상담의 링크 재발급·폐기가 쥐는 배타 잠금과 차례로 처리) → 링크 상태 다시 읽기 → 열린 링크 배타 잠금(`for update`, 서버 역할 정책이 폐기·제출된 링크를 빼므로 비면 다시 읽어 판단) → 제출 행 → 링크 제출 시각 → 환자 선택 유형 → 감사. 잠금 순서는 T06의 직원 → 환자 → 상담 → 링크와 같은 방향이고 직원·환자 행은 잠그지 않습니다. 상담 단계는 바꾸지 않습니다(사전질문 그대로, 방문 상담 전이는 T08).
+- 기존 상담 호환(2026-10-08 검토 보완, P42 제안): 열린 링크 잠금을 얻은 뒤 기존 `PATIENT_SELECTED` 집합을 조회합니다. 비어 있으면 C01을 추가하고, 정확히 같으면 기록 시각을 포함해 기존 행을 재사용하며, 다르면 어떤 쓰기보다 먼저 409로 거부합니다. 원답과 유형 집합의 일치는 업무 API가 보장합니다. DB는 원답 UPDATE 금지와 서버 역할의 유형 UPDATE·DELETE 금지를 보장하지만 두 집합의 일치를 독립 트리거로 검사하지는 않습니다. 이번 보완은 기존 SELECT 권한을 사용하며 마이그레이션·GRANT·정책·seed 변경이 없습니다.
+- 초기 구현 검사(2026-10-07): `npm run db:test` pgTAP 266개(6개 파일 = 기존 224(T03·T05·T06 권한 표를 T07 권한까지 반영해 갱신) + T07 42: 테이블·RLS·Data API 역할 차단·트리거 함수 실행 불가, 서버 역할 열 권한(원답 조회 없음·수정·삭제 없음), 만료·방문 상담 단계·폐기 링크 제출 거부, 다른 상담 링크 거부, 버전 형식·원답 객체 검사, 제출 없이 링크 제출 시각 거부, 서버 역할로 해시 조회·제출·링크 제출 기록·원답 조회 거부·제출 수정·삭제 거부·제출된 링크 폐기·다시 기록 0행·폐기와 제출 동시 거부, 환자 선택 유형 기록·시술자 확인 유형·기록자 열 거부, 링크 행위자 감사, 소유자도 원답 수정 불가, 제출 시각 변경 거부, 상담당 제출 1회, 감사 행위자·답변 키 제약, seed 보존), `npm run db:check-access` 228건 차단·허용 0(테이블 8개 × 역할 6종 × 조회·추가·수정·삭제, 함수 6개 × 6). 로컬 DB에 `supabase migration up`(초기화 없음), 일회용 빈 데이터베이스에 마이그레이션 8개·seed 적용 뒤 pgTAP 266개 통과·삭제.
 
 ## 개인정보
 

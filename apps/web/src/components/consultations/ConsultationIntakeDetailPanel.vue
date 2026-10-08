@@ -62,7 +62,7 @@ const linkGuide = computed(() => {
 const linkLockedReason = computed(() => {
   if (!consultation.value || permissions.value.canManageLink) return "";
   if (!permissions.value.canEdit) return "담당 시술자와 관리자만 질문지 링크를 발급·폐기할 수 있습니다.";
-  if (link.value?.state === "SUBMITTED") return "제출된 질문지는 다시 발급하지 않습니다(재제출 정책은 질문지 연결 T07에서 정함).";
+  if (link.value?.state === "SUBMITTED") return "제출된 질문지는 다시 발급하지 않습니다(상담마다 제출 1회, 고칠 내용은 방문 때 확인해 기록 — 구현 제안 P42).";
   return `현재 단계(${consultationStatusLabel[consultation.value.status]})에서는 질문지 링크를 발급하지 않습니다(접수·사전질문 단계만, T07·T08에서 다시 정함).`;
 });
 

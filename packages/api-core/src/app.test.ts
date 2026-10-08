@@ -145,7 +145,8 @@ function staffAuth(records: Map<string, StaffRecord>) {
   });
 }
 const bearer = (value = token) => ({ authorization: `Bearer ${value}` });
-const staffRoutes = apiRoutes.filter((route) => route.access !== "public");
+const staffRoutes = apiRoutes.filter((route) => route.access === "staff");
+const questionnaireRoutes = apiRoutes.filter((route) => route.access === "questionnaire");
 const adminRoutes = apiRoutes.filter((route) => route.path.startsWith("/admin"));
 // 경로 패턴의 :이름 부분을 합성 UUID로 채운 실제 요청 경로
 const samplePath = (route: ApiRoute) => route.path.replace(/:[^/]+/g, "00000000-0000-4000-8000-0000000000ff");
@@ -162,12 +163,28 @@ const jsonRequest = (route: ApiRoute, headers: Record<string, string>, body: unk
 
 describe("route access (verify_jwt = false)", () => {
   it("declares an access mode on every route and keeps the public list explicit", () => {
-    for (const route of apiRoutes) expect(["public", "staff"]).toContain(route.access);
+    for (const route of apiRoutes) expect(["public", "staff", "questionnaire"]).toContain(route.access);
     // 공개 경로를 추가하려면 이 목록을 함께 바꿔야 합니다(업무 데이터를 다루는 경로는 공개로 두지 않음).
     expect(apiRoutes.filter((route) => route.access === "public").map((route) => route.name)).toEqual(["health"]);
+    // 공개 질문지 경로(T07)도 목록을 고정합니다. 모두 /public 아래 POST이고 경로에 토큰 등 변수 부분이 없습니다(토큰은 본문).
+    expect(questionnaireRoutes.map((route) => `${route.method} ${route.path}`)).toEqual(["POST /public/questionnaire/open", "POST /public/questionnaire/submit"]);
+    for (const route of apiRoutes) expect(route.path.startsWith("/public/")).toBe(route.access === "questionnaire");
     expect(staffRoutes.map((route) => route.name)).toContain("me");
     // 같은 경로·방식이 두 번 등록되지 않음
     expect(new Set(apiRoutes.map((route) => `${route.method} ${route.path}`)).size).toBe(apiRoutes.length);
+  });
+
+  it("runs questionnaire routes without staff authentication: the Authorization header is never read and gives no staff access", async () => {
+    let authenticated = 0;
+    const spyAuth: StaffAuthenticator = { authenticate: async () => { authenticated += 1; return { ok: false, code: "AUTH_INVALID", reason: "missing" } as never; } };
+    const { handler } = setup(validEnv, { staffAuthenticator: spyAuth });
+    for (const route of questionnaireRoutes) {
+      const response = await handler(jsonRequest(route, bearer(), { token: "A".repeat(43) }));
+      // 서비스가 주입되지 않으면 설정 오류이며, 직원 인증 결과(401)가 아닙니다.
+      expect(response.status).toBe(500);
+      expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("CONFIG_INVALID");
+    }
+    expect(authenticated).toBe(0);
   });
 
   it("limits every /admin route to staff with the current ADMIN role", () => {

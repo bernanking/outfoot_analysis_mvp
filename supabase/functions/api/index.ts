@@ -2,14 +2,15 @@
 // 이 폴더에만 두고, 요청 처리와 업무 규칙(직원 인증 판단 포함)은 런타임 중립 패키지 @outfoot/api-core에 둡니다.
 // 함수 게이트웨이의 JWT 검사는 끄고(config.toml verify_jwt = false) 직원 인증·공개 질문지 토큰을 api-core 경로별로 검사합니다(T03·T07).
 import {
-  createAccountAdmin, createApiHandler, createConsultationService, createJwtAccessTokenVerifier, createPatientService, createStaffAuthenticator,
-  createWebCryptoPhoneProtector, parsePhoneKey, remoteJwks, type AccountAdmin, type ConsultationService, type PatientPhoneProtector, type PatientService,
-  type StaffAuthenticator,
+  createAccountAdmin, createApiHandler, createConsultationService, createJwtAccessTokenVerifier, createPatientService, createPublicQuestionnaireService,
+  createStaffAuthenticator, createWebCryptoPhoneProtector, parsePhoneKey, remoteJwks, type AccountAdmin, type ConsultationService, type PatientPhoneProtector,
+  type PatientService, type PublicQuestionnaireService, type StaffAuthenticator,
 } from "@outfoot/api-core";
 import { authEmailDomainSchema } from "@outfoot/contracts";
 import { createSupabaseAuthAdmin } from "./authAdmin.ts";
 import {
-  createDatabase, createPostgresAccountStore, createPostgresConsultationStore, createPostgresPatientStore, createPostgresStaffDirectory,
+  createDatabase, createPostgresAccountStore, createPostgresConsultationStore, createPostgresPatientStore, createPostgresPublicQuestionnaireStore,
+  createPostgresStaffDirectory,
 } from "./database.ts";
 
 const readEnv = (name: string) => Deno.env.get(name);
@@ -110,6 +111,16 @@ const consultationService: ConsultationService | undefined = patientDeps
   ? createConsultationService({ store: createPostgresConsultationStore(sharedDatabase(patientDeps.dbUrl)), phone: patientDeps.phone })
   : undefined;
 
+// 공개 질문지(T07). 환자 정보(전화번호)를 다루지 않으므로 DB 연결만 필요합니다. 없거나 형식이 틀리면 공개 질문지 경로는 CONFIG_INVALID로 답합니다.
+function buildPublicQuestionnaireService(): PublicQuestionnaireService | undefined {
+  const dbUrl = readEnv("SUPABASE_DB_URL")?.trim();
+  if (!dbUrl || !isPostgresUrl(dbUrl)) {
+    log({ level: "error", event: "public_questionnaire_config_invalid", missing: dbUrl ? [] : ["SUPABASE_DB_URL"], invalid: dbUrl ? ["SUPABASE_DB_URL"] : [] });
+    return undefined;
+  }
+  return createPublicQuestionnaireService({ store: createPostgresPublicQuestionnaireStore(sharedDatabase(dbUrl)) });
+}
+
 const handler = createApiHandler({
   runtime: "supabase-edge",
   readEnv,
@@ -118,6 +129,7 @@ const handler = createApiHandler({
   accountAdmin: buildAccountAdmin(),
   patientService,
   consultationService,
+  publicQuestionnaireService: buildPublicQuestionnaireService(),
 });
 
 Deno.serve(handler);

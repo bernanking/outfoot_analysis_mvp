@@ -8,6 +8,8 @@ import type { ConsultationService } from "./modules/consultations/consultations.
 import { consultationRoutes } from "./modules/consultations/routes.ts";
 import type { PatientService } from "./modules/patients/patients.ts";
 import { patientRoutes } from "./modules/patients/routes.ts";
+import type { PublicQuestionnaireService } from "./modules/questionnaires/publicQuestionnaire.ts";
+import { publicQuestionnaireRoutes } from "./modules/questionnaires/routes.ts";
 import type { StaffAuthenticator, StaffPrincipal } from "./ports.ts";
 
 // 웹 표준 Request/Response만 쓰는 API 처리기입니다. Supabase Edge Functions(Deno)에서 쓰고,
@@ -37,6 +39,8 @@ export interface ApiDeps {
   patientService?: PatientService;
   /** 상담 구현(T06). 없으면(DB·전화번호 보호 키 설정 누락) 상담 경로는 인증 뒤 CONFIG_INVALID로 답합니다. */
   consultationService?: ConsultationService;
+  /** 공개 질문지 구현(T07). 없으면(DB 설정 누락) 공개 질문지 경로는 CONFIG_INVALID로 답합니다. */
+  publicQuestionnaireService?: PublicQuestionnaireService;
   /** 경로 표. 기본은 apiRoutes이며 테스트에서 역할 제한 경로 등을 검사할 때만 바꿉니다. */
   routes?: readonly ApiRoute[];
 }
@@ -62,6 +66,12 @@ const errorMessages: Record<ApiErrorCode, string> = {
   PATIENT_DUPLICATE_CANDIDATES: "같은 전화번호로 등록된 환자가 있습니다. 기존 환자인지 확인한 뒤 진행해 주세요.",
   SEQUENCE_CONFLICT: "그사이 이 환자의 다른 상담이 먼저 접수되었습니다. 환자의 상담 회차를 확인한 뒤 다시 접수해 주세요.",
   REQUEST_KEY_REUSED: "같은 접수 요청이 다른 내용으로 이미 처리되었습니다. 화면을 새로 고친 뒤 다시 접수해 주세요.",
+  QUESTIONNAIRE_EXPIRED: "링크 사용 기간이 지나 제출할 수 없습니다. 상담 기관에 새 링크를 요청해 주세요.",
+  QUESTIONNAIRE_REVOKED: "사용할 수 없는 링크입니다. 가장 최근에 받은 링크로 작성해 주세요.",
+  QUESTIONNAIRE_CLOSED: "이 링크로는 더 이상 작성할 수 없습니다. 상담 기관에 문의해 주세요.",
+  QUESTIONNAIRE_ALREADY_SUBMITTED: "이미 제출한 질문지입니다. 고칠 내용은 방문하실 때 담당자에게 말씀해 주세요.",
+  QUESTIONNAIRE_VERSION_MISMATCH: "질문지가 바뀌었습니다. 화면을 새로 고친 뒤 다시 작성해 주세요.",
+  QUESTIONNAIRE_CONCERN_CONFLICT: "제출을 진행할 수 없습니다. 상담 기관에 문의해 주세요.",
 };
 
 const maxBodyBytes = 16 * 1024;
@@ -97,6 +107,7 @@ export interface RouteServices {
   accountAdmin?: AccountAdmin;
   patients?: PatientService;
   consultations?: ConsultationService;
+  publicQuestionnaire?: PublicQuestionnaireService;
 }
 export interface RouteContext {
   config: ServerConfig;
@@ -115,10 +126,13 @@ export interface RouteContext {
  * - public: 인증 없이 응답하는 경로. 업무 데이터를 다루지 않으며 공개 허용 목록 테스트(app.test.ts)에 이름을 올려야 합니다.
  * - staff: 처리기 실행 전에 직원 인증을 통과해야 하고, 처리기는 인증된 직원(principal)을 받습니다. roles가 있으면 업무 DB 현재 역할로 제한합니다.
  * path는 `/admin/users/:userId`처럼 :이름 부분을 둘 수 있습니다. 같은 경로에 요청 방식별로 경로를 따로 둡니다.
- * 공개 질문지 토큰(T07)·내부 작업(T10A) 경로는 해당 작업에서 접근 방식을 추가합니다.
+ * - questionnaire(T07): 공개 질문지 경로. 직원 인증을 받지 않고(Authorization을 읽지 않음) 처리기가 본문의 질문지 토큰으로 그 상담의 질문지만 다룹니다.
+ *   공개 허용 목록(public)과 따로 관리하며, 테스트가 이 접근 방식의 경로 목록을 고정합니다. maxBodyBytes로 본문 크기 상한을 경로별로 둘 수 있습니다.
+ * 내부 작업(T10A) 경로는 해당 작업에서 접근 방식을 추가합니다.
  */
 export type ApiRoute =
   | { name: string; method: string; path: string; access: "public"; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
+  | { name: string; method: string; path: string; access: "questionnaire"; maxBodyBytes?: number; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
   | { name: string; method: string; path: string; access: "staff"; roles?: readonly StaffRole[]; handle: (context: RouteContext & { principal: StaffPrincipal }) => RouteResult | Promise<RouteResult> };
 
 export const apiRoutes: readonly ApiRoute[] = [
@@ -150,6 +164,7 @@ export const apiRoutes: readonly ApiRoute[] = [
   ...adminUserRoutes,
   ...patientRoutes,
   ...consultationRoutes,
+  ...publicQuestionnaireRoutes,
 ];
 
 /** 경로 패턴과 실제 경로를 맞춰 :이름 부분을 돌려줍니다. 맞지 않으면 null입니다. */
@@ -174,13 +189,13 @@ export function matchRoutePath(pattern: string, path: string): Record<string, st
   return params;
 }
 
-async function readJsonBody(request: Request): Promise<unknown> {
+async function readJsonBody(request: Request, limit = maxBodyBytes): Promise<unknown> {
   const invalid = (detail: string, message: string) => new RouteError(400, "VALIDATION_ERROR", { fieldErrors: { _body: message }, detail });
   if (!/^application\/json(\s*;|$)/i.test(request.headers.get("content-type") ?? "")) throw invalid("body:content_type", "JSON 형식으로 보내야 합니다.");
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > maxBodyBytes) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
+  if (Number.isFinite(declared) && declared > limit) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
   const text = await request.text();
-  if (new TextEncoder().encode(text).length > maxBodyBytes) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
+  if (new TextEncoder().encode(text).length > limit) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
   try {
     return JSON.parse(text);
   } catch {
@@ -192,7 +207,9 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
   const log = deps.log ?? (() => undefined);
   const newRequestId = deps.newRequestId ?? (() => crypto.randomUUID());
   const routes = deps.routes ?? apiRoutes;
-  const services: RouteServices = { accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService };
+  const services: RouteServices = {
+    accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService, publicQuestionnaire: deps.publicQuestionnaireService,
+  };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.
   let config: ServerConfig | null = null;
   let configError: ConfigError | null = null;
@@ -247,10 +264,11 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
     }
     const context: RouteContext = {
       config, runtime: deps.runtime, staffAuthConfigured: deps.staffAuthenticator !== undefined, requestId, params: matched.params,
-      readJson: () => readJsonBody(request), services,
+      readJson: () => readJsonBody(request, route.access === "questionnaire" ? route.maxBodyBytes : undefined), services,
     };
     try {
-      if (route.access === "public") {
+      // 공개·공개 질문지 경로: 직원 인증을 하지 않습니다(질문지 경로는 처리기가 본문의 토큰을 확인).
+      if (route.access === "public" || route.access === "questionnaire") {
         const result = await route.handle(context);
         return respond(result.status, result.body, cors, undefined, result.logDetail);
       }

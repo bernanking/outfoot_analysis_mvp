@@ -5,6 +5,7 @@
     "jose": "npm:jose@6.2.12",
     "postgres": "npm:postgres@3.4.9",
     "@outfoot/contracts": "../../../packages/contracts/src/index.ts",
-    "@outfoot/api-core": "../../../packages/api-core/src/index.ts"
+    "@outfoot/api-core": "../../../packages/api-core/src/index.ts",
+    "@outfoot/questionnaire-definitions": "../../../packages/questionnaire-definitions/src/index.ts"
   }
 }

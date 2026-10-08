@@ -349,6 +349,63 @@ export interface ConsultationStore {
 }
 
 /**
+ * 공개 질문지(T07)가 보는 링크 상태. 토큰 해시로 찾으며 환자·상담 내용은 담지 않습니다(상태 판단에 필요한 값만).
+ * expired는 DB 시각(트랜잭션 시각) 기준이고, consultationStatus·consultationDeleted·organizationActive는 제출 가능 여부 판단에 씁니다.
+ */
+export interface PublicQuestionnaireLink {
+  linkId: string;
+  organizationId: string;
+  consultationId: string;
+  expiresAt: string;
+  expired: boolean;
+  revokedAt: string | null;
+  revokeReason: QuestionnaireLinkRevokeReason | null;
+  submittedAt: string | null;
+  consultationStatus: ConsultationStatus;
+  consultationDeleted: boolean;
+  organizationActive: boolean;
+}
+
+/** 저장된 질문지 제출의 요약(원답은 담지 않음). */
+export interface QuestionnaireSubmissionRecord {
+  id: string;
+  linkId: string;
+  submissionKey: string;
+  definitionVersion: string;
+  submittedAt: string;
+}
+
+/**
+ * 공개 질문지 제출 트랜잭션의 연산. 잠금 순서는 상담 → 링크입니다(T06의 직원 → 환자 → 상담 → 링크와 같은 방향, 직원·환자 행은 잠그지 않음).
+ * 상담 행을 공유 잠금으로 잡아 같은 상담의 링크 재발급·폐기(상담 행 배타 잠금)와 차례로 처리하고, 열린 링크를 배타 잠금해 동시 제출을 한 건씩 처리합니다.
+ */
+export interface PublicQuestionnaireTransaction {
+  /** 상담 행 공유 잠금. 없으면 null(기관이 다르거나 행이 없음). 논리삭제 여부·단계를 함께 돌려줍니다. */
+  lockConsultation(organizationId: string, consultationId: string): Promise<{ status: ConsultationStatus; deleted: boolean } | null>;
+  /** 링크의 현재 상태(잠금 없이, 같은 트랜잭션 시각 기준). */
+  readLink(linkId: string): Promise<PublicQuestionnaireLink | null>;
+  /** 열린 링크(폐기·제출 전) 배타 잠금. 그사이 폐기·제출돼 열린 링크가 아니면 false(서버 역할 정책이 그런 행을 잠금 대상에서 뺌). */
+  lockOpenLink(linkId: string): Promise<boolean>;
+  findSubmission(consultationId: string): Promise<QuestionnaireSubmissionRecord | null>;
+  insertSubmission(input: {
+    id: string; organizationId: string; consultationId: string; linkId: string; definitionVersion: string; submissionKey: string; answers: Record<string, unknown>;
+  }): Promise<QuestionnaireSubmissionRecord>;
+  /** 링크에 제출 시각을 기록하고 그 시각을 돌려줍니다(제출 행이 먼저 있어야 함, DB 트리거도 확인). */
+  markLinkSubmitted(linkId: string): Promise<string>;
+  /** 같은 기관·상담의 기존 환자 선택 유형만 읽습니다(시술자 확인 유형 제외). 열린 링크 잠금 뒤 호환 집합 판정에 씁니다. */
+  readPatientConcernTypes(organizationId: string, consultationId: string): Promise<ConcernType[]>;
+  /** 기존 환자 선택 유형이 비어 있을 때만 검증한 C01을 기록합니다. 기존 행은 수정·삭제하지 않습니다. */
+  insertPatientConcernTypes(organizationId: string, consultationId: string, concernTypes: readonly ConcernType[]): Promise<void>;
+  /** 환자 제출 감사(행위자: 질문지 링크). metadata에는 ID·버전·상담 유형 코드만 넣습니다(답변·토큰 없음). */
+  appendSubmissionAudit(entry: { organizationId: string; submissionId: string; requestId: string; metadata: Record<string, string> }): Promise<void>;
+}
+
+export interface PublicQuestionnaireStore {
+  findLinkByTokenHash(tokenHash: string): Promise<PublicQuestionnaireLink | null>;
+  transaction<T>(work: (tx: PublicQuestionnaireTransaction) => Promise<T>): Promise<T>;
+}
+
+/**
  * 환자 전화번호 보호. 암호화는 환자 ID·기관에 묶고(다른 행으로 옮긴 암호문은 복호화 실패), 조회 해시는 기관 범위의 키 기반 해시입니다.
  * 키는 진입점이 함수 비밀값에서 읽어 넘기며, 이 경계 밖으로 평문 번호·키를 내보내지 않습니다(로그·감사·오류 메시지 포함).
  */

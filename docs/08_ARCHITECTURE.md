@@ -94,7 +94,7 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 - `auth`(T03 1단계 구현): Bearer 토큰 추출, JWKS 기반 접근 토큰 검증(`accessToken.ts`), 업무 사용자 매핑과 역할·기관·활성 상태 확인(`staffAuthenticator.ts`), `/me` 응답. 경로 표(`app.ts` `apiRoutes`)는 경로마다 `public`·`staff` 접근 방식을 반드시 지정하고, `staff` 경로는 인증을 통과해야 처리기가 실행되며 `roles`로 업무 DB 현재 역할을 제한합니다
 - `patients`(T05 구현): 환자 검색·등록·수정·전화번호 중복 후보·상담 회차 조회(`patients.ts`, 경로 `routes.ts`), 전화번호 암호화·조회 해시(`phoneProtection.ts`, 웹 표준 WebCrypto만 사용). DB 쿼리는 `PatientStore` 경계로 진입점(`supabase/functions/api/database.ts`)이 구현하고, 키는 진입점이 함수 비밀값에서 읽어 주입합니다(P31~P34).
 - `consultations`(T06 구현): 상담 접수·목록·상세·담당자 변경·질문지 링크 발급·폐기(`consultations.ts`, 경로 `routes.ts`), 권한·단계·링크 상태 판단(`access.ts`), 질문지 토큰 생성·해시(`questionnaireToken.ts`, 웹 표준 WebCrypto만). DB 쿼리는 `ConsultationStore` 경계로 진입점이 구현합니다(P37~P39). 본문 검사·목록 커서는 환자와 함께 `modules/shared`를 씁니다
-- `questionnaires`: 고정 정의, 링크 토큰, 제출 스냅샷
+- `questionnaires`(T07 구현): 공개 질문지 상태 확인·원자적 제출(`publicQuestionnaire.ts`, 경로 `routes.ts`, 접근 방식 `questionnaire` — 직원 인증 없이 본문의 토큰으로 처리기가 확인). 질문 정의·분기·검증은 런타임 의존 없는 `packages/questionnaire-definitions`(웹·서버 공용)에 두고, DB 쿼리는 `PublicQuestionnaireStore` 경계로 진입점이 구현합니다(P40~P42)
 - `media`: 파일 메타데이터, 업로드·다운로드 권한
 - `footprints`: 분석 요청·결과·시술자 보완, 공급자 계약
 - `ai-analysis`: 지식 버전·요청 스냅샷·구조화 출력·오래됨 처리

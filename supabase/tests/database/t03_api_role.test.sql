@@ -34,14 +34,15 @@ select is((select count(*)::int from t03_api_probe
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_table_privilege('outfoot_api', relid, 'DELETE')),
   array['app_users'], '테이블 단위 삭제 권한은 app_users뿐(정책이 PENDING 예약 행으로 제한)');
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'INSERT')),
-  array['app_users', 'audit_logs', 'consultations', 'patients', 'questionnaire_links'], '추가 가능한 테이블은 app_users(예약)·audit_logs·patients(T05)·consultations·questionnaire_links(T06)뿐');
+  array['app_users', 'audit_logs', 'consultation_concern_types', 'consultations', 'patients', 'questionnaire_links', 'questionnaire_submissions'],
+  '추가 가능한 테이블은 app_users(예약)·audit_logs·patients(T05)·consultations·questionnaire_links(T06)·질문지 제출·환자 선택 유형(T07)뿐');
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'UPDATE')),
   array['app_users', 'consultations', 'patients', 'questionnaire_links'], '수정 가능한 테이블은 app_users·patients(T05)·consultations·questionnaire_links(T06)뿐');
 select is((select count(*)::int from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'REFERENCES')),
   0, 'outfoot_api 참조 권한 없음');
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'SELECT')),
-  array['app_users', 'consultation_concern_types', 'consultations', 'organizations', 'patients', 'questionnaire_links'],
-  '조회 가능한 테이블은 app_users·organizations와 T05 환자·회차·유형, T06 질문지 링크뿐');
+  array['app_users', 'consultation_concern_types', 'consultations', 'organizations', 'patients', 'questionnaire_links', 'questionnaire_submissions'],
+  '조회 가능한 테이블은 app_users·organizations와 T05 환자·회차·유형, T06 질문지 링크, T07 질문지 제출(원답 열 제외)뿐');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.app_users'::regclass and a.attnum > 0 and not a.attisdropped
@@ -64,10 +65,11 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
   0, 'outfoot_api는 public 함수 실행 불가');
 
 -- 정책: 모두 outfoot_api 대상. 조회 2개(1단계) + 계정관리 4개(후속 단계) + 환자·회차 5개(T05) + 상담 접수·수정 2개와 질문지 링크 3개(T06)
-select is((select count(*)::int from pg_policies where schemaname = 'public'), 16, 'public 정책 16개');
+-- + 질문지 제출 조회·추가 2개와 환자 선택 유형 추가 1개(T07, 링크 수정 정책은 T07에서 다시 만듦)
+select is((select count(*)::int from pg_policies where schemaname = 'public'), 19, 'public 정책 19개');
 select is((select array_agg(tablename || ':' || cmd order by tablename, cmd) from pg_policies where schemaname = 'public' and roles = array['outfoot_api']::name[]),
-  array['app_users:DELETE', 'app_users:INSERT', 'app_users:SELECT', 'app_users:UPDATE', 'audit_logs:INSERT', 'consultation_concern_types:SELECT', 'consultations:INSERT', 'consultations:SELECT', 'consultations:UPDATE', 'organizations:SELECT', 'patients:INSERT', 'patients:SELECT', 'patients:UPDATE', 'questionnaire_links:INSERT', 'questionnaire_links:SELECT', 'questionnaire_links:UPDATE'],
-  '정책은 outfoot_api의 조회·예약 추가·수정·예약 삭제·감사 추가, T05 환자 조회·추가·수정, 회차·유형 조회와 T06 상담 접수·수정, 링크 조회·발급·폐기뿐');
+  array['app_users:DELETE', 'app_users:INSERT', 'app_users:SELECT', 'app_users:UPDATE', 'audit_logs:INSERT', 'consultation_concern_types:INSERT', 'consultation_concern_types:SELECT', 'consultations:INSERT', 'consultations:SELECT', 'consultations:UPDATE', 'organizations:SELECT', 'patients:INSERT', 'patients:SELECT', 'patients:UPDATE', 'questionnaire_links:INSERT', 'questionnaire_links:SELECT', 'questionnaire_links:UPDATE', 'questionnaire_submissions:INSERT', 'questionnaire_submissions:SELECT'],
+  '정책은 outfoot_api의 조회·예약 추가·수정·예약 삭제·감사 추가, T05 환자 조회·추가·수정, 회차·유형 조회와 T06 상담 접수·수정, 링크 조회·발급·폐기, T07 제출 조회·추가·환자 선택 유형 추가뿐');
 
 -- 검사용 합성 데이터(되돌림): 다른 기관과 직원, 인증 사용자 ID 연결
 insert into public.organizations (id, name, status) values ('00000000-0000-4000-8000-0000000003f1', 'T03 합성 기관 2', 'INACTIVE');

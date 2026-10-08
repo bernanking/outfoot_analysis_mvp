@@ -24,13 +24,13 @@ test("parses the functions log option", () => {
   assert.deepEqual(parseConsultationCheckOptions(["--functions-log", "/tmp/f.log"]), { functionsLog: "/tmp/f.log" });
 });
 
-test("removes only the run's temporary organizations' rows in FK order (audit → links → types → consultations → patients → staff → orgs) and their auth users", async () => {
+test("removes only the run's temporary organizations' rows in FK order (audit → submissions → links → types → consultations → patients → staff → orgs) and their auth users", async () => {
   const { sql, queries } = fakeSql({ rows: [{ id: "auth-of-temp-staff" }] });
   const { admin, deleted } = fakeAdmin();
   const result = await cleanupConsultationTemp({ orgIds: ["org-a", "org-b"], authUserIds: ["tracked"] }, { sql, admin });
   assert.deepEqual(result, { failures: [], authUsersRemoved: 2 });
   assert.deepEqual(queries.map((query) => query.text.split(" ").slice(0, 3).join(" ")), [
-    "select auth_user_id::text as", "delete from public.audit_logs", "delete from public.questionnaire_links", "delete from public.consultation_concern_types",
+    "select auth_user_id::text as", "delete from public.audit_logs", "delete from public.questionnaire_submissions", "delete from public.questionnaire_links", "delete from public.consultation_concern_types",
     "delete from public.consultations", "delete from public.patients", "delete from public.app_users", "delete from public.organizations",
   ]);
   for (const query of queries) assert.deepEqual(query.values, [["org-a", "org-b"]]);

@@ -34,8 +34,8 @@ select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.questionnaire_links'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.questionnaire_links'::regclass, a.attnum, 'SELECT')),
-  array['consultation_id', 'created_at', 'expires_at', 'id', 'issued_by', 'organization_id', 'revoke_reason', 'revoked_at', 'revoked_by', 'submitted_at', 'updated_at'],
-  'questionnaire_links 조회 열: 토큰 해시 제외');
+  array['consultation_id', 'created_at', 'expires_at', 'id', 'issued_by', 'organization_id', 'revoke_reason', 'revoked_at', 'revoked_by', 'submitted_at', 'token_hash', 'updated_at'],
+  'questionnaire_links 조회 열: T06은 토큰 해시 제외, T07에서 공개 경로의 해시 조회를 엶');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.questionnaire_links'::regclass and a.attnum > 0 and not a.attisdropped
@@ -45,7 +45,7 @@ select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.questionnaire_links'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.questionnaire_links'::regclass, a.attnum, 'UPDATE')),
-  array['revoke_reason', 'revoked_at', 'revoked_by'], 'questionnaire_links 수정 열: 폐기 시각·폐기자·사유뿐(제출은 T07)');
+  array['revoke_reason', 'revoked_at', 'revoked_by', 'submitted_at'], 'questionnaire_links 수정 열: 폐기 시각·폐기자·사유(T06)와 제출 시각(T07)뿐');
 select ok(not has_table_privilege('outfoot_api', 'public.questionnaire_links', 'DELETE') and not has_table_privilege('outfoot_api', 'public.consultations', 'DELETE'),
   '상담·링크 삭제 권한 없음');
 select is((select count(*)::int from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'outfoot_api')
@@ -134,7 +134,7 @@ select throws_ok($$update public.consultations set sequence = 99 where id = '000
 select throws_ok($$update public.consultations set status = 'IN_VISIT' where id = '00000000-0000-4000-8000-0000000006c5'$$, '23514', null, '서버 역할: 방문 상담으로 건너뛰기 거부(트리거)');
 select lives_ok($$insert into public.questionnaire_links (id, organization_id, consultation_id, token_hash, issued_by, expires_at) values ('00000000-0000-4000-8000-0000000006d5', '00000000-0000-4000-8000-0000000006f1', '00000000-0000-4000-8000-0000000006c5', repeat('e', 64), '00000000-0000-4000-8000-0000000006a1', now() + make_interval(hours => 72))$$,
   '서버 역할: 링크 발급(해시만)');
-select throws_ok($$select token_hash from public.questionnaire_links limit 1$$, '42501', null, '서버 역할: 토큰 해시 조회 거부(T07 공개 경로에서 엶)');
+select lives_ok($$select token_hash from public.questionnaire_links limit 1$$, '서버 역할: 토큰 해시 조회(T06은 거부, T07 공개 경로에서 엶)');
 select throws_ok($$update public.questionnaire_links set revoke_reason = 'REISSUED' where id = '00000000-0000-4000-8000-0000000006d5'$$, '42501', null, '서버 역할: 폐기 시각 없이 사유만 바꾸기 거부(정책)');
 with changed as (update public.questionnaire_links set revoked_at = now(), revoked_by = '00000000-0000-4000-8000-0000000006a1', revoke_reason = 'REVOKED_BY_STAFF' where id = '00000000-0000-4000-8000-0000000006d5' and revoked_at is null returning 1)
 select is((select count(*)::int from changed), 1, '서버 역할: 열린 링크 폐기 1행');

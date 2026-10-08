@@ -49,6 +49,10 @@ export type HealthResponse = z.infer<typeof healthResponseSchema>;
 // duplicateCandidates에 후보(마스킹 정보)를 담고, 사용자가 확인한 후보 ID를 acknowledgedDuplicateIds로 다시 보내야 저장합니다(자동 병합 없음).
 // 상담(T06, 상세는 docs/10 "상담 접수·질문지 링크"): SEQUENCE_CONFLICT(409): 화면이 본 다음 회차가 그사이 바뀜(다른 접수가 먼저 저장됨, 저장 안 함).
 // REQUEST_KEY_REUSED(409): 같은 접수 요청 키를 다른 환자·담당자로 다시 보냄(저장 안 함). FORBIDDEN(403)은 담당 외 상담 수정에도 씁니다.
+// 공개 질문지(T07, 상세는 docs/10 "공개 질문지"): QUESTIONNAIRE_EXPIRED·QUESTIONNAIRE_REVOKED·QUESTIONNAIRE_CLOSED(409): 그 링크로 제출할 수 없음
+// (유효 시간 지남·재발급·폐기·상담이 사전질문 단계가 아님), QUESTIONNAIRE_ALREADY_SUBMITTED(409): 다른 제출로 이미 제출됨(같은 제출 키 재전송은 200),
+// QUESTIONNAIRE_VERSION_MISMATCH(409): 화면의 질문지 버전이 서버의 현재 버전과 다름(새로 고침 필요, 저장 안 함).
+// QUESTIONNAIRE_CONCERN_CONFLICT(409): 제출 전부터 기록된 환자 선택 유형과 이번 답이 달라 저장하지 않음(기존 값은 공개하지 않음).
 export const apiErrorCodeSchema = z.enum([
   "AUTH_INVALID", "ACCOUNT_DISABLED", "FORBIDDEN",
   "NOT_FOUND", "METHOD_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED", "CONFIG_INVALID", "INTERNAL_ERROR",
@@ -56,6 +60,8 @@ export const apiErrorCodeSchema = z.enum([
   "SELF_CHANGE_NOT_ALLOWED", "INVALID_STATE", "PASSWORD_RESET_FAILED", "AUTH_ADMIN_FAILED",
   "PATIENT_DUPLICATE_CANDIDATES",
   "SEQUENCE_CONFLICT", "REQUEST_KEY_REUSED",
+  "QUESTIONNAIRE_EXPIRED", "QUESTIONNAIRE_REVOKED", "QUESTIONNAIRE_CLOSED", "QUESTIONNAIRE_ALREADY_SUBMITTED", "QUESTIONNAIRE_VERSION_MISMATCH",
+  "QUESTIONNAIRE_CONCERN_CONFLICT",
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export const apiErrorResponseSchema = z.object({
@@ -414,7 +420,7 @@ export const questionnaireTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 export const questionnaireTokenSchema = z.string().regex(questionnaireTokenPattern);
 /**
  * 환자에게 전달하는 웹 링크의 경로·조각(P39). 토큰은 URL 조각(#)에 둬 정적 호스팅 요청 기록·Referer로 전송되지 않게 합니다.
- * 기준 주소(출처)는 웹이 현재 출처로 붙입니다(로컬·원격 공통). 공개 질문지 API로 토큰을 보내는 방식은 T07에서 플랫폼 로그를 확인해 정합니다.
+ * 기준 주소(출처)는 웹이 현재 출처로 붙입니다(로컬·원격 공통). 공개 질문지 API에는 토큰을 경로·쿼리가 아니라 JSON 본문으로 보냅니다(T07, P40).
  */
 export function questionnaireLinkPath(token: string): string {
   if (!questionnaireTokenPattern.test(token)) throw new Error("질문지 토큰 형식이 올바르지 않습니다.");
@@ -555,3 +561,47 @@ export const consultationSearchResponseSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 export type ConsultationSearchResponse = z.infer<typeof consultationSearchResponseSchema>;
+
+// ── 공개 질문지(T07, 구현 제안 P40·P41) ─────────────────────────────────────────────
+// 환자는 직원 인증 없이 링크의 토큰으로만 접근합니다. 토큰은 경로·쿼리에 넣지 않고 JSON 본문(POST)으로 보내 게이트웨이 경로 기록에 남지 않게 합니다.
+// 응답에는 환자·상담 정보와 기존 답변을 담지 않고, 링크 상태와 작성할 질문지 버전만 담습니다(질문 정의는 웹이 같은 버전의 공유 정의를 씀).
+
+export const publicQuestionnairePaths = {
+  /** 링크 상태 확인(작성 시작·다시 열기). */
+  open: "/public/questionnaire/open",
+  /** 원자적 제출(링크당 한 번, 같은 제출 키 재전송은 처음 결과). */
+  submit: "/public/questionnaire/submit",
+} as const;
+
+/** 공개 질문지 상태. OPEN(작성·제출 가능), SUBMITTED(제출됨), EXPIRED(유효 시간 지남), REVOKED(재발급·폐기), CLOSED(상담이 더 받지 않음). */
+export const publicQuestionnaireStateSchema = z.enum(["OPEN", "SUBMITTED", "EXPIRED", "REVOKED", "CLOSED"]);
+export type PublicQuestionnaireState = z.infer<typeof publicQuestionnaireStateSchema>;
+
+export const publicQuestionnaireOpenRequestSchema = z.strictObject({ token: questionnaireTokenSchema });
+export type PublicQuestionnaireOpenRequest = z.input<typeof publicQuestionnaireOpenRequestSchema>;
+export const publicQuestionnaireOpenResponseSchema = z.object({
+  state: publicQuestionnaireStateSchema,
+  /** 작성할 질문지 버전(OPEN일 때). 웹은 같은 버전의 공유 정의로 화면을 그리고, 다르면 새로 고침을 안내합니다. */
+  definitionVersion: z.string().min(1).max(64).nullable(),
+  /** OPEN일 때 링크 만료 시각. */
+  expiresAt: z.iso.datetime({ offset: true }).nullable(),
+  /** SUBMITTED일 때 제출 시각. */
+  submittedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** REVOKED일 때 사유(재발급이면 새 링크가 있음). */
+  revokeReason: questionnaireLinkRevokeReasonSchema.nullable(),
+});
+export type PublicQuestionnaireOpenResponse = z.infer<typeof publicQuestionnaireOpenResponseSchema>;
+
+/** 제출 본문 최대 크기(장문 답변을 받으므로 다른 경로의 16KB보다 큼). */
+export const publicQuestionnaireSubmitMaxBytes = 64 * 1024;
+export const publicQuestionnaireSubmitRequestSchema = z.strictObject({
+  token: questionnaireTokenSchema,
+  /** 화면이 이 제출 시도마다 만든 키. 결과를 모르면 같은 키로 다시 보내 한 번만 저장합니다. */
+  submissionKey: z.uuid(),
+  definitionVersion: z.string().min(1).max(64),
+  /** 문항 ID → 답. 형식·분기·필수·허용값은 서버가 같은 버전 정의로 다시 검증합니다. */
+  answers: z.record(z.string().max(40), z.unknown()),
+});
+export type PublicQuestionnaireSubmitRequest = z.input<typeof publicQuestionnaireSubmitRequestSchema>;
+export const publicQuestionnaireSubmitResponseSchema = z.object({ submittedAt: z.iso.datetime({ offset: true }), created: z.boolean() });
+export type PublicQuestionnaireSubmitResponse = z.infer<typeof publicQuestionnaireSubmitResponseSchema>;

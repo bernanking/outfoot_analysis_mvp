@@ -7,6 +7,8 @@ import {
   patientCreateRequestSchema, patientDuplicateCandidateLimit, patientPhoneSummarySchema, patientSearchRequestSchema, patientUpdateRequestSchema,
   consultationCreateRequestSchema, consultationPaths, consultationSearchRequestSchema, consultationUpdateRequestSchema, questionnaireLinkIssueRequestSchema,
   questionnaireLinkPath, questionnaireLinkSummarySchema, questionnaireLinkTtlHours, questionnaireTokenPattern,
+  publicQuestionnaireOpenRequestSchema, publicQuestionnaireOpenResponseSchema, publicQuestionnairePaths, publicQuestionnaireSubmitMaxBytes,
+  publicQuestionnaireSubmitRequestSchema, publicQuestionnaireSubmitResponseSchema,
 } from "./index";
 
 describe("shared contracts", () => {
@@ -204,5 +206,28 @@ describe("consultation contracts (T06)", () => {
     expect(consultationPaths.revokeQuestionnaireLink(uuid, uuid)).toBe(`/consultations/${uuid}/questionnaire-links/${uuid}/revoke`);
     expect(consultationPaths.create("a/b")).toBe("/patients/a%2Fb/consultations");
     expect(apiErrorCodeSchema.options).toEqual(expect.arrayContaining(["SEQUENCE_CONFLICT", "REQUEST_KEY_REUSED"]));
+  });
+
+  it("keeps public questionnaire tokens in the JSON body only and returns no patient data (T07)", () => {
+    const token = "A".repeat(43);
+    for (const path of Object.values(publicQuestionnairePaths)) {
+      expect(path.startsWith("/public/")).toBe(true);
+      expect(path).not.toContain(":");
+    }
+    expect(publicQuestionnaireOpenRequestSchema.safeParse({ token }).success).toBe(true);
+    expect(publicQuestionnaireOpenRequestSchema.safeParse({ token, consultationId: uuid }).success).toBe(false);
+    expect(publicQuestionnaireOpenRequestSchema.safeParse({ token: "short" }).success).toBe(false);
+    const opened = publicQuestionnaireOpenResponseSchema.parse({ state: "OPEN", definitionVersion: "v1", expiresAt: "2026-10-10T00:00:00.000Z", submittedAt: null, revokeReason: null, patient: { name: "합성" } });
+    expect(Object.keys(opened).sort()).toEqual(["definitionVersion", "expiresAt", "revokeReason", "state", "submittedAt"]);
+    const body = { token, submissionKey: uuid, definitionVersion: "v1", answers: { C01: ["NAIL"] } };
+    expect(publicQuestionnaireSubmitRequestSchema.safeParse(body).success).toBe(true);
+    expect(publicQuestionnaireSubmitRequestSchema.safeParse({ ...body, submissionKey: "x" }).success).toBe(false);
+    expect(publicQuestionnaireSubmitRequestSchema.safeParse({ ...body, organizationId: uuid }).success).toBe(false);
+    expect(publicQuestionnaireSubmitResponseSchema.parse({ submittedAt: "2026-10-07T00:00:00.000Z", created: false }).created).toBe(false);
+    expect(publicQuestionnaireSubmitMaxBytes).toBeGreaterThan(16 * 1024);
+    expect(apiErrorCodeSchema.options).toEqual(expect.arrayContaining([
+      "QUESTIONNAIRE_EXPIRED", "QUESTIONNAIRE_REVOKED", "QUESTIONNAIRE_CLOSED", "QUESTIONNAIRE_ALREADY_SUBMITTED", "QUESTIONNAIRE_VERSION_MISMATCH",
+      "QUESTIONNAIRE_CONCERN_CONFLICT",
+    ]));
   });
 });

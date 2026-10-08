@@ -73,8 +73,8 @@ select ok(has_any_column_privilege('outfoot_api', 'public.consultations', 'INSER
 select ok(has_function_privilege('outfoot_api', 'pg_advisory_xact_lock(bigint)', 'execute') and has_function_privilege('outfoot_api', 'hashtextextended(text,bigint)', 'execute'),
   '같은 전화번호 직렬화에 쓰는 트랜잭션 잠금 함수 실행 가능');
 select is((select array_agg(policyname::text order by policyname) from pg_policies where schemaname = 'public' and tablename in ('patients', 'consultations', 'consultation_concern_types')),
-  array['consultation_concern_types_select_for_api', 'consultations_insert_for_api', 'consultations_select_for_api', 'consultations_update_for_api', 'patients_insert_for_api', 'patients_select_for_api', 'patients_update_for_api'],
-  '환자·상담·유형 정책은 outfoot_api 조회·환자 추가·수정과 T06 상담 접수·수정뿐');
+  array['consultation_concern_types_insert_for_api', 'consultation_concern_types_select_for_api', 'consultations_insert_for_api', 'consultations_select_for_api', 'consultations_update_for_api', 'patients_insert_for_api', 'patients_select_for_api', 'patients_update_for_api'],
+  '환자·상담·유형 정책은 outfoot_api 조회·환자 추가·수정과 T06 상담 접수·수정, T07 환자 선택 유형 추가뿐');
 select is((select count(*)::int from pg_policies where schemaname = 'public' and tablename in ('patients', 'consultations', 'consultation_concern_types') and roles <> array['outfoot_api']::name[]),
   0, '환자·상담·유형 정책 대상은 outfoot_api뿐(Data API 역할 없음)');
 

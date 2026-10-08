@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import PublicQuestionnaire from "../components/questionnaire/PublicQuestionnaire.vue";
 import UiNotice from "../components/ui/UiNotice.vue";
 import { detailPrompts, patientHelp, patientSteps, questionById, toggleExclusiveChoice, type PreviewQuestion } from "../data/questionnairePreview";
 
@@ -20,9 +21,10 @@ const typeChoice = computed({
 watch(typeChoice, (value) => { if (value) showTypeError.value = false; });
 const state = computed(() => String(route.params.token).replace("preview-", ""));
 const complete = computed(() => route.path.endsWith("/complete"));
-// 화면 시안은 미리보기 이름(/q/preview-…)으로만 엽니다. 실제 발급 링크(/q#<토큰>, T06)와 그 밖의 주소는 질문지 작성·제출 연결(T07) 전이라
-// "연결 전" 안내만 보여 주고 입력·제출 화면을 열지 않습니다(시안 제출이 실제 제출처럼 보이지 않게). 토큰은 읽거나 저장·전송하지 않습니다.
+// 화면 시안은 미리보기 이름(/q/preview-…)으로만 엽니다(입력은 저장·전송되지 않음). 실제 발급 링크(/q#<토큰>, T06)는 공개 질문지 작성·제출
+// 화면(T07, PublicQuestionnaire)이 처리합니다. 그 밖의 주소(/q/<문자열>)는 지원하지 않는 링크로 안내하고 서버에 보내지 않습니다(토큰은 주소의 조각에만 둠).
 const previewOnly = computed(() => typeof route.params.token === "string" && route.params.token.startsWith("preview-"));
+const realLink = computed(() => route.name === "public-questionnaire-link");
 
 const steps = computed(() => patientSteps(nail.value, pain.value));
 const current = computed(() => steps.value[Math.min(step.value, steps.value.length - 1)]);
@@ -122,11 +124,13 @@ const closedStates: Record<string, { title: string; body: string; tone: "info" |
 
 <template>
   <main class="questionnaire-page">
-    <header class="questionnaire-header"><div class="brand"><span class="brand-mark" aria-hidden="true">O</span>OUTFOOT</div><span class="preview-pill">{{ previewOnly ? '환자 질문지 시안 · 합성 데이터' : '환자 질문지 · 준비 중' }}</span></header>
-    <div class="questionnaire-body">
+    <header class="questionnaire-header"><div class="brand"><span class="brand-mark" aria-hidden="true">O</span>OUTFOOT</div><span class="preview-pill">{{ previewOnly ? '환자 질문지 시안 · 합성 데이터' : '환자 사전질문지' }}</span></header>
+    <!-- 같은 탭에서 다른 링크(#토큰만 다름)를 열면 브라우저가 페이지를 다시 불러오지 않으므로, 토큰이 바뀌면 화면을 새로 만듭니다(이전 링크의 상태·답 초기화). -->
+    <PublicQuestionnaire v-if="realLink" :key="route.hash" />
+    <div v-else class="questionnaire-body">
       <template v-if="!previewOnly">
-        <h1>질문지를 준비하고 있습니다</h1>
-        <UiNotice title="아직 질문지를 작성할 수 없습니다" tone="warning">이 링크의 질문지 작성·제출 기능은 아직 연결되지 않았습니다. 답변을 입력하거나 제출할 수 없으며, 아무것도 저장되지 않습니다. 담당자에게 문의해 주세요.</UiNotice>
+        <h1>링크를 확인할 수 없습니다</h1>
+        <UiNotice title="링크 주소를 다시 확인해 주세요" tone="warning">받은 링크 전체를 다시 열어 주세요. 계속 열리지 않으면 상담 기관에 새 링크를 요청해 주세요. 이 주소로는 아무것도 저장되지 않습니다.</UiNotice>
       </template>
       <template v-else-if="complete">
         <h1>답변이 접수되었습니다</h1>

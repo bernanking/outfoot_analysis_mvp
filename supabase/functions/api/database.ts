@@ -7,8 +7,9 @@
 import postgres from "postgres";
 import type {
   AccountRecord, AccountStore, AccountTransaction, ConsultationListRow, ConsultationRecord, ConsultationStore, ConsultationTransaction, ConsultationView,
-  LockedStaffRecord, PatientConsultationRecord, PatientListRow, PatientRecord, PatientStore, PatientTransaction, QuestionnaireLinkRecord, StaffDirectory,
-  StaffMemberRecord, StaffRecord,
+  LockedStaffRecord, PatientConsultationRecord, PatientListRow, PatientRecord, PatientStore, PatientTransaction, PublicQuestionnaireLink,
+  PublicQuestionnaireStore, PublicQuestionnaireTransaction, QuestionnaireLinkRecord, QuestionnaireSubmissionRecord, StaffDirectory, StaffMemberRecord,
+  StaffRecord,
 } from "@outfoot/api-core";
 
 export const apiDatabaseRole = "outfoot_api";
@@ -483,6 +484,103 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
         order by display_name, id`);
     },
     transaction(work) {
+      return withApiRole(sql, (tx) => work(transactionFor(tx)));
+    },
+  };
+}
+
+type PublicLinkRow = Omit<PublicQuestionnaireLink, "expiresAt" | "revokedAt" | "submittedAt"> & { expiresAt: Date; revokedAt: Date | null; submittedAt: Date | null };
+type SubmissionRow = Omit<QuestionnaireSubmissionRecord, "submittedAt"> & { submittedAt: Date };
+const toPublicLink = (row: PublicLinkRow): PublicQuestionnaireLink => ({
+  ...row, expiresAt: row.expiresAt.toISOString(), revokedAt: row.revokedAt?.toISOString() ?? null, submittedAt: row.submittedAt?.toISOString() ?? null,
+});
+const toSubmission = (row: SubmissionRow): QuestionnaireSubmissionRecord => ({ ...row, submittedAt: row.submittedAt.toISOString() });
+
+/**
+ * 공개 질문지(T07)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단(상태·재전송·검증)은 @outfoot/api-core가 합니다.
+ * 토큰 원문은 받지 않고 해시로만 찾습니다. 만료는 트랜잭션 시각(now())으로 판단합니다. 잠금 순서는 상담(공유) → 링크(배타)입니다.
+ */
+export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestionnaireStore {
+  const linkColumns = (tx: Transaction): Fragment => tx`
+    l.id::text as "linkId", l.organization_id::text as "organizationId", l.consultation_id::text as "consultationId",
+    l.expires_at as "expiresAt", (l.expires_at <= now()) as "expired", l.revoked_at as "revokedAt", l.revoke_reason as "revokeReason",
+    l.submitted_at as "submittedAt", c.status as "consultationStatus", (c.deleted_at is not null) as "consultationDeleted",
+    (o.status = 'ACTIVE') as "organizationActive"`;
+  const linkFrom = (tx: Transaction): Fragment => tx`
+    from public.questionnaire_links l
+    join public.consultations c on c.organization_id = l.organization_id and c.id = l.consultation_id
+    join public.organizations o on o.id = l.organization_id`;
+
+  const transactionFor = (tx: Transaction): PublicQuestionnaireTransaction => ({
+    async lockConsultation(organizationId, consultationId) {
+      // 공유 잠금: 같은 상담의 링크 재발급·폐기(상담 행 배타 잠금)와 차례로 처리합니다. 논리삭제된 상담은 서버 역할 정책상 잠금 대상이 아니라 null입니다.
+      const [row] = await tx<{ status: PublicQuestionnaireLink["consultationStatus"] }[]>`
+        select c.status as "status" from public.consultations c
+        where c.organization_id = ${organizationId}::uuid and c.id = ${consultationId}::uuid and c.deleted_at is null
+        for share`;
+      return row ? { status: row.status, deleted: false } : null;
+    },
+    async readLink(linkId) {
+      const [row] = await tx<PublicLinkRow[]>`select ${linkColumns(tx)} ${linkFrom(tx)} where l.id = ${linkId}::uuid`;
+      return row ? toPublicLink(row) : null;
+    },
+    async lockOpenLink(linkId) {
+      // 폐기·제출된 링크는 서버 역할의 수정 정책(USING)이 잠금 대상에서 빼므로 비어 있으면 열린 링크가 아닙니다(호출자가 다시 읽어 판단).
+      const rows = await tx`select 1 from public.questionnaire_links l where l.id = ${linkId}::uuid and l.revoked_at is null and l.submitted_at is null for update of l`;
+      return rows.length === 1;
+    },
+    async findSubmission(consultationId) {
+      const [row] = await tx<SubmissionRow[]>`
+        select id::text as "id", link_id::text as "linkId", submission_key::text as "submissionKey", definition_version as "definitionVersion",
+          submitted_at as "submittedAt"
+        from public.questionnaire_submissions where consultation_id = ${consultationId}::uuid`;
+      return row ? toSubmission(row) : null;
+    },
+    async insertSubmission(input) {
+      // 원답(answers)은 쓰기만 하고 돌려받지 않습니다(서버 역할은 원답 열을 읽을 수 없음, T08에서 직원 조회를 엶).
+      const [row] = await tx<SubmissionRow[]>`
+        insert into public.questionnaire_submissions (id, organization_id, consultation_id, link_id, definition_version, submission_key, answers)
+        values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.consultationId}::uuid, ${input.linkId}::uuid, ${input.definitionVersion},
+          ${input.submissionKey}::uuid, ${tx.json(input.answers as postgres.JSONValue)})
+        returning id::text as "id", link_id::text as "linkId", submission_key::text as "submissionKey", definition_version as "definitionVersion",
+          submitted_at as "submittedAt"`;
+      return toSubmission(row);
+    },
+    async markLinkSubmitted(linkId) {
+      const [row] = await tx<{ submittedAt: Date }[]>`
+        update public.questionnaire_links set submitted_at = now() where id = ${linkId}::uuid and revoked_at is null and submitted_at is null
+        returning submitted_at as "submittedAt"`;
+      if (!row) throw new Error("질문지 링크 제출 기록 실패");
+      return row.submittedAt.toISOString();
+    },
+    async readPatientConcernTypes(organizationId, consultationId) {
+      const rows = await tx<{ concernType: ConsultationView["patientSelected"][number] }[]>`
+        select concern_type as "concernType" from public.consultation_concern_types
+        where organization_id = ${organizationId}::uuid and consultation_id = ${consultationId}::uuid and source = 'PATIENT_SELECTED'
+        order by concern_type`;
+      return rows.map((row) => row.concernType);
+    },
+    async insertPatientConcernTypes(organizationId, consultationId, concernTypes) {
+      for (const concernType of concernTypes) {
+        await tx`
+          insert into public.consultation_concern_types (organization_id, consultation_id, source, concern_type)
+          values (${organizationId}::uuid, ${consultationId}::uuid, 'PATIENT_SELECTED', ${concernType})`;
+      }
+    },
+    async appendSubmissionAudit(entry) {
+      await tx`
+        insert into public.audit_logs (organization_id, actor_type, action, entity_type, entity_id, metadata, request_id)
+        values (${entry.organizationId}::uuid, 'QUESTIONNAIRE_LINK', 'QUESTIONNAIRE_SUBMITTED', 'QUESTIONNAIRE_SUBMISSION', ${entry.submissionId}::uuid,
+          ${tx.json(entry.metadata)}, ${entry.requestId.slice(0, 100)})`;
+    },
+  });
+
+  return {
+    async findLinkByTokenHash(tokenHash) {
+      const [row] = await withApiRole(sql, (tx) => tx<PublicLinkRow[]>`select ${linkColumns(tx)} ${linkFrom(tx)} where l.token_hash = ${tokenHash}`);
+      return row ? toPublicLink(row) : null;
+    },
+    async transaction(work) {
       return withApiRole(sql, (tx) => work(transactionFor(tx)));
     },
   };

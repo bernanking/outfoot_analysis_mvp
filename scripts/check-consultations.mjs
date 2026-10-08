@@ -28,7 +28,7 @@ const syntheticPhone = () => `010-0000-${String(randomBytes(2).readUInt16BE(0) %
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 /**
- * 이번 실행이 만든 임시 기관의 행만 지웁니다(감사 기록 → 링크 → 상담 유형 → 상담 → 환자 → 직원 → 기관 → 인증 사용자).
+ * 이번 실행이 만든 임시 기관의 행만 지웁니다(감사 기록 → 질문지 제출(T07) → 링크 → 상담 유형 → 상담 → 환자 → 직원 → 기관 → 인증 사용자).
  * temp: { orgIds: string[], authUserIds: string[] }. 실패는 failures에 담아 돌려주고 숨기지 않습니다.
  */
 export async function cleanupConsultationTemp(temp, { sql, admin }) {
@@ -41,6 +41,8 @@ export async function cleanupConsultationTemp(temp, { sql, admin }) {
     } catch { failures.push("임시 기관 직원의 인증 사용자 ID 조회 실패"); }
     for (const [label, run] of [
       ["임시 감사 기록 삭제 실패", () => sql`delete from public.audit_logs where organization_id = any(${temp.orgIds}::uuid[])`],
+      // 질문지 제출(T07)은 링크·상담을 참조하므로 먼저 지웁니다(서버 역할은 삭제 권한이 없고, 검사 정리는 소유자 연결로 함).
+      ["임시 질문지 제출 삭제 실패", () => sql`delete from public.questionnaire_submissions where organization_id = any(${temp.orgIds}::uuid[])`],
       ["임시 질문지 링크 삭제 실패", () => sql`delete from public.questionnaire_links where organization_id = any(${temp.orgIds}::uuid[])`],
       ["임시 상담 유형 삭제 실패", () => sql`delete from public.consultation_concern_types where organization_id = any(${temp.orgIds}::uuid[])`],
       ["임시 상담 삭제 실패", () => sql`delete from public.consultations where organization_id = any(${temp.orgIds}::uuid[])`],
