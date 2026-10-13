@@ -186,11 +186,13 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 | GET /consultations/:id/media | 같은 기관 현재 직원. 공개 사진은 제출 연결 뒤에만 표시, 직원 파일/좌우 슬롯·수정 가능 여부 |
 | POST /consultations/:id/media/upload-request | 관리자/현재 담당자. requestKey·mediaType·laterality·toeNumber·sizeBytes·mimeType·checksum·replaceAssetId. 경로/파일명/기관 입력 거부 |
 | POST /consultations/:id/media/complete | mediaId. 실제 바이트 검증·final 저장 후 현재 권한 재확인·READY/교체/감사 |
-| GET /media/:id/download | 같은 기관 권한 확인 후 짧은 서명URL. 만료URL을DB에저장하지 않음 |
+| GET /media/:id/download | 같은 기관의 현재 사용 중 직원(담당 외 포함, D30). 조회 가능한 READY 파일에만 짧은 서명 URL 발급, 만료 URL은 DB에 저장하지 않음 |
 | DELETE /media/:id | version 확인 후 논리제거, 원본 객체 보존. 제출 사진은 불가 |
 | PATCH /media/:id/assessment | 품질·사유·version, 서버 기록자/시각으로 새 개정 |
 | PUT /consultations/:id/media/slots/:side | 좌우별 파일 없음/촬영 불가·사유·version. 파일이 있으면 먼저 명시적 제거 필요 |
 | POST /public/questionnaire/media/list·upload-request·complete·download·remove | 직원 인증 미사용, 매 요청 본문 token으로 OPEN 링크 확인. 그 링크의 사진만. FOOTPRINT 금지, 환자/상담 정보·직원 사진 비공개 |
+
+직원 조회/변경 권한은 D30 A안으로 확정했고 나머지 P46~P48 세부사항은 제안입니다. 역할 강등·담당 변경으로 변경 권한을 잃어도 같은 기관 활성 직원의 원본 조회는 유지합니다. 종결 상담은 조회 전용, 삭제 상담은404, 직원/기관 비활성은 새 URL 발급 거부입니다. 공개 링크 범위·미제출 공개 사진 비공개·제출 원본 보호는 그대로입니다.
 
 공개 제출에 mediaIds(중복 없는 최대4개)를 추가합니다. 발톱 분기만 허용하고 같은 링크의 READY 사진만 원답과 원자적으로 연결합니다. 같은 제출 키 재전송은 이전 결과를 반환하며 첨부/원답을 다시 쓰지 않습니다. 입력 오류·파일 검증 실패(400 MEDIA_INVALID_FILE), 개수 상한(MEDIA_LIMIT_REACHED), 예약 만료(MEDIA_UPLOAD_EXPIRED), 링크 만료/폐기/제출·상태409, 권한403, 타기관/미노출대상404를 구분합니다. no-store 응답이며 rawStorage오류/토큰/서명URL은 로그detail에 넣지 않습니다. 서명 뒤 권한을 재확인하지만 최종 확인과 네트워크 전달은 원자적이지 않으며 이미 전달된 URL은 TTL까지 유효합니다(P48).
 
