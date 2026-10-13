@@ -2,7 +2,7 @@
 // 구현체는 실행환경 진입점(현재 supabase/functions/*)에 두고, 해당 기능 작업 때 필요한 것만 만듭니다.
 // AWS 이전 시 같은 타입으로 RDS·S3·Node 구현을 붙입니다(docs/19_PLATFORM_MIGRATION.md).
 import type {
-  AccountStatus, ConcernType, ConsultationStatus, FinalDecision, PatientSex, QuestionnaireLinkRevokeReason, StaffRole,
+  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, FinalDecision, PatientSex, QuestionnaireLinkRevokeReason, StaffRole,
 } from "@outfoot/contracts";
 
 /**
@@ -80,7 +80,7 @@ export interface AccountRecord {
 export type AuditAction =
   | "USER_CREATED" | "USER_DEACTIVATED" | "USER_REACTIVATED" | "USER_ROLE_CHANGED" | "USER_PASSWORD_RESET" | "USER_PROVISIONING_CANCELLED"
   | "PATIENT_CREATED" | "PATIENT_UPDATED"
-  | "CONSULTATION_CREATED" | "CONSULTATION_REASSIGNED" | "QUESTIONNAIRE_LINK_ISSUED" | "QUESTIONNAIRE_LINK_REVOKED";
+  | "VISIT_SAVED" | "CONSULTATION_CREATED" | "CONSULTATION_REASSIGNED" | "QUESTIONNAIRE_LINK_ISSUED" | "QUESTIONNAIRE_LINK_REVOKED";
 
 /**
  * 감사 기록 한 건. metadata는 바뀐 값의 요약(환자는 바뀐 항목 이름만, 상담·링크는 ID·회차·상태·사유)을 담고
@@ -181,6 +181,8 @@ export interface PatientSearchFilter {
 }
 
 export interface PatientConsultationRecord {
+  safetyFlagCount?: number | null;
+  unreviewedSafetyFlagCount?: number | null;
   id: string;
   sequence: number;
   status: ConsultationStatus;
@@ -259,6 +261,8 @@ export interface QuestionnaireLinkRecord {
 
 /** 화면에 보여 줄 상담(환자·담당자·유형·최근 링크 포함). 환자 전화번호는 암호문만 담고 마스킹은 api-core가 합니다. */
 export interface ConsultationView extends ConsultationRecord {
+  safetyFlagCount?: number | null;
+  unreviewedSafetyFlagCount?: number | null;
   patientName: string;
   patientPhoneEncrypted: Uint8Array | null;
   practitionerName: string;
@@ -277,6 +281,8 @@ export interface ConsultationListRow extends ConsultationView {
 
 /** 상담 목록 조건. 기관은 요청자의 업무 DB 기관이며 환자 이름(부분 일치) 또는 전화번호 조회 해시(완전 일치) 중 하나만 씁니다. */
 export interface ConsultationSearchFilter {
+  concernType?: ConcernType;
+  safety?: "NONE" | "UNREVIEWED" | "REVIEWED" | "UNAVAILABLE";
   organizationId: string;
   patientName?: string;
   phoneLookupHash?: string;
@@ -429,4 +435,14 @@ export interface StoredObjectRef {
 /** 비공개 파일 접근. 호출 전에 업무 권한 검사를 끝내야 하며, 발급한 URL은 짧게 만료되고 DB에 저장하지 않습니다. 아직 구현 없음(T09). */
 export interface ObjectStorage {
   createReadUrl(ref: StoredObjectRef, expiresInSeconds: number): Promise<{ url: string; expiresAt: string }>;
+}
+
+/** T08: 모든 조회·저장을 서버 역할의 한 트랜잭션 안에서 처리합니다. */
+export interface VisitTransaction extends Pick<ConsultationTransaction, "lockStaff" | "lockConsultation" | "updateConsultation" | "view" | "appendAudit"> {
+  readSubmission(organizationId: string, consultationId: string): Promise<ConsultationSubmission | null>;
+  readVisit(organizationId: string, consultationId: string): Promise<VisitRecord | null>;
+  insertVisit(input: { organizationId: string; consultationId: string; submissionId: string; definitionVersion: string; version: number; recordedBy: string; payload: VisitPayload }): Promise<VisitRecord>;
+}
+export interface VisitStore {
+  transaction<T>(work: (tx: VisitTransaction) => Promise<T>): Promise<T>;
 }

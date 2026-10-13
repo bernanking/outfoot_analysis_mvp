@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PrimeVue from "primevue/config";
 import { createMemoryHistory, RouterView } from "vue-router";
-import type { MeResponse } from "@outfoot/contracts";
+import type { ConsultationSearchResponse, MeResponse } from "@outfoot/contracts";
 import { createAppRouter, installSessionRedirect } from "../../router";
 import { useConsultationListStore } from "../../stores/consultationList";
 import { fakeApiEpoch, fakeStaff, installFakePatientApi } from "../../test/patientApi";
@@ -58,6 +58,19 @@ const loseFirstCreateResponse = (patientId: string) => (fake: FakeApi) => {
 const createBodies = (api: FakeApi) => api.consultationRequests().filter((item) => item.method === "POST" && item.path.endsWith("/consultations")).map((item) => item.body as Record<string, unknown>);
 const rows = (wrapper: Wrapper) => wrapper.findAll("tbody tr");
 
+/** 합성 서버가 주의 건수를 갖도록 지정합니다. 실제 출처·개수 판단은 서버 검사 범위입니다. */
+const withSafetyCounts = (api: FakeApi): void => {
+  const counts: Record<string, [number | null, number | null]> = {
+    "00000000-0000-4000-8000-000000000101": [null, null], "00000000-0000-4000-8000-000000000102": [2, 1],
+    "00000000-0000-4000-8000-000000000201": [0, 0], "00000000-0000-4000-8000-000000000104": [1, 0],
+    "00000000-0000-4000-8000-000000000304": [0, 0], "00000000-0000-4000-8000-000000000404": [3, 2],
+  };
+  for (const patient of api.state.patients) for (const round of patient.consultations) {
+    [round.safetyFlagCount, round.unreviewedSafetyFlagCount] = counts[round.id] ?? [null, null];
+  }
+};
+const lastSearch = (api: FakeApi) => api.consultationRequests().filter(item => item.path === "/consultations/search").at(-1)!;
+
 describe("상담 목록(S02): 실제 API 연결", () => {
   it("lists the organization's consultations with server permissions, link state and intake links, and labels the screen as connected", async () => {
     const { wrapper, api } = await openApp("/consultations");
@@ -72,9 +85,10 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     expect(first).toContain("시술자 김수정 가능");
     const lees = rows(wrapper).filter((row) => row.text().includes("시술자 이"));
     expect(lees.every((row) => row.text().includes("조회 전용"))).toBe(true);
-    expect(rows(wrapper)[0].findAll("a").map((link) => link.attributes("href"))).toEqual([`/patients/${ids.a1}`, `/consultations/${ids.c101}/intake`]);
-    // 상담 작업(합성 시안)으로 가는 링크를 두지 않음
-    expect(wrapper.get("#main-content").find('a[href$="/questionnaire"], a[href$="/visit"], a[href$="/result"]').exists()).toBe(false);
+    expect(rows(wrapper)[0].findAll("a").map((link) => link.attributes("href"))).toEqual([`/patients/${ids.a1}`, `/consultations/${ids.c101}/questionnaire`, `/consultations/${ids.c101}/intake`]);
+    // 실제 원답·방문 작업으로 연결하고 분석 결과 링크는 아직 두지 않음
+    expect(wrapper.get("#main-content").find('a[href$="/questionnaire"]').exists()).toBe(true);
+    expect(wrapper.get("#main-content").find('a[href$="/result"]').exists()).toBe(false);
   });
 
   it("filters by status and assignee immediately, searches by name or full phone in the body only, and keeps conditions in memory", async () => {
@@ -91,13 +105,72 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     await flushPromises();
     expect(wrapper.get(".empty-panel").text()).toContain("조건에 맞는 상담이 없습니다");
     const last = api.consultationRequests().filter((item) => item.path === "/consultations/search").at(-1)!;
-    expect(last.body).toEqual({ query: "010-0000-1201", status: "CLOSED", assignee: "MINE" });
+    expect(last.body).toEqual({ query: "010-0000-1201", status: "CLOSED", assignee: "MINE", concernType: "ALL", safety: "ALL" });
     expect(last.url).not.toContain("1201");
     expect(router.currentRoute.value.fullPath).toBe("/consultations");
     expect(useConsultationListStore(pinia)).toMatchObject({ query: "010-0000-1201", status: "CLOSED", assignee: "MINE" });
     await button(wrapper, "조건 전체 초기화")!.trigger("click");
     await flushPromises();
     expect(rows(wrapper)).toHaveLength(6);
+  });
+
+  it("posts concern and safety choices immediately with server count semantics and resets all choices", async () => {
+    const { wrapper, api, router, pinia } = await openApp("/consultations", {}, withSafetyCounts);
+    await wrapper.get("#consultation-concern-filter").setValue("NAIL"); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ concernType: "NAIL", safety: "ALL" }); expect(rows(wrapper)).toHaveLength(3);
+    expect(rows(wrapper)[0]!.text()).toContain("시술자 확인 발톱 + 통증·인솔");
+    for (const [safety, text] of [["NONE", "주의신호 0 · 미확인 0"], ["UNREVIEWED", "주의신호 3 · 미확인 2"], ["REVIEWED", "주의신호 1 · 미확인 0"]]) {
+      await wrapper.get("#consultation-safety-filter").setValue(safety); await flushPromises();
+      expect(lastSearch(api).body).toMatchObject({ concernType: "NAIL", safety }); expect(rows(wrapper)).toHaveLength(1); expect(rows(wrapper)[0]!.text()).toContain(text);
+    }
+    await wrapper.get("#consultation-concern-filter").setValue("ALL"); await flushPromises();
+    await wrapper.get("#consultation-safety-filter").setValue("UNAVAILABLE"); await flushPromises();
+    expect(rows(wrapper)).toHaveLength(1); expect(rows(wrapper)[0]!.text()).toContain("주의신호 미확인");
+    expect(router.currentRoute.value.fullPath).toBe("/consultations"); expect(lastSearch(api).url).not.toContain("UNAVAILABLE");
+    expect(useConsultationListStore(pinia)).toMatchObject({ concernType: "ALL", safety: "UNAVAILABLE" });
+    await button(wrapper, "조건 전체 초기화")!.trigger("click"); await flushPromises();
+    expect(lastSearch(api).body).toEqual({ query: "", status: "ALL", assignee: "ALL", concernType: "ALL", safety: "ALL" }); expect(rows(wrapper)).toHaveLength(6);
+  });
+
+  it("renders the server's page without filtering it again in the browser", async () => {
+    let originalPage: ConsultationSearchResponse;
+    const { wrapper, api } = await openApp("/consultations", {}, fake => {
+      withSafetyCounts(fake); const original = fake.fetcher.getMockImplementation()!;
+      fake.fetcher.mockImplementation(async (input, init) => {
+        const response = await original(input, init);
+        if (String(input).endsWith("/consultations/search")) originalPage = (await response.clone().json()).data;
+        return response;
+      });
+    });
+    api.failNext("POST", "/consultations/search", { status: 200, data: originalPage! });
+    await wrapper.get("#consultation-safety-filter").setValue("NONE"); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ safety: "NONE" });
+    expect(rows(wrapper)).toHaveLength(6); // 응답은 일부러 모든 행: 화면은 서버 판단을 임의로 덮지 않습니다.
+  });
+
+  it("keeps concern and safety in every cursor request and ignores a late page after filter changes", async () => {
+    const { wrapper, api } = await openApp("/consultations", { pageSize: 1 }, withSafetyCounts);
+    await wrapper.get("#consultation-concern-filter").setValue("NAIL"); await flushPromises();
+    await button(wrapper, "더 보기")!.trigger("click"); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ concernType: "NAIL", safety: "ALL", cursor: "idx:1" }); expect(rows(wrapper)).toHaveLength(2);
+    api.holdNext("POST", "/consultations/search"); await button(wrapper, "더 보기")!.trigger("click"); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ concernType: "NAIL", safety: "ALL", cursor: "idx:2" });
+    await wrapper.get("#consultation-concern-filter").setValue("PAIN_INSOLE"); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ concernType: "PAIN_INSOLE", safety: "ALL" }); expect(lastSearch(api).body).not.toHaveProperty("cursor");
+    api.release("POST", "/consultations/search"); await flushPromises();
+    expect(rows(wrapper)).toHaveLength(1); expect(rows(wrapper)[0]!.text()).toContain("합성 환자 나");
+    await wrapper.get("#consultation-safety-filter").setValue("NONE"); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ concernType: "PAIN_INSOLE", safety: "NONE" }); expect(rows(wrapper)).toHaveLength(1); expect(rows(wrapper)[0]!.text()).toContain("2회 · 통증·인솔");
+  });
+
+  it("restores filter choices from session memory and clears them when signing out", async () => {
+    const { wrapper, api, router, pinia } = await openApp("/consultations", {}, withSafetyCounts);
+    await wrapper.get("#consultation-concern-filter").setValue("NAIL"); await flushPromises();
+    await wrapper.get("#consultation-safety-filter").setValue("UNREVIEWED"); await flushPromises();
+    await router.push("/patients"); await flushPromises(); await router.push("/consultations"); await flushPromises();
+    expect((wrapper.get("#consultation-concern-filter").element as HTMLSelectElement).value).toBe("NAIL"); expect((wrapper.get("#consultation-safety-filter").element as HTMLSelectElement).value).toBe("UNREVIEWED");
+    expect(lastSearch(api).body).toMatchObject({ concernType: "NAIL", safety: "UNREVIEWED" });
+    await router.push("/logout"); await flushPromises(); expect(useConsultationListStore(pinia)).toMatchObject({ concernType: "ALL", safety: "ALL", query: "", status: "ALL", assignee: "ALL" });
   });
 
   it("keeps the list and explains when only the last four digits are searched, and retries a failed load", async () => {

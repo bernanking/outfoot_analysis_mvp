@@ -178,3 +178,12 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 ## 개인정보
 
 전화번호는 표시용 암호문과 중복검색용 정규화 해시를 분리하는 방식을 제안합니다(T05에서 P31로 구현, 위 "환자 데이터"). AI 요청에는 이름·전화·고객번호·생년 등 직접 식별정보를 넣지 않습니다. 이미지 저장 키에 환자 이름을 사용하지 않습니다.
+
+## 방문 상담·원답 직원 조회 (T08, 2026-10-08)
+
+- `visit_records`: 기관·상담·제출 ID·제출 정의 버전, 개정 version(상담별 1부터 연속), completion_state, confirmed_types, fields, additional_answers, confirmations, recorded_by, created_at. 저장마다 INSERT이며 기존 개정 UPDATE를 트리거로 거부합니다. outfoot_api는 필요한 열 SELECT·INSERT만 가능하고 UPDATE·DELETE는 불가합니다(소유자의 이번 합성 검사 정리는 가능). 원답·PATIENT_SELECTED에는 쓰지 않습니다. 확인 유형의 현재 표시값은 최신 방문 개정 우선, 없으면 기존 시술자 확인 유형 행을 사용합니다.
+- confirmations는 문항 ID별 상태·확인값·정정 사유·메모와 문항별 confirmedBy/confirmedAt를 보관합니다. 새·변경된 확인만 서버의 직원/DB 시각으로 기록하고 동일 확인은 이전 시각·확인자를 유지합니다. 클라이언트가 확인자·시각을 보내면 계약에서 거부합니다. 개정 전체 저장자와 개별 확인자는 구분합니다.
+- 잠금: 현재 직원 공유 → 상담 배타 → 기존 제출·최신 방문 조회 → 새 개정 추가 → 상담 version 증가(처음만 QUESTIONNAIRE→IN_VISIT) → 감사, 한 트랜잭션. API가 역할·상태·기관·담당자·입력·version을 검사하고 DB는 기관/제출 연결·기록자 활성/담당 권한·허용 단계·연속 개정·환자 원선택 포함을 추가 검사합니다. 문항 의미·분기·필수 검증은 공유 정의를 사용하는 API 책임이고 DB JSON 객체 제약과 구분합니다.
+- 직원 원답 조회를 위해 기존 `questionnaire_submissions.answers` SELECT 열 하나를 추가했습니다. 공개 질문지 처리기는 기존 답변을 SELECT·응답하지 않습니다. 브라우저 Data API 역할은 신규 테이블·함수도 차단합니다. 상담 종결·분석검토·결론 변경은 계속 차단합니다.
+- 마이그레이션: `20261008120000_t08_visit_records.sql`, `20261008130000_t08_review_audit.sql`. 첫 로컬 적용 뒤 pgTAP에서 기존 PATIENT_UPDATED의 필드-ID `fields` 감사와 제약 충돌을 찾아 보완했습니다. 초기 파일은 빈 DB 적용에서도 기존 감사가 허용되도록 정정했고 후속 파일은 이미 적용한 로컬 DB를 같은 최종 제약으로 맞춥니다(초기화·기존 행 변경 없음). VISIT_SAVED는 revision·completionState·fieldIds만 허용합니다.
+- 기관 비활성화 직렬화 경계는 T05/T06과 같습니다. 기관 상태 확인을 통과한 진행 중 요청들은 반영될 수 있고 다음 요청은 거부합니다(T18B 운영 결정). 목록의 유형·주의 조건은 SQL에서 커서·LIMIT 전에 적용합니다. 주의 건수는 미제출·미지원 정의에서 null이며 0과 다릅니다.

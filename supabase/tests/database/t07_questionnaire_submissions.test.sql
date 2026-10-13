@@ -28,8 +28,8 @@ select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.questionnaire_submissions'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.questionnaire_submissions'::regclass, a.attnum, 'SELECT')),
-  array['consultation_id', 'created_at', 'definition_version', 'id', 'link_id', 'organization_id', 'submission_key', 'submitted_at'],
-  'questionnaire_submissions 조회 열: 원답(answers) 제외(T08에서 직원 조회를 엶)');
+  array['answers', 'consultation_id', 'created_at', 'definition_version', 'id', 'link_id', 'organization_id', 'submission_key', 'submitted_at'],
+  'questionnaire_submissions 조회 열: T08 직원 조회용 원답(answers) 포함');
 select ok(not has_any_column_privilege('outfoot_api', 'public.questionnaire_submissions', 'UPDATE') and not has_table_privilege('outfoot_api', 'public.questionnaire_submissions', 'DELETE'),
   '서버 역할은 제출 수정·삭제 불가');
 select is(
@@ -88,7 +88,7 @@ select lives_ok($$insert into public.questionnaire_submissions (id, organization
   '서버 역할: 열린 링크로 제출 저장');
 with changed as (update public.questionnaire_links set submitted_at = now() where id = '00000000-0000-4000-8000-0000000007d1' and submitted_at is null returning 1)
 select is((select count(*)::int from changed), 1, '서버 역할: 제출 행이 있으면 링크 제출 시각 기록 1행');
-select throws_ok($$select answers from public.questionnaire_submissions limit 1$$, '42501', null, '서버 역할: 원답 열 조회 거부');
+select is((select answers ->> 'C02' from public.questionnaire_submissions where id = '00000000-0000-4000-8000-0000000007e1'), '합성', '서버 역할: T08 직원 조회용 원답 열 조회');
 select is((select submission_key::text from public.questionnaire_submissions where id = '00000000-0000-4000-8000-0000000007e1'), '00000000-0000-4000-9000-000000000701', '서버 역할: 제출 키 조회(재전송 판정)');
 select throws_ok($$update public.questionnaire_submissions set definition_version = 'v2' where id = '00000000-0000-4000-8000-0000000007e1'$$, '42501', null, '서버 역할: 제출 수정 거부(권한 없음)');
 select throws_ok($$delete from public.questionnaire_submissions$$, '42501', null, '서버 역할: 제출 삭제 거부');

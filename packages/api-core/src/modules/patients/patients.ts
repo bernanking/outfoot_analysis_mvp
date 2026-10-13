@@ -237,7 +237,9 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
           id: row.id, sequence: row.sequence, status: row.status, finalDecision: row.finalDecision, createdAt: row.createdAt,
           practitioner: { id: row.practitionerId, displayName: row.practitionerName },
           concernTypes: { patientSelected: row.patientSelected, practitionerConfirmed: row.practitionerConfirmed },
-          canEdit: canEditConsultation(principal, row.practitionerId),
+          canEdit: canEditConsultation(principal, row.practitionerId, row.status),
+          safetyFlagCount: row.safetyFlagCount ?? null,
+          unreviewedSafetyFlagCount: row.unreviewedSafetyFlagCount ?? null,
         })),
         nextSequence: result.nextSequence,
       };

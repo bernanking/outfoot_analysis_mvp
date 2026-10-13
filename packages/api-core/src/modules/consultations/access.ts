@@ -4,9 +4,9 @@ import type { QuestionnaireLinkRecord } from "../../ports.ts";
 // 상담 권한 판단(T06, docs/03 권한표, 구현 제안 P38). 화면 표시(permissions·canEdit)와 쓰기 트랜잭션의 재확인이 같은 함수를 씁니다.
 // 입력은 업무 DB 현재 값(요청자 역할·ID, 상담 담당자)이며 JWT 역할 클레임이나 본문 값이 아닙니다.
 
-/** 상담 입력 수정: 관리자 또는 담당 시술자(docs/03 "상담 입력 수정: 담당자만 / 관리자 허용"). */
-export function canEditConsultation(actor: { appUserId: string; role: StaffRole }, practitionerId: string): boolean {
-  return actor.role === "ADMIN" || actor.appUserId === practitionerId;
+/** 상담 입력 수정: 종결 전 관리자 또는 담당 시술자(docs/03). 종결본 개정은 별도 T15 범위입니다. */
+export function canEditConsultation(actor: { appUserId: string; role: StaffRole }, practitionerId: string, status?: ConsultationStatus): boolean {
+  return status !== "FINALIZED" && (actor.role === "ADMIN" || actor.appUserId === practitionerId);
 }
 
 /**

@@ -27,3 +27,7 @@ export type {
 export {
   createPublicQuestionnaireService, publicQuestionnaireStateOf, type PublicQuestionnaireService, type PublicQuestionnaireServiceDeps,
 } from "./modules/questionnaires/publicQuestionnaire.ts";
+
+export type { VisitStore, VisitTransaction } from "./ports.ts";
+
+export { createVisitService, type VisitService, type VisitServiceDeps } from "./modules/visits/visits.ts";

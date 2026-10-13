@@ -5,7 +5,7 @@ import {
 } from "@outfoot/contracts";
 import { RouteError } from "../../errors.ts";
 import type {
-  AuditEntry, ConsultationListRow, ConsultationRecord, ConsultationStore, ConsultationTransaction, ConsultationView, QuestionnaireLinkRecord, StaffPrincipal,
+  AuditEntry, ConsultationListRow, ConsultationRecord, ConsultationSearchFilter, ConsultationStore, ConsultationTransaction, ConsultationView, QuestionnaireLinkRecord, StaffPrincipal,
 } from "../../ports.ts";
 import { createWebCryptoPhoneProtector } from "../patients/phoneProtection.ts";
 import { createConsultationService } from "./consultations.ts";
@@ -76,9 +76,10 @@ async function setup() {
       latestLink: links[0] ? toLink(links[0]) : null,
     };
   };
-  const calls = { transactions: 0, generated: [] as string[], locks: [] as string[] };
+  const calls = { transactions: 0, generated: [] as string[], locks: [] as string[], searches: [] as ConsultationSearchFilter[] };
   const store: ConsultationStore = {
     async search(filter) {
+      calls.searches.push(structuredClone(filter));
       return state.consultations.filter((row) => row.organizationId === filter.organizationId && !row.deleted)
         .filter((row) => filter.patientName === undefined || state.patients.find((item) => item.id === row.patientId)!.name.includes(filter.patientName))
         .filter((row) => !filter.status || (filter.status === "OPEN" ? row.status !== "FINALIZED" : filter.status === "CLOSED" ? row.status === "FINALIZED" : row.status === filter.status))
@@ -365,6 +366,35 @@ describe("상담 조회·권한 표시", () => {
     const { service } = await setup();
     expect((await service.listAssignees(kim)).assignees.map((item) => item.displayName)).toEqual(["시술자 김", "시술자 이"]);
   });
+
+  it("passes type and caution filters to the institution-scoped database query before pagination", async () => {
+    const { service, calls } = await setup();
+    await createFor(service, kim, {});
+    await createFor(service, park, { practitionerId: ids.lee, requestKey: key(2) }, ids.patient2);
+    for (const concernType of ["NAIL", "PAIN_INSOLE"] as const) {
+      for (const safety of ["NONE", "UNREVIEWED", "REVIEWED", "UNAVAILABLE"] as const) {
+        await service.search(kim, { concernType, safety, limit: 1, status: "OPEN", assignee: "MINE" });
+        // 필터 판정은 DB가 limit/cursor 전에 합니다. 이 메모리 저장소는 전달되는 조건 자체만 검사합니다.
+        expect(calls.searches.at(-1)).toMatchObject({ organizationId: orgA, concernType, safety, limit: 2, status: "OPEN", practitionerId: ids.kim });
+      }
+    }
+    const first = (await service.search(kim, { concernType: "NAIL", safety: "NONE", limit: 1 })).data;
+    await service.search(kim, { concernType: "NAIL", safety: "NONE", limit: 1, cursor: first.nextCursor });
+    expect(calls.searches.at(-1)).toMatchObject({ organizationId: orgA, concernType: "NAIL", safety: "NONE", limit: 2, after: { id: first.consultations[0].id } });
+    await service.search(otherOrgStaff, { concernType: "ALL", safety: "ALL" });
+    expect(calls.searches.at(-1)).toMatchObject({ organizationId: orgB });
+    expect(calls.searches.at(-1)).not.toHaveProperty("concernType");
+    expect(calls.searches.at(-1)).not.toHaveProperty("safety");
+  });
+
+  it("rejects unsupported type/safety filter values before querying the store", async () => {
+    const { service, calls } = await setup();
+    const invalidType = await expectRouteError(service.search(kim, { concernType: "BOTH" }), 400, "VALIDATION_ERROR");
+    const invalidSafety = await expectRouteError(service.search(kim, { safety: "NORMAL" }), 400, "VALIDATION_ERROR");
+    expect(invalidType.fieldErrors).toEqual({ concernType: "상담 유형 조건을 확인해 주세요." });
+    expect(invalidSafety.fieldErrors).toEqual({ safety: "주의 확인 상태 조건을 확인해 주세요." });
+    expect(calls.searches).toEqual([]);
+  });
 });
 
 describe("담당자 변경(관리자, P38)", () => {
@@ -389,6 +419,10 @@ describe("담당자 변경(관리자, P38)", () => {
     state.staff.find((item) => item.id === ids.park)!.role = "ADMIN";
     state.consultations[0].status = "FINALIZED" satisfies ConsultationStatus;
     await expectRouteError(service.update(park, created.id, { version: 1, practitionerId: ids.lee }, "r"), 409, "INVALID_STATE");
+    for (const caller of [kim, park]) {
+      expect((await service.get(caller, created.id)).data.consultation.permissions).toEqual({ canEdit: false, canManageLink: false, canReassign: false });
+      expect((await service.search(caller, {})).data.consultations[0].canEdit).toBe(false);
+    }
   });
 
   it("keeps a deactivated assignee's consultation as is (no automatic reassignment) and shows the assignee status", async () => {

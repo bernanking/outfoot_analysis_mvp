@@ -1,25 +1,32 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { RouterLink } from "vue-router";
-import { consultationStatusSchema, type ConsultationAssigneesResponse, type ConsultationListItem, type ConsultationSearchResponse, type ConsultationStatusFilter } from "@outfoot/contracts";
+import { consultationStatusSchema, type ConsultationAssigneesResponse, type ConsultationListItem, type ConsultationSearchResponse, type ConsultationSearchRequest, type ConsultationStatusFilter } from "@outfoot/contracts";
 import UiBreadcrumb from "../ui/UiBreadcrumb.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import { consultationStatusLabel, consultationStatusTone, formatDate, phoneText } from "../patients/patientFormat";
-import { consultationErrorText, consultationTypeText, linkBadge, practitionerText, sessionEnded } from "./consultationFormat";
+import { consultationErrorText, consultationTypeText, linkBadge, practitionerText, safetySummary, sessionEnded } from "./consultationFormat";
 import { ApiError } from "../../services/http";
 import { listAssignees, searchConsultations } from "../../services/consultations";
 import { useConsultationListStore } from "../../stores/consultationList";
 
 // 상담 목록(S02, T06 실제 API 연결). 같은 기관 상담만 서버가 돌려주고, 수정 가능 여부(canEdit)도 서버가 업무 DB로 판단한 값입니다.
 // 검색어는 URL에 넣지 않고(환자 이름·전화번호가 주소·방문 기록에 남지 않게) 이 탭의 메모리에만 기억합니다. 검색어는 버튼·Enter로, 진행 상태·담당자는 고르면 바로 보냅니다.
-// 상담 유형·주의신호 조건은 질문지 제출(T07)·방문 상담(T08) 연결 뒤에 둡니다.
+// 유형·주의신호(T08)도 서버에 조건으로 전달합니다. 현재 페이지 결과를 웹에서 다시 거르지 않습니다.
 
 const store = useConsultationListStore();
 const input = ref(store.query);
 const status = ref<ConsultationStatusFilter>(store.status);
 const assignee = ref(store.assignee);
-const applied = ref({ query: store.query, status: store.status, assignee: store.assignee });
+const concernType = ref(store.concernType);
+const safety = ref(store.safety);
+type Filters = { query: string; status: ConsultationStatusFilter; assignee: string; concernType: NonNullable<ConsultationSearchRequest["concernType"]>; safety: NonNullable<ConsultationSearchRequest["safety"]> };
+const applied = ref<Filters>({ query: store.query, status: store.status, assignee: store.assignee, concernType: store.concernType, safety: store.safety });
+const safetyOptions: Array<{ value: Filters["safety"]; label: string }> = [
+  { value: "ALL", label: "전체" }, { value: "NONE", label: "해당 없음" }, { value: "UNREVIEWED", label: "미확인 있음" },
+  { value: "REVIEWED", label: "모두 확인" }, { value: "UNAVAILABLE", label: "판정 불가" },
+];
 const items = ref<ConsultationListItem[]>([]);
 const mode = ref<ConsultationSearchResponse["mode"]>("ALL");
 const nextCursor = ref<string | null>(null);
@@ -39,19 +46,19 @@ const statusOptions: Array<{ value: ConsultationStatusFilter; label: string }> =
 ];
 
 /** 조건으로 목록을 처음부터 다시 받습니다. 늦게 도착한 이전 요청의 결과는 버립니다. */
-async function run(next: { query: string; status: ConsultationStatusFilter; assignee: string }): Promise<void> {
+async function run(next: Filters): Promise<void> {
   const current = ++sequence;
   state.value = "loading";
   queryError.value = "";
   moreError.value = "";
   try {
-    const result = await searchConsultations({ query: next.query, status: next.status, assignee: next.assignee });
+    const result = await searchConsultations({ ...next });
     if (disposed || current !== sequence) return;
     items.value = result.consultations;
     mode.value = result.mode;
     nextCursor.value = result.nextCursor;
     applied.value = { ...next };
-    Object.assign(store, { query: next.query, status: next.status, assignee: next.assignee });
+    Object.assign(store, next);
     state.value = "ready";
   } catch (error) {
     if (disposed || current !== sequence || sessionEnded(error)) return;
@@ -84,15 +91,18 @@ async function loadMore(): Promise<void> {
   }
 }
 
-const submit = () => run({ query: input.value.trim(), status: status.value, assignee: assignee.value });
-const changeFilter = () => run({ query: applied.value.query, status: status.value, assignee: assignee.value });
+const selectedFilters = () => ({ status: status.value, assignee: assignee.value, concernType: concernType.value, safety: safety.value });
+const submit = () => run({ query: input.value.trim(), ...selectedFilters() });
+const changeFilter = () => run({ query: applied.value.query, ...selectedFilters() });
 function resetAll(): void {
   input.value = "";
   status.value = "ALL";
   assignee.value = "ALL";
-  void run({ query: "", status: "ALL", assignee: "ALL" });
+  concernType.value = "ALL";
+  safety.value = "ALL";
+  void run({ query: "", ...selectedFilters() });
 }
-const filtered = computed(() => applied.value.query !== "" || applied.value.status !== "ALL" || applied.value.assignee !== "ALL");
+const filtered = computed(() => applied.value.query !== "" || applied.value.status !== "ALL" || applied.value.assignee !== "ALL" || applied.value.concernType !== "ALL" || applied.value.safety !== "ALL");
 const summary = computed(() => `${applied.value.query === "" ? "최근 접수순" : mode.value === "PHONE" ? "전화번호 일치" : "환자 이름 포함"} ${items.value.length}건${nextCursor.value ? " · 더 있음" : ""}`);
 
 onMounted(() => {
@@ -108,7 +118,7 @@ onMounted(() => {
       <div><UiBreadcrumb :items="[{ label: '상담 관리' }, { label: '상담 목록' }]" /><h1>상담 관리</h1><p class="muted">접수한 상담을 찾아 접수 상세에서 담당자와 질문지 링크를 관리합니다.</p></div>
       <RouterLink class="primary-link" to="/consultations/new">신규 상담 접수</RouterLink>
     </div>
-    <UiNotice title="상담 접수·목록은 실제 서버에 연결되어 있습니다">같은 기관 상담만 보이며 수정 가능 여부는 서버가 판단합니다. 사전답변·방문 상담·사진·분석 화면은 아직 합성 시안이라 목록에서 열지 않습니다(T07~). 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요.</UiNotice>
+    <UiNotice title="상담 접수·목록은 실제 서버에 연결되어 있습니다">같은 기관 상담만 보이며 수정 가능 여부는 서버가 판단합니다. 상담 작업에서 제출 원답과 방문 기록을 확인합니다. 사진·분석·최종결과는 연결 예정입니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요.</UiNotice>
     <section class="surface-card list-card" aria-labelledby="consultation-list-title">
       <div class="surface-heading"><h2 id="consultation-list-title">상담 목록</h2></div>
       <form class="filter-bar" role="search" @submit.prevent="submit">
@@ -126,9 +136,15 @@ onMounted(() => {
             <option v-for="person in assignees" :key="person.id" :value="person.id">{{ person.displayName }}</option>
           </select>
         </label>
+        <label for="consultation-concern-filter">상담 유형
+          <select id="consultation-concern-filter" v-model="concernType" @change="changeFilter"><option value="ALL">전체</option><option value="NAIL">발톱</option><option value="PAIN_INSOLE">통증·인솔</option></select>
+        </label>
+        <label for="consultation-safety-filter">주의신호
+          <select id="consultation-safety-filter" v-model="safety" aria-describedby="consultation-safety-help" @change="changeFilter"><option v-for="option in safetyOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select>
+        </label>
         <div class="action-row"><button class="secondary-button" type="submit" :disabled="state === 'loading'">검색</button></div>
       </form>
-      <p class="field-help">상담 유형·주의신호 조건은 질문지·방문 상담 연결 뒤(T07·T08)에 추가합니다.</p>
+      <p id="consultation-safety-help" class="field-help">주의신호는 제출 원답·방문 확인값의 확인 후보 수이며 진단이나 위험 점수가 아닙니다. 해당 없음은 후보 0건, 모두 확인은 후보가 있고 모두 확인한 상태입니다. 원답 미제출·지원하지 않는 질문지 버전은 판정 불가입니다.</p>
       <div class="result-summary" aria-live="polite">
         <p><strong>{{ state === 'ready' ? summary : state === 'loading' ? '불러오는 중' : '조회 실패' }}</strong></p>
         <button v-if="filtered || input !== ''" class="text-button" type="button" @click="resetAll">조건 전체 초기화</button>
@@ -136,14 +152,14 @@ onMounted(() => {
       <UiNotice v-if="state === 'loading'" live title="불러오는 중">상담 목록을 불러오고 있습니다.</UiNotice>
       <template v-else-if="state === 'error'">
         <UiNotice live title="목록을 가져오지 못했습니다" tone="danger">{{ errorText }}</UiNotice>
-        <button class="secondary-button" type="button" @click="run({ query: input.trim(), status, assignee })">다시 시도</button>
+        <button class="secondary-button" type="button" @click="submit">다시 시도</button>
       </template>
       <div v-else-if="items.length === 0 && !filtered" class="empty-panel"><strong>접수된 상담이 없습니다</strong><p>첫 상담을 접수하면 이곳에 표시됩니다.</p><RouterLink class="secondary-link" to="/consultations/new">신규 상담 접수</RouterLink></div>
       <div v-else-if="items.length === 0" class="empty-panel"><strong>조건에 맞는 상담이 없습니다</strong><p>검색어나 조건을 바꾸거나 초기화해 주세요.</p><button class="secondary-button" type="button" @click="resetAll">조건 전체 초기화</button></div>
       <template v-else>
         <div class="table-scroll desktop-only">
           <table class="data-table">
-            <thead><tr><th>환자·회차</th><th>접수일</th><th>진행 상태</th><th>질문지</th><th>담당자</th><th><span class="sr-only">이동</span></th></tr></thead>
+            <thead><tr><th>환자·회차</th><th>접수일</th><th>진행 상태</th><th>질문지</th><th>담당자</th><th>주의신호</th><th><span class="sr-only">이동</span></th></tr></thead>
             <tbody>
               <tr v-for="item in items" :key="item.id">
                 <td class="primary-cell"><RouterLink class="text-link" :to="`/patients/${item.patient.id}`">{{ item.patient.name }}</RouterLink><small>{{ item.sequence }}회 · {{ consultationTypeText(item) }} · {{ phoneText(item.patient.phone) }}</small></td>
@@ -151,7 +167,7 @@ onMounted(() => {
                 <td><UiStatusBadge :label="consultationStatusLabel[item.status]" :tone="consultationStatusTone[item.status]" /></td>
                 <td><UiStatusBadge :label="linkBadge(item.questionnaireLink).label" :tone="linkBadge(item.questionnaireLink).tone" /></td>
                 <td>{{ practitionerText(item.practitioner) }}<small>{{ item.canEdit ? '수정 가능' : '조회 전용' }}</small></td>
-                <td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
+                <td>{{ safetySummary(item) }}</td><td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/questionnaire`">상담 작업</RouterLink> · <RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
               </tr>
             </tbody>
           </table>
@@ -161,7 +177,7 @@ onMounted(() => {
             <div class="record-card-head"><RouterLink class="text-link" :to="`/patients/${item.patient.id}`">{{ item.patient.name }}</RouterLink><UiStatusBadge :label="consultationStatusLabel[item.status]" :tone="consultationStatusTone[item.status]" /></div>
             <p class="muted record-card-detail"><span class="num">{{ formatDate(item.createdAt) }}</span> · {{ item.sequence }}회 · {{ consultationTypeText(item) }}</p>
             <p class="muted record-card-detail">질문지 {{ linkBadge(item.questionnaireLink).label }} · 담당 {{ practitionerText(item.practitioner) }} · {{ item.canEdit ? '수정 가능' : '조회 전용' }}</p>
-            <RouterLink class="secondary-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink>
+            <p class="muted record-card-detail">{{ safetySummary(item) }}</p><div class="action-row"><RouterLink class="primary-link" :to="`/consultations/${item.id}/questionnaire`">상담 작업</RouterLink><RouterLink class="secondary-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></div>
           </li>
         </ul>
         <div v-if="nextCursor || moreError" class="action-row">

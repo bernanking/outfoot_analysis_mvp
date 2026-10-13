@@ -322,13 +322,13 @@ describe("환자 상세·수정", () => {
     const result = patientConsultationsResponseSchema.parse(await service.listConsultations(kim, created.id));
     expect(result.consultations.map((item) => item.sequence)).toEqual([3, 1]);
     expect(result.consultations[1].concernTypes).toEqual({ patientSelected: ["NAIL"], practitionerConfirmed: ["NAIL", "PAIN_INSOLE"] });
-    // T06: 다음 회차는 삭제된 2회도 다시 쓰지 않고 4회, 담당 시술자 본인에게는 수정 가능으로 표시합니다.
+    // 다음 회차는 삭제된 2회도 다시 쓰지 않고 4회. 종결 회차는 담당자·관리자도 조회 전용입니다(T08).
     expect(result.nextSequence).toBe(4);
-    expect(result.consultations.every((item) => item.canEdit)).toBe(true);
+    expect(result.consultations.map((item) => item.canEdit)).toEqual([true, false]);
     const lee: StaffPrincipal = { ...kim, appUserId: "00000000-0000-4000-8000-000000000012", displayName: "시술자 이" };
     const admin: StaffPrincipal = { ...kim, appUserId: "00000000-0000-4000-8000-000000000013", role: "ADMIN", displayName: "관리자 박" };
     expect((await service.listConsultations(lee, created.id)).consultations.map((item) => item.canEdit)).toEqual([false, false]);
-    expect((await service.listConsultations(admin, created.id)).consultations.map((item) => item.canEdit)).toEqual([true, true]);
+    expect((await service.listConsultations(admin, created.id)).consultations.map((item) => item.canEdit)).toEqual([true, false]);
     const summary = (await service.search(kim, {})).data.patients[0];
     expect(summary).toMatchObject({ consultationCount: 2, lastConsultationAt: "2026-09-20T00:00:00.000Z", lastPractitionerName: "시술자 김" });
   });

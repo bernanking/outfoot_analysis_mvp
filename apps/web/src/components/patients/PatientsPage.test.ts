@@ -267,13 +267,13 @@ describe("환자 상세·수정·회차", () => {
     expect(history[0].text()).toContain("내 담당 · 수정 가능");
     expect(history[1].text()).toContain("의료기관 우선");
     expect(history[1].text()).not.toContain("내 담당");
-    // T06: 수정 가능 여부는 서버가 준 값(남의 담당은 조회 전용), 회차는 접수 상세만 열고 상담 작업(합성 시안)은 열지 않음
+    // T08: 서버의 수정 가능 여부를 표시하고 회차마다 실제 상담 작업과 접수 상세로 연결
     expect(history[1].text()).toContain("조회 전용");
-    expect(history.map((row) => row.get("a").attributes("href"))).toEqual([
+    expect(history.map((row) => row.get('a[href$="/intake"]').attributes("href"))).toEqual([
       "/consultations/00000000-0000-4000-8000-000000000104/intake", "/consultations/00000000-0000-4000-8000-000000000304/intake", "/consultations/00000000-0000-4000-8000-000000000404/intake",
     ]);
-    expect(wrapper.text()).toContain("사전답변·방문상담 등 상담 작업 화면은 아직 합성 시안입니다");
-    expect(wrapper.get("#main-content").find('a[href$="/questionnaire"], a[href$="/visit"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("회차에서 사전답변·방문상담을 열고");
+    expect(history.map(row => row.get('a[href$="/questionnaire"]').attributes("href"))).toEqual(history.map(row => row.get('a[href$="/intake"]').attributes("href")!.replace("/intake", "/questionnaire")));
     expect(wrapper.get('a.primary-link[href^="/consultations/new"]').attributes("href")).toBe("/consultations/new?patientId=00000000-0000-4000-8000-0000000000a4");
     expect(wrapper.text()).not.toContain("삭제된 상담은 이 목록에 나오지 않습니다");
     const admin = await openApp(a4, { role: "ADMIN" });

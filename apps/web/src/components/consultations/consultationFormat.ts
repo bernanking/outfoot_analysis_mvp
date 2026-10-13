@@ -43,3 +43,8 @@ export const sessionEnded = (error: unknown) => error instanceof ApiError && (er
 /** 서버에 반영됐는지 알 수 없는 실패(응답 유실·서버 오류). 설정 오류는 반영되지 않았으므로 제외합니다. */
 export const outcomeUnknown = (error: unknown) => error instanceof ApiError
   && (error.code === "NETWORK_ERROR" || error.code === "INVALID_RESPONSE" || (error.status >= 500 && error.code !== "CONFIG_INVALID"));
+
+/** 미제출·구형 응답의 미확인과 제출 후 0건을 구분합니다. */
+export function safetySummary(item: { safetyFlagCount?: number | null; unreviewedSafetyFlagCount?: number | null }): string {
+  return item.safetyFlagCount == null ? "주의신호 미확인" : `주의신호 ${item.safetyFlagCount} · 미확인 ${item.unreviewedSafetyFlagCount ?? "미확인"}`;
+}

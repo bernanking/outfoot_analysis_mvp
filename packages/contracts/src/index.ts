@@ -390,6 +390,8 @@ export const patientConsultationSchema = z.object({
   practitioner: z.object({ id: z.uuid(), displayName: z.string().min(1) }),
   concernTypes: consultationConcernTypesSchema,
   canEdit: z.boolean(),
+  safetyFlagCount: z.int().nonnegative().nullable().optional(),
+  unreviewedSafetyFlagCount: z.int().nonnegative().nullable().optional(),
 });
 export type PatientConsultation = z.infer<typeof patientConsultationSchema>;
 /** nextSequence(T06): 이 환자의 다음 상담 회차(삭제된 회차 번호도 다시 쓰지 않음, 구현 제안 P37). 접수 요청의 expectedSequence로 보냅니다. */
@@ -536,6 +538,8 @@ export const consultationSearchRequestSchema = z.strictObject({
   query: z.string().max(60).optional(),
   status: consultationStatusFilterSchema.optional(),
   assignee: z.union([z.enum(["ALL", "MINE"]), z.uuid()]).optional(),
+  concernType: z.enum(["ALL", "NAIL", "PAIN_INSOLE"]).optional(),
+  safety: z.enum(["ALL", "NONE", "UNREVIEWED", "REVIEWED", "UNAVAILABLE"]).optional(),
   cursor: z.string().min(1).max(200).optional(),
   limit: z.int().min(1).max(50).optional(),
 });
@@ -553,6 +557,8 @@ export const consultationListItemSchema = z.object({
   /** 가장 최근 링크의 상태(없으면 null = 미발급). */
   questionnaireLink: z.object({ state: questionnaireLinkStateSchema, expiresAt: z.iso.datetime({ offset: true }) }).nullable(),
   canEdit: z.boolean(),
+  safetyFlagCount: z.int().nonnegative().nullable().optional(),
+  unreviewedSafetyFlagCount: z.int().nonnegative().nullable().optional(),
 });
 export type ConsultationListItem = z.infer<typeof consultationListItemSchema>;
 export const consultationSearchResponseSchema = z.object({
@@ -605,3 +611,53 @@ export const publicQuestionnaireSubmitRequestSchema = z.strictObject({
 export type PublicQuestionnaireSubmitRequest = z.input<typeof publicQuestionnaireSubmitRequestSchema>;
 export const publicQuestionnaireSubmitResponseSchema = z.object({ submittedAt: z.iso.datetime({ offset: true }), created: z.boolean() });
 export type PublicQuestionnaireSubmitResponse = z.infer<typeof publicQuestionnaireSubmitResponseSchema>;
+
+// T08 방문 확인 기록. 원답과 별개로 매 저장을 불변 스냅샷으로 추가합니다(P43~P45 구현 제안).
+export const visitAnswerValueSchema = z.union([z.string().max(2000), z.array(z.string().max(200)).max(50), z.number().finite(), z.boolean()]);
+export const visitAnswersSchema = z.record(z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/), visitAnswerValueSchema);
+export const visitConfirmationSchema = z.strictObject({
+  status: z.enum(["UNCONFIRMED", "CONFIRMED"]), value: visitAnswerValueSchema.optional(),
+  reason: z.string().trim().max(1000), note: z.string().trim().max(1000),
+});
+export const visitPayloadSchema = z.strictObject({
+  completionState: z.enum(["DRAFT", "COMPLETE"]),
+  confirmedTypes: z.array(concernTypeSchema).min(1).max(2).refine((v) => new Set(v).size === v.length),
+  fields: visitAnswersSchema,
+  additionalAnswers: visitAnswersSchema,
+  confirmations: z.record(z.string().regex(/^[A-Z][A-Z0-9_]{1,39}$/), visitConfirmationSchema),
+});
+export type VisitPayload = z.infer<typeof visitPayloadSchema>;
+export const recordedVisitConfirmationSchema = visitConfirmationSchema.extend({
+  confirmedBy: z.object({ id: z.uuid(), displayName: z.string().min(1) }).optional(),
+  confirmedAt: z.iso.datetime({ offset: true }).optional(),
+});
+export const visitRecordSchema = visitPayloadSchema.extend({
+  confirmations: z.record(z.string(), recordedVisitConfirmationSchema),
+  version: z.int().positive(), recordedBy: z.object({ id: z.uuid(), displayName: z.string().min(1) }),
+  recordedAt: z.iso.datetime({ offset: true }),
+});
+export type VisitRecord = z.infer<typeof visitRecordSchema>;
+export const consultationSubmissionSchema = z.object({
+  id: z.uuid(), definitionVersion: z.string().min(1).max(64), answers: visitAnswersSchema,
+  submittedAt: z.iso.datetime({ offset: true }),
+});
+export type ConsultationSubmission = z.infer<typeof consultationSubmissionSchema>;
+export const safetyFlagSchema = z.object({
+  questionId: z.string(), label: z.string(), values: z.array(z.string()),
+  reviewStatus: z.enum(["UNCONFIRMED", "CONFIRMED"]), note: z.string(),
+});
+export type SafetyFlag = z.infer<typeof safetyFlagSchema>;
+export const consultationWorkResponseSchema = z.object({
+  consultation: consultationDetailSchema, submission: consultationSubmissionSchema.nullable(), visit: visitRecordSchema.nullable(),
+  permissions: z.object({ canSave: z.boolean() }), safetyFlags: z.array(safetyFlagSchema),
+});
+export type ConsultationWorkResponse = z.infer<typeof consultationWorkResponseSchema>;
+export const visitSaveRequestSchema = visitPayloadSchema.extend({ version: z.int().positive() });
+export type VisitSaveRequest = z.infer<typeof visitSaveRequestSchema>;
+export const visitSaveResponseSchema = z.object({ work: consultationWorkResponseSchema, changed: z.boolean() });
+export type VisitSaveResponse = z.infer<typeof visitSaveResponseSchema>;
+export const visitSaveMaxBytes = 128 * 1024;
+export const consultationWorkPaths = {
+  get: (id: string) => `/consultations/${encodeURIComponent(id)}/work`,
+  save: (id: string) => `/consultations/${encodeURIComponent(id)}/visit`,
+} as const;

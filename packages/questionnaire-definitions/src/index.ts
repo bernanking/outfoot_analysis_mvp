@@ -16,3 +16,5 @@ export function definitionByVersion(version: string) {
 
 /** 이전 시안 상태 표시(T01). 현재 정의 버전과 상태를 그대로 보여 줍니다. */
 export const questionnaireDefinitionStatus = { version: questionnaireV1.version, state: questionnaireV1.status } as const;
+
+export * from "./visit.ts";

@@ -10,6 +10,8 @@ import type { PatientService } from "./modules/patients/patients.ts";
 import { patientRoutes } from "./modules/patients/routes.ts";
 import type { PublicQuestionnaireService } from "./modules/questionnaires/publicQuestionnaire.ts";
 import { publicQuestionnaireRoutes } from "./modules/questionnaires/routes.ts";
+import { visitRoutes } from "./modules/visits/routes.ts";
+import type { VisitService } from "./modules/visits/visits.ts";
 import type { StaffAuthenticator, StaffPrincipal } from "./ports.ts";
 
 // 웹 표준 Request/Response만 쓰는 API 처리기입니다. Supabase Edge Functions(Deno)에서 쓰고,
@@ -41,6 +43,7 @@ export interface ApiDeps {
   consultationService?: ConsultationService;
   /** 공개 질문지 구현(T07). 없으면(DB 설정 누락) 공개 질문지 경로는 CONFIG_INVALID로 답합니다. */
   publicQuestionnaireService?: PublicQuestionnaireService;
+  visitService?: VisitService;
   /** 경로 표. 기본은 apiRoutes이며 테스트에서 역할 제한 경로 등을 검사할 때만 바꿉니다. */
   routes?: readonly ApiRoute[];
 }
@@ -60,7 +63,7 @@ const errorMessages: Record<ApiErrorCode, string> = {
   ACCOUNT_PROVISIONING_INCOMPLETE: "계정 생성이 끝나지 않았습니다. 사용자 목록에서 '생성 이어서 하기' 또는 '생성 취소'를 선택해 주세요.",
   AUTH_ACCOUNT_CONFLICT: "인증 서버에 같은 아이디의 다른 계정이 있어 연결하지 않았습니다. 운영 담당자에게 확인을 요청해 주세요.",
   SELF_CHANGE_NOT_ALLOWED: "본인 계정의 상태·역할·비밀번호는 이 화면에서 바꿀 수 없습니다.",
-  INVALID_STATE: "현재 계정 상태에서는 할 수 없는 작업입니다. 목록을 새로 고친 뒤 확인해 주세요.",
+  INVALID_STATE: "현재 상태에서는 할 수 없는 작업입니다. 최신 정보를 다시 불러와 주세요.",
   PASSWORD_RESET_FAILED: "비밀번호 초기화 결과를 확인하지 못했습니다. 이전 비밀번호가 이미 바뀌었을 수 있으니 다시 초기화해 주세요.",
   AUTH_ADMIN_FAILED: "인증 서버 처리에 실패했습니다. 계정 상태는 바뀌지 않았으니 잠시 후 다시 시도해 주세요.",
   PATIENT_DUPLICATE_CANDIDATES: "같은 전화번호로 등록된 환자가 있습니다. 기존 환자인지 확인한 뒤 진행해 주세요.",
@@ -108,6 +111,7 @@ export interface RouteServices {
   patients?: PatientService;
   consultations?: ConsultationService;
   publicQuestionnaire?: PublicQuestionnaireService;
+  visits?: VisitService;
 }
 export interface RouteContext {
   config: ServerConfig;
@@ -133,7 +137,7 @@ export interface RouteContext {
 export type ApiRoute =
   | { name: string; method: string; path: string; access: "public"; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
   | { name: string; method: string; path: string; access: "questionnaire"; maxBodyBytes?: number; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
-  | { name: string; method: string; path: string; access: "staff"; roles?: readonly StaffRole[]; handle: (context: RouteContext & { principal: StaffPrincipal }) => RouteResult | Promise<RouteResult> };
+  | { name: string; method: string; path: string; access: "staff"; maxBodyBytes?: number; roles?: readonly StaffRole[]; handle: (context: RouteContext & { principal: StaffPrincipal }) => RouteResult | Promise<RouteResult> };
 
 export const apiRoutes: readonly ApiRoute[] = [
   {
@@ -164,6 +168,7 @@ export const apiRoutes: readonly ApiRoute[] = [
   ...adminUserRoutes,
   ...patientRoutes,
   ...consultationRoutes,
+  ...visitRoutes,
   ...publicQuestionnaireRoutes,
 ];
 
@@ -208,7 +213,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
   const newRequestId = deps.newRequestId ?? (() => crypto.randomUUID());
   const routes = deps.routes ?? apiRoutes;
   const services: RouteServices = {
-    accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService, publicQuestionnaire: deps.publicQuestionnaireService,
+    accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService, publicQuestionnaire: deps.publicQuestionnaireService, visits: deps.visitService,
   };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.
   let config: ServerConfig | null = null;
@@ -264,7 +269,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
     }
     const context: RouteContext = {
       config, runtime: deps.runtime, staffAuthConfigured: deps.staffAuthenticator !== undefined, requestId, params: matched.params,
-      readJson: () => readJsonBody(request, route.access === "questionnaire" ? route.maxBodyBytes : undefined), services,
+      readJson: () => readJsonBody(request, route.access !== "public" ? route.maxBodyBytes : undefined), services,
     };
     try {
       // 공개·공개 질문지 경로: 직원 인증을 하지 않습니다(질문지 경로는 처리기가 본문의 토큰을 확인).

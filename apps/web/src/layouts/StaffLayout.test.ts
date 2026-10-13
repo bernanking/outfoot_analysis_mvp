@@ -57,7 +57,7 @@ describe("staff layout with a signed-in session", () => {
     expect(foot).toContain("로그인: 실제 인증 연결");
     expect(foot).toContain("실제 연결: 환자 관리 · 상담 목록·접수");
     expect(foot).not.toContain("사용자 관리");
-    expect(foot).toContain("합성 시안: 상담 작업(사전답변·방문상담·사진·분석·결과) 화면");
+    expect(foot).toContain("합성 시안: 예시 상담 작업(사진·분석·결과 포함) 화면");
     expect(foot).not.toContain("기능 미연결");
   });
 
@@ -65,7 +65,7 @@ describe("staff layout with a signed-in session", () => {
     const patients = await mountLayout("/patients");
     expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
     expect(patients.wrapper.get(".mobile-preview-badge").text()).toBe("실제");
-    for (const path of ["/consultations", "/consultations/new", "/consultations/00000000-0000-4000-8000-000000000101/intake"]) {
+    for (const path of ["/consultations", "/consultations/new", "/consultations/00000000-0000-4000-8000-000000000101/intake", "/consultations/00000000-0000-4000-8000-000000000101/questionnaire", "/consultations/00000000-0000-4000-8000-000000000101/visit"]) {
       await patients.router.push(path);
       await flushPromises();
       expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
@@ -75,8 +75,8 @@ describe("staff layout with a signed-in session", () => {
     expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
     const admin = await mountLayout("/admin/users", "ADMIN");
     expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
-    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("실제 연결: 환자 관리 · 상담 목록·접수 · 사용자 관리");
-    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("합성 시안: 상담 작업(사전답변·방문상담·사진·분석·결과)·기록 화면");
+    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("실제 연결: 환자 관리 · 상담 목록·접수·사전답변·방문상담 · 사용자 관리");
+    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("합성 시안: 예시 상담 작업(사진·분석·결과 포함)·기록 화면");
     await admin.router.push("/admin/records/audit");
     await flushPromises();
     expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");

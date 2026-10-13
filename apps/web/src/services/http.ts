@@ -38,7 +38,7 @@ export function onAuthFailure(listener: AuthFailureListener): () => void {
 }
 
 export interface RequestOptions {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   config?: WebConfig;
   fetcher?: typeof fetch;

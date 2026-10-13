@@ -2,14 +2,14 @@
 // 이 폴더에만 두고, 요청 처리와 업무 규칙(직원 인증 판단 포함)은 런타임 중립 패키지 @outfoot/api-core에 둡니다.
 // 함수 게이트웨이의 JWT 검사는 끄고(config.toml verify_jwt = false) 직원 인증·공개 질문지 토큰을 api-core 경로별로 검사합니다(T03·T07).
 import {
-  createAccountAdmin, createApiHandler, createConsultationService, createJwtAccessTokenVerifier, createPatientService, createPublicQuestionnaireService,
+  createAccountAdmin, createApiHandler, createVisitService, createConsultationService, createJwtAccessTokenVerifier, createPatientService, createPublicQuestionnaireService,
   createStaffAuthenticator, createWebCryptoPhoneProtector, parsePhoneKey, remoteJwks, type AccountAdmin, type ConsultationService, type PatientPhoneProtector,
   type PatientService, type PublicQuestionnaireService, type StaffAuthenticator,
 } from "@outfoot/api-core";
 import { authEmailDomainSchema } from "@outfoot/contracts";
 import { createSupabaseAuthAdmin } from "./authAdmin.ts";
 import {
-  createDatabase, createPostgresAccountStore, createPostgresConsultationStore, createPostgresPatientStore, createPostgresPublicQuestionnaireStore,
+  createDatabase, createPostgresAccountStore, createPostgresConsultationStore, createPostgresVisitStore, createPostgresPatientStore, createPostgresPublicQuestionnaireStore,
   createPostgresStaffDirectory,
 } from "./database.ts";
 
@@ -129,6 +129,7 @@ const handler = createApiHandler({
   accountAdmin: buildAccountAdmin(),
   patientService,
   consultationService,
+  visitService: patientDeps ? createVisitService({ store: createPostgresVisitStore(sharedDatabase(patientDeps.dbUrl)), phone: patientDeps.phone }) : undefined,
   publicQuestionnaireService: buildPublicQuestionnaireService(),
 });
 

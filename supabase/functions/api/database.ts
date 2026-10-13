@@ -9,8 +9,13 @@ import type {
   AccountRecord, AccountStore, AccountTransaction, ConsultationListRow, ConsultationRecord, ConsultationStore, ConsultationTransaction, ConsultationView,
   LockedStaffRecord, PatientConsultationRecord, PatientListRow, PatientRecord, PatientStore, PatientTransaction, PublicQuestionnaireLink,
   PublicQuestionnaireStore, PublicQuestionnaireTransaction, QuestionnaireLinkRecord, QuestionnaireSubmissionRecord, StaffDirectory, StaffMemberRecord,
-  StaffRecord,
+  StaffRecord, VisitStore, VisitTransaction,
 } from "@outfoot/api-core";
+import type { ConsultationSubmission, VisitRecord } from "@outfoot/contracts";
+import {
+  definitionByVersion, deriveSafetyFlags, questionnaireDefinitions, sameVisitValue,
+  visitCautionExcludedValues, visitCautionQuestionIds, visitNailCautionValues,
+} from "@outfoot/questionnaire-definitions";
 
 export const apiDatabaseRole = "outfoot_api";
 
@@ -148,6 +153,58 @@ const toPatientListRow = (row: PatientListDbRow): PatientListRow => ({
 /** LIKE 특수문자(\ % _)를 글자로 취급합니다. */
 const escapeLike = (value: string) => value.replace(/[\\%_]/g, (char) => `\\${char}`);
 
+type SafetyInputs = { safetySubmission: Parameters<typeof deriveSafetyFlags>[0]; safetyVisit: Parameters<typeof deriveSafetyFlags>[1] };
+/** 목록 응답에는 원답·확인 내용 대신 공유 규칙으로 계산한 건수만 남깁니다. */
+function withSafetyCounts<T extends SafetyInputs>({ safetySubmission, safetyVisit, ...row }: T) {
+  const supported = safetySubmission !== null && definitionByVersion(safetySubmission.definitionVersion) !== undefined;
+  const flags = deriveSafetyFlags(safetySubmission, safetyVisit);
+  return { ...row, safetyFlagCount: supported ? flags.length : null,
+    unreviewedSafetyFlagCount: supported ? flags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length : null };
+}
+// 상담 별칭 c의 같은 SQL snapshot에서 원답과 최신 방문 확인값을 가져옵니다(추가 네트워크 조회 없음).
+const safetyColumns = (tx: Transaction): Fragment => tx`
+  (select jsonb_build_object('definitionVersion', s.definition_version, 'answers', s.answers)
+    from public.questionnaire_submissions s where s.organization_id = c.organization_id and s.consultation_id = c.id) as "safetySubmission",
+  (select jsonb_build_object('confirmations', v.confirmations, 'additionalAnswers', v.additional_answers)
+    from public.visit_records v where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1) as "safetyVisit"`;
+
+/**
+ * 상담 별칭 c의 주의신호 필터. 페이지를 자르기 전에 SQL에서 선택하며 deriveSafetyFlags와 같은 정의·문항·선택값을 사용합니다.
+ * 원답(있으면 우선)·추가 분기와 CONFIRMED 정정값 중 하나라도 주의값이면 해당 문항 한 건입니다. 정정으로 원답 주의값을 없애지 않습니다.
+ */
+function safetyFilter(tx: Transaction, state: NonNullable<Parameters<ConsultationStore["search"]>[0]["safety"]>): Fragment {
+  const supportedVersions = Object.keys(questionnaireDefinitions);
+  const supportedSubmission = tx`s.organization_id = c.organization_id and s.consultation_id = c.id
+    and s.definition_version = any(${supportedVersions}::text[])`;
+  if (state === "UNAVAILABLE") return tx`not exists (select 1 from public.questionnaire_submissions s where ${supportedSubmission})`;
+  const matches = state === "NONE" ? tx`flags.total = 0`
+    : state === "UNREVIEWED" ? tx`flags.unreviewed > 0` : tx`flags.total > 0 and flags.unreviewed = 0`;
+  return tx`exists (
+    select 1 from public.questionnaire_submissions s
+    left join lateral (
+      select v.confirmations, v.additional_answers from public.visit_records v
+      where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1
+    ) visit on true
+    cross join lateral (
+      select count(*) as total,
+        count(*) filter (where (visit.confirmations -> q.question_id ->> 'status') is distinct from 'CONFIRMED') as unreviewed
+      from unnest(${[...visitCautionQuestionIds]}::text[]) q(question_id)
+      where exists (
+        select 1 from jsonb_array_elements(jsonb_build_array(
+          coalesce(nullif(s.answers -> q.question_id, 'null'::jsonb), visit.additional_answers -> q.question_id),
+          case when visit.confirmations -> q.question_id ->> 'status' = 'CONFIRMED'
+            then visit.confirmations -> q.question_id -> 'value' end
+        )) raw_answer(value)
+        cross join lateral jsonb_array_elements_text(case jsonb_typeof(raw_answer.value)
+          when 'array' then raw_answer.value when 'string' then jsonb_build_array(raw_answer.value) else '[]'::jsonb end) chosen(value)
+        where chosen.value <> all(${[...visitCautionExcludedValues]}::text[])
+          and (q.question_id <> 'N02' or chosen.value = any(${[...visitNailCautionValues]}::text[]))
+      )
+    ) flags
+    where ${supportedSubmission} and ${matches}
+  )`;
+}
+
 /**
  * 환자(T05)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단(권한·중복·버전)은 @outfoot/api-core가 합니다.
  * 열 목록은 마이그레이션 20261005120000_t05_patients.sql에서 outfoot_api에 연 열과 같아야 합니다. 전화번호는 암호문·조회 해시만 다룹니다.
@@ -260,18 +317,21 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
         // 다음 회차(T06 P37): 삭제된 회차를 포함한 최대 회차 + 1(번호 재사용 안 함). 접수 요청은 이 값을 expectedSequence로 보냅니다.
         const [next] = await tx<{ next: number }[]>`
           select coalesce(max(sequence), 0)::int + 1 as next from public.consultations where organization_id = ${organizationId}::uuid and patient_id = ${patientId}::uuid`;
-        const rows = await tx<(Omit<PatientConsultationRecord, "createdAt"> & { createdAt: Date })[]>`
+        const rows = await tx<(Omit<PatientConsultationRecord, "createdAt"> & { createdAt: Date } & SafetyInputs)[]>`
           select c.id::text as "id", c.sequence as "sequence", c.status as "status", c.final_decision as "finalDecision", c.created_at as "createdAt",
             c.practitioner_id::text as "practitionerId", u.display_name as "practitionerName",
             coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
               where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PATIENT_SELECTED'), '{}') as "patientSelected",
-            coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
-              where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PRACTITIONER_CONFIRMED'), '{}') as "practitionerConfirmed"
+            coalesce((select v.confirmed_types from public.visit_records v
+              where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
+              (select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+              where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PRACTITIONER_CONFIRMED'), '{}') as "practitionerConfirmed",
+            ${safetyColumns(tx)}
           from public.consultations c
           join public.app_users u on u.organization_id = c.organization_id and u.id = c.practitioner_id
           where c.organization_id = ${organizationId}::uuid and c.patient_id = ${patientId}::uuid and c.deleted_at is null
           order by c.sequence desc`;
-        return { rows: rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })), nextSequence: next.next };
+        return { rows: rows.map((row) => ({ ...withSafetyCounts(row), createdAt: row.createdAt.toISOString() })), nextSequence: next.next };
       });
     },
     transaction(work) {
@@ -287,14 +347,14 @@ const toLink = (row: LinkRow): QuestionnaireLinkRecord => ({
   ...row, issuedAt: row.issuedAt.toISOString(), expiresAt: row.expiresAt.toISOString(), revokedAt: row.revokedAt?.toISOString() ?? null,
   submittedAt: row.submittedAt?.toISOString() ?? null,
 });
-type ViewRow = ConsultationRow & Omit<ConsultationView, keyof ConsultationRecord | "latestLink"> & {
+type ViewRow = ConsultationRow & Omit<ConsultationView, keyof ConsultationRecord | "latestLink"> & SafetyInputs & {
   cursorKey: string; linkId: string | null; linkIssuedById: string | null; linkIssuedByName: string | null; linkIssuedAt: Date | null; linkExpiresAt: Date | null;
   linkRevokedAt: Date | null; linkRevokeReason: QuestionnaireLinkRecord["revokeReason"]; linkSubmittedAt: Date | null; linkExpired: boolean | null;
 };
 function toView(row: ViewRow): ConsultationListRow {
   const {
     linkId, linkIssuedById, linkIssuedByName, linkIssuedAt, linkExpiresAt, linkRevokedAt, linkRevokeReason, linkSubmittedAt, linkExpired, ...rest
-  } = row;
+  } = withSafetyCounts(row);
   return {
     ...rest, createdAt: rest.createdAt.toISOString(), updatedAt: rest.updatedAt.toISOString(),
     latestLink: linkId ? toLink({
@@ -309,7 +369,7 @@ function toView(row: ViewRow): ConsultationListRow {
  * 열 목록은 마이그레이션 20261006120000_t06_consultations.sql에서 outfoot_api에 연 열과 같아야 합니다. 링크의 토큰 해시는 쓰기만 하고 읽지 않습니다.
  * 링크 만료(expired)는 DB 현재 시각(트랜잭션 시작 시각)으로 판단합니다.
  */
-export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
+function consultationOperations() {
   // 모든 쿼리에서 상담 테이블 별칭은 c입니다.
   const columns = (tx: Transaction) => tx`
     c.id::text as "id", c.organization_id::text as "organizationId", c.patient_id::text as "patientId", c.practitioner_id::text as "practitionerId",
@@ -329,8 +389,11 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
       u.display_name as "practitionerName", u.role as "practitionerRole", u.status as "practitionerStatus",
       coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
         where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PATIENT_SELECTED'), '{}') as "patientSelected",
-      coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+      coalesce((select v.confirmed_types from public.visit_records v
+        where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
+        (select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
         where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PRACTITIONER_CONFIRMED'), '{}') as "practitionerConfirmed",
+      ${safetyColumns(tx)},
       to_char(c.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorKey",
       ll.id as "linkId", ll.issued_by as "linkIssuedById", ll.issued_by_name as "linkIssuedByName", ll.created_at as "linkIssuedAt", ll.expires_at as "linkExpiresAt",
       ll.revoked_at as "linkRevokedAt", ll.revoke_reason as "linkRevokeReason", ll.submitted_at as "linkSubmittedAt", ll.expired as "linkExpired"
@@ -458,6 +521,11 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
     },
   });
 
+  return { transactionFor, viewQuery, viewById };
+}
+
+export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
+  const { transactionFor, viewQuery, viewById } = consultationOperations();
   return {
     async search(filter) {
       const rows = await withApiRole(sql, (tx) => {
@@ -467,6 +535,12 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
           filter.patientName !== undefined ? tx`p.name ilike ${`%${escapeLike(filter.patientName)}%`} escape '\\'` : null,
           filter.status === "OPEN" ? tx`c.status <> 'FINALIZED'` : filter.status === "CLOSED" ? tx`c.status = 'FINALIZED'` : filter.status ? tx`c.status = ${filter.status}` : null,
           filter.practitionerId !== undefined ? tx`c.practitioner_id = ${filter.practitionerId}::uuid` : null,
+          filter.concernType !== undefined ? tx`${filter.concernType} = any(coalesce(
+            (select v.confirmed_types from public.visit_records v
+              where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
+            (select array_agg(distinct t.concern_type) from public.consultation_concern_types t
+              where t.organization_id = c.organization_id and t.consultation_id = c.id), '{}'::text[]))` : null,
+          filter.safety !== undefined ? safetyFilter(tx, filter.safety) : null,
           filter.after ? tx`(c.created_at, c.id) < (${filter.after.createdAt}::timestamptz, ${filter.after.id}::uuid)` : null,
         ].filter((item): item is NonNullable<typeof item> => item !== null);
         const where = conditions.reduce((joined, condition) => tx`${joined} and ${condition}`);
@@ -487,6 +561,81 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
       return withApiRole(sql, (tx) => work(transactionFor(tx)));
     },
   };
+}
+
+type VisitRow = Omit<VisitRecord, "recordedBy" | "recordedAt"> & { recordedById: string; recordedByName: string; recordedAt: Date };
+const toVisit = ({ recordedById, recordedByName, recordedAt, ...row }: VisitRow): VisitRecord => ({
+  ...row, recordedBy: { id: recordedById, displayName: recordedByName }, recordedAt: recordedAt.toISOString(),
+});
+
+/**
+ * 직원용 원답·방문 기록(T08). 공개 질문지 store와 분리하며, 조회도 하나의 상담 잠금 트랜잭션에서 조합합니다.
+ * 변경은 기존 상담 연산과 같은 직원(ID 순) → 상담 잠금 순서입니다. 원답과 이전 방문 snapshot은 수정하지 않습니다.
+ */
+export function createPostgresVisitStore(sql: Sql): VisitStore {
+  const { transactionFor } = consultationOperations();
+  const visitColumns = (tx: Transaction): Fragment => tx`
+    v.version as "version", v.completion_state as "completionState", v.confirmed_types as "confirmedTypes", v.fields as "fields",
+    v.additional_answers as "additionalAnswers", v.confirmations as "confirmations", v.recorded_by::text as "recordedById",
+    (select u.display_name from public.app_users u where u.organization_id = v.organization_id and u.id = v.recorded_by) as "recordedByName",
+    v.created_at as "recordedAt"`;
+  const visitTransactionFor = (tx: Transaction): VisitTransaction => {
+    const { lockStaff, lockConsultation, updateConsultation, view, appendAudit } = transactionFor(tx);
+    const readVisit: VisitTransaction["readVisit"] = async (organizationId, consultationId) => {
+      const [row] = await tx<VisitRow[]>`
+        select ${visitColumns(tx)} from public.visit_records v
+        where v.organization_id = ${organizationId}::uuid and v.consultation_id = ${consultationId}::uuid order by v.version desc limit 1`;
+      return row ? toVisit(row) : null;
+    };
+    return {
+      lockStaff, lockConsultation, updateConsultation, view, appendAudit,
+      async readSubmission(organizationId, consultationId) {
+        const [row] = await tx<(Omit<ConsultationSubmission, "submittedAt"> & { submittedAt: Date })[]>`
+          select id::text as "id", definition_version as "definitionVersion", answers as "answers", submitted_at as "submittedAt"
+          from public.questionnaire_submissions
+          where organization_id = ${organizationId}::uuid and consultation_id = ${consultationId}::uuid`;
+        return row ? { ...row, submittedAt: row.submittedAt.toISOString() } : null;
+      },
+      readVisit,
+      async insertVisit(input) {
+        // 상담 잠금 뒤 같은 트랜잭션의 최신 기록을 읽습니다. 직원 행은 API가 이미 먼저 잠갔으므로 여기서는 추가 잠금을 잡지 않습니다.
+        const latest = await readVisit(input.organizationId, input.consultationId);
+        const [recorder] = await tx<{ displayName: string; recordedAt: Date }[]>`
+          select display_name as "displayName", now() as "recordedAt" from public.app_users
+          where organization_id = ${input.organizationId}::uuid and id = ${input.recordedBy}::uuid`;
+        if (!recorder) throw new Error("방문 확인 기록자를 찾지 못했습니다.");
+        const confirmations: VisitRecord["confirmations"] = {};
+        for (const [id, { status, value, reason, note }] of Object.entries(input.payload.confirmations)) {
+          const editable = { status, ...(value === undefined ? {} : { value }), reason, note };
+          if (status === "UNCONFIRMED") {
+            confirmations[id] = editable;
+            continue;
+          }
+          const previous = latest?.confirmations[id];
+          const unchanged = previous && sameVisitValue(editable, {
+            status: previous.status, ...(previous.value === undefined ? {} : { value: previous.value }), reason: previous.reason, note: previous.note,
+          });
+          // 다른 방문 항목만 바뀌었을 때 확인자·시각을 새 저장자로 바꾸지 않습니다. 초기 stamp 없는 snapshot은 그 기록자·시각을 유지합니다.
+          confirmations[id] = {
+            ...editable,
+            confirmedBy: unchanged ? previous.confirmedBy ?? latest!.recordedBy : { id: input.recordedBy, displayName: recorder.displayName },
+            confirmedAt: unchanged ? previous.confirmedAt ?? latest!.recordedAt : recorder.recordedAt.toISOString(),
+          };
+        }
+        const [row] = await tx<VisitRow[]>`
+          insert into public.visit_records as v
+            (organization_id, consultation_id, submission_id, definition_version, version, recorded_by,
+              completion_state, confirmed_types, fields, additional_answers, confirmations)
+          values (${input.organizationId}::uuid, ${input.consultationId}::uuid, ${input.submissionId}::uuid, ${input.definitionVersion},
+            ${input.version}, ${input.recordedBy}::uuid, ${input.payload.completionState}, ${input.payload.confirmedTypes}::text[],
+            ${tx.json(input.payload.fields as postgres.JSONValue)}, ${tx.json(input.payload.additionalAnswers as postgres.JSONValue)},
+            ${tx.json(confirmations as postgres.JSONValue)})
+          returning ${visitColumns(tx)}`;
+        return toVisit(row);
+      },
+    };
+  };
+  return { transaction: (work) => withApiRole(sql, (tx) => work(visitTransactionFor(tx))) };
 }
 
 type PublicLinkRow = Omit<PublicQuestionnaireLink, "expiresAt" | "revokedAt" | "submittedAt"> & { expiresAt: Date; revokedAt: Date | null; submittedAt: Date | null };
@@ -537,7 +686,7 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
       return row ? toSubmission(row) : null;
     },
     async insertSubmission(input) {
-      // 원답(answers)은 쓰기만 하고 돌려받지 않습니다(서버 역할은 원답 열을 읽을 수 없음, T08에서 직원 조회를 엶).
+      // 공개 경로는 원답(answers)을 돌려받지 않습니다(T08의 직원 전용 조회에만 원답 열을 사용).
       const [row] = await tx<SubmissionRow[]>`
         insert into public.questionnaire_submissions (id, organization_id, consultation_id, link_id, definition_version, submission_key, answers)
         values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.consultationId}::uuid, ${input.linkId}::uuid, ${input.definitionVersion},

@@ -63,7 +63,7 @@ const linkLockedReason = computed(() => {
   if (!consultation.value || permissions.value.canManageLink) return "";
   if (!permissions.value.canEdit) return "담당 시술자와 관리자만 질문지 링크를 발급·폐기할 수 있습니다.";
   if (link.value?.state === "SUBMITTED") return "제출된 질문지는 다시 발급하지 않습니다(상담마다 제출 1회, 고칠 내용은 방문 때 확인해 기록 — 구현 제안 P42).";
-  return `현재 단계(${consultationStatusLabel[consultation.value.status]})에서는 질문지 링크를 발급하지 않습니다(접수·사전질문 단계만, T07·T08에서 다시 정함).`;
+  return `현재 단계(${consultationStatusLabel[consultation.value.status]})에서는 질문지 링크를 발급하지 않습니다(접수·사전질문 단계만).`;
 });
 
 async function load(): Promise<boolean> {
@@ -318,9 +318,9 @@ onMounted(async () => {
         </div>
         <p v-else-if="linkLockedReason" class="field-help">{{ linkLockedReason }}</p>
         <p class="muted">유효 {{ questionnaireLinkTtlHours }}시간·제출 1회는 운영 확정 전 제안값입니다. 재발급하면 이전 링크는 폐기됩니다. 자동 문자·카카오·이메일 발송은 제공하지 않으며 복사한 링크를 직원이 전달합니다.</p>
-        <p class="field-help">환자 질문지 작성·제출 화면은 아직 연결 전입니다(T07). 지금 링크를 열면 "연결 전" 안내만 보이고 답변은 저장되지 않습니다.</p>
+        <p class="field-help">발급한 링크에서 환자가 사전질문을 작성·제출할 수 있습니다. 제출한 원답은 상담 작업에서 확인합니다.</p>
       </section>
-      <p class="field-help">사전답변·방문상담·사진·분석 화면은 아직 합성 시안이라 이 상담에서 열지 않습니다(T07~).</p>
+      <div class="action-row"><RouterLink class="primary-link" :to="`/consultations/${consultation.id}/questionnaire`">사전답변 확인</RouterLink><RouterLink class="secondary-link" :to="`/consultations/${consultation.id}/visit`">방문상담 {{ consultation.permissions.canEdit ? '작성' : '조회' }}</RouterLink></div><p class="field-help">사전답변·방문상담은 실제 서버에 연결됩니다. 사진·분석·최종결과는 이후 연결 예정입니다.</p>
     </template>
 
     <UiDialog v-if="confirm === 'reissue'" title="링크를 재발급할까요?" @close="confirm = null">

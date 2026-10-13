@@ -58,6 +58,8 @@ const fieldMessages: Record<string, string> = {
   query: "검색어는 60자 이하로 입력해 주세요.",
   status: "진행 상태 값을 확인해 주세요.",
   assignee: "담당자 조건을 확인해 주세요.",
+  concernType: "상담 유형 조건을 확인해 주세요.",
+  safety: "주의 확인 상태 조건을 확인해 주세요.",
   cursor: "목록 위치 정보가 올바르지 않습니다. 처음부터 다시 검색해 주세요.",
   limit: "한 번에 볼 개수를 확인해 주세요.",
 };
@@ -70,6 +72,42 @@ function parseBody<T extends z.ZodType>(schema: T, body: unknown): z.output<T> {
 const notFound = (detail = "consultation:not_found") => new RouteError(404, "NOT_FOUND", { detail });
 const forbidden = (detail: string) => new RouteError(403, "FORBIDDEN", { detail });
 
+/** 접수·작업 화면이 같은 마스킹·권한·링크 표시를 사용합니다. 원문 전화번호는 응답에 담지 않습니다. */
+export async function consultationDetailOf(view: ConsultationView, actor: { appUserId: string; role: StaffRole }, phone: PatientPhoneProtector): Promise<ConsultationDetail> {
+  const link = view.latestLink;
+  const canEdit = canEditConsultation(actor, view.practitionerId, view.status);
+  const linkState = link ? questionnaireLinkState(link) : null;
+  return consultationDetailSchema.parse({
+    id: view.id, sequence: view.sequence, status: view.status, finalDecision: view.finalDecision, version: view.version,
+    createdAt: view.createdAt, updatedAt: view.updatedAt,
+    patient: { id: view.patientId, name: view.patientName, phone: await maskedPhone(view, phone) },
+    practitioner: practitionerOf(view),
+    concernTypes: { patientSelected: view.patientSelected, practitionerConfirmed: view.practitionerConfirmed },
+    questionnaireLink: link && linkState ? {
+      id: link.id, state: linkState, issuedAt: link.issuedAt, expiresAt: link.expiresAt, revokedAt: link.revokedAt, revokeReason: link.revokeReason,
+      submittedAt: link.submittedAt, issuedBy: { id: link.issuedById, displayName: link.issuedByName },
+    } : null,
+    permissions: {
+      canEdit,
+      canManageLink: canEdit && linkIssuableStatuses.includes(view.status) && linkState !== "SUBMITTED",
+      canReassign: canReassignConsultation(actor, view.status),
+    },
+  });
+}
+
+const practitionerOf = (view: ConsultationView) => ({ id: view.practitionerId, displayName: view.practitionerName, role: view.practitionerRole, status: view.practitionerStatus });
+
+async function maskedPhone(view: ConsultationView, protector: PatientPhoneProtector): Promise<PatientSummary["phone"]> {
+  if (!view.patientPhoneEncrypted) return { status: "NOT_PROVIDED" };
+  try {
+    const phone = await protector.decrypt({ organizationId: view.organizationId, patientId: view.patientId, encrypted: view.patientPhoneEncrypted });
+    return { status: "AVAILABLE", masked: maskPatientPhone(phone) };
+  } catch (error) {
+    if (error instanceof PatientPhoneUnreadable) return { status: "UNREADABLE" };
+    throw error;
+  }
+}
+
 export function createConsultationService(deps: ConsultationServiceDeps): ConsultationService {
   const newId = deps.newId ?? (() => crypto.randomUUID());
   const newToken = deps.newToken ?? generateQuestionnaireToken;
@@ -77,51 +115,19 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
     organizationId: principal.organizationId, actorUserId: principal.appUserId, requestId, ...entry,
   });
 
-  /** 환자 전화번호의 마스킹 표시. 복호화하지 못하면 UNREADABLE(값 없음)입니다. */
-  async function maskedPhone(view: ConsultationView): Promise<PatientSummary["phone"]> {
-    if (!view.patientPhoneEncrypted) return { status: "NOT_PROVIDED" };
-    try {
-      const phone = await deps.phone.decrypt({ organizationId: view.organizationId, patientId: view.patientId, encrypted: view.patientPhoneEncrypted });
-      return { status: "AVAILABLE", masked: maskPatientPhone(phone) };
-    } catch (error) {
-      if (error instanceof PatientPhoneUnreadable) return { status: "UNREADABLE" };
-      throw error;
-    }
-  }
-
-  const practitionerOf = (view: ConsultationView) => ({ id: view.practitionerId, displayName: view.practitionerName, role: view.practitionerRole, status: view.practitionerStatus });
-
-  async function toDetail(view: ConsultationView, actor: { appUserId: string; role: StaffRole }): Promise<ConsultationDetail> {
-    const link = view.latestLink;
-    const canEdit = canEditConsultation(actor, view.practitionerId);
-    const linkState = link ? questionnaireLinkState(link) : null;
-    return consultationDetailSchema.parse({
-      id: view.id, sequence: view.sequence, status: view.status, finalDecision: view.finalDecision, version: view.version,
-      createdAt: view.createdAt, updatedAt: view.updatedAt,
-      patient: { id: view.patientId, name: view.patientName, phone: await maskedPhone(view) },
-      practitioner: practitionerOf(view),
-      concernTypes: { patientSelected: view.patientSelected, practitionerConfirmed: view.practitionerConfirmed },
-      questionnaireLink: link && linkState ? {
-        id: link.id, state: linkState, issuedAt: link.issuedAt, expiresAt: link.expiresAt, revokedAt: link.revokedAt, revokeReason: link.revokeReason,
-        submittedAt: link.submittedAt, issuedBy: { id: link.issuedById, displayName: link.issuedByName },
-      } : null,
-      permissions: {
-        canEdit,
-        canManageLink: canEdit && linkIssuableStatuses.includes(view.status) && linkState !== "SUBMITTED",
-        canReassign: canReassignConsultation(actor, view.status),
-      },
-    });
-  }
+  const toDetail = (view: ConsultationView, actor: { appUserId: string; role: StaffRole }) => consultationDetailOf(view, actor, deps.phone);
 
   async function toListItem(view: ConsultationView, principal: StaffPrincipal): Promise<ConsultationListItem> {
     const link = view.latestLink;
     return consultationListItemSchema.parse({
       id: view.id, sequence: view.sequence, status: view.status, finalDecision: view.finalDecision, createdAt: view.createdAt, updatedAt: view.updatedAt,
-      patient: { id: view.patientId, name: view.patientName, phone: await maskedPhone(view) },
+      patient: { id: view.patientId, name: view.patientName, phone: await maskedPhone(view, deps.phone) },
       practitioner: practitionerOf(view),
       concernTypes: { patientSelected: view.patientSelected, practitionerConfirmed: view.practitionerConfirmed },
       questionnaireLink: link ? { state: questionnaireLinkState(link), expiresAt: link.expiresAt } : null,
-      canEdit: canEditConsultation(principal, view.practitionerId),
+      canEdit: canEditConsultation(principal, view.practitionerId, view.status),
+      safetyFlagCount: view.safetyFlagCount ?? null,
+      unreviewedSafetyFlagCount: view.unreviewedSafetyFlagCount ?? null,
     });
   }
 
@@ -185,6 +191,8 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
       if (input.status && input.status !== "ALL") filter.status = input.status;
       if (input.assignee === "MINE") filter.practitionerId = principal.appUserId;
       else if (input.assignee && input.assignee !== "ALL") filter.practitionerId = input.assignee.toLowerCase();
+      if (input.concernType && input.concernType !== "ALL") filter.concernType = input.concernType;
+      if (input.safety && input.safety !== "ALL") filter.safety = input.safety;
       const rows = await deps.store.search(filter);
       const page = rows.slice(0, limit);
       const consultations: ConsultationListItem[] = [];

@@ -170,6 +170,7 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       updatedAt: detailValue.updatedAt, patient: detailValue.patient, practitioner: detailValue.practitioner, concernTypes: detailValue.concernTypes,
       questionnaireLink: detailValue.questionnaireLink ? { state: detailValue.questionnaireLink.state, expiresAt: detailValue.questionnaireLink.expiresAt } : null,
       canEdit: detailValue.permissions.canEdit,
+      safetyFlagCount: found.round.safetyFlagCount, unreviewedSafetyFlagCount: found.round.unreviewedSafetyFlagCount,
     };
   };
   const syntheticToken = () => {
@@ -198,9 +199,16 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       }
       const status = typeof body?.status === "string" ? body.status : "ALL";
       const assignee = typeof body?.assignee === "string" ? body.assignee : "ALL";
+      const concernType = body?.concernType ?? "ALL";
+      const safety = body?.safety ?? "ALL";
       const all = patients.flatMap((patient) => patient.consultations.map((round) => locate(round.id)!))
         .filter(({ round }) => status === "ALL" || (status === "OPEN" ? round.status !== "FINALIZED" : status === "CLOSED" ? round.status === "FINALIZED" : round.status === status))
         .filter(({ round }) => assignee === "ALL" || round.practitioner.id === (assignee === "MINE" ? state.me.user.id : assignee))
+        .filter(({ round }) => concernType === "ALL" || [...round.concernTypes.patientSelected, ...round.concernTypes.practitionerConfirmed].includes(concernType as "NAIL" | "PAIN_INSOLE"))
+        .filter(({ round }) => {
+          const count = round.safetyFlagCount, remaining = round.unreviewedSafetyFlagCount;
+          return safety === "ALL" || (safety === "UNAVAILABLE" ? count == null : safety === "NONE" ? count === 0 : safety === "UNREVIEWED" ? remaining != null && remaining > 0 : count != null && count > 0 && remaining === 0);
+        })
         .sort((a, b) => b.round.createdAt.localeCompare(a.round.createdAt));
       const start = typeof body?.cursor === "string" ? Number(body.cursor.replace("idx:", "")) : 0;
       const page = all.slice(start, start + pageSize);

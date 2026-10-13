@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { consultationStatusSchema, type ConsultationStatus, type PatientConsultation, type PatientDetail, type PatientSummary } from "@outfoot/contracts";
+import { safetySummary } from "../consultations/consultationFormat";
 import UiBreadcrumb from "../ui/UiBreadcrumb.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
@@ -328,7 +329,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
           <h2 id="history-title">상담 회차</h2>
           <span v-if="historyState === 'ready'" id="history-count" class="muted" aria-live="polite">{{ historyCount }}</span>
         </div>
-        <p class="field-help">회차에서는 접수 상세(담당자·질문지 링크)를 엽니다. 사전답변·방문상담 등 상담 작업 화면은 아직 합성 시안입니다(T07~T08). 수정 가능 여부는 서버가 판단한 값입니다(담당 시술자·관리자).</p>
+        <p class="field-help">회차에서 사전답변·방문상담을 열고, 접수 상세에서 담당자·질문지 링크를 관리합니다. 수정 가능 여부는 서버가 판단한 값입니다(담당 시술자·관리자).</p>
         <p v-if="isAdmin" class="field-help">삭제된 상담은 이 목록에 나오지 않습니다. 관리자 상담 기록 조회는 아직 합성 예시입니다(T16).</p>
         <UiNotice v-if="historyState === 'loading'" live title="불러오는 중">상담 회차를 불러오고 있습니다.</UiNotice>
         <template v-else-if="historyState === 'error'">
@@ -352,7 +353,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
           </div>
           <div v-else class="table-scroll">
             <table class="data-table">
-              <thead><tr><th>회차·접수일</th><th>상담 유형</th><th>담당자</th><th>진행 상태</th><th>결론</th><th><span class="sr-only">이동</span></th></tr></thead>
+              <thead><tr><th>회차·접수일</th><th>상담 유형</th><th>담당자</th><th>진행 상태</th><th>결론</th><th>주의신호</th><th><span class="sr-only">이동</span></th></tr></thead>
               <tbody>
                 <tr v-for="item in visibleConsultations" :key="item.id">
                   <td class="nowrap num">{{ item.sequence }}회 · {{ formatDate(item.createdAt) }}</td>
@@ -363,7 +364,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
                   <td>{{ item.practitioner.displayName }}<small>{{ isMine(item) ? '내 담당 · ' : '' }}{{ item.canEdit ? '수정 가능' : '조회 전용' }}</small></td>
                   <td><UiStatusBadge :label="consultationStatusLabel[item.status]" :tone="consultationStatusTone[item.status]" /></td>
                   <td>{{ item.finalDecision ? decisionLabel[item.finalDecision] : '미확정' }}</td>
-                  <td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
+                  <td>{{ safetySummary(item) }}</td><td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/questionnaire`">상담 작업</RouterLink> · <RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
                 </tr>
               </tbody>
             </table>

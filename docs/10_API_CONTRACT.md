@@ -166,3 +166,15 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`, `ORIGIN_NOT_ALLOWED`, `METHOD_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, `NOT_FOUND`, `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LINK_EXPIRED`, `LINK_REVOKED`, `ALREADY_SUBMITTED`, `MEDIA_TOO_LARGE`, `MEDIA_INVALID`, `ANALYSIS_NOT_CONFIGURED`, `ANALYSIS_INPUT_INCOMPLETE`, `ANALYSIS_FAILED`, `AI_OUTPUT_INVALID`, `AI_OUTCOME_UNKNOWN`, `RESULT_STALE`, `RATE_LIMITED`. 현재 계약에 구현된 코드는 `AUTH_INVALID`, `ACCOUNT_DISABLED`, `FORBIDDEN`(T03 1단계), `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `ORIGIN_NOT_ALLOWED`, `CONFIG_INVALID`, `INTERNAL_ERROR`, 그리고 계정관리용 `VALIDATION_ERROR`, `VERSION_CONFLICT`, `LOGIN_ID_TAKEN`, `ACCOUNT_PROVISIONING_INCOMPLETE`, `AUTH_ACCOUNT_CONFLICT`, `SELF_CHANGE_NOT_ALLOWED`, `INVALID_STATE`, `PASSWORD_RESET_FAILED`, `AUTH_ADMIN_FAILED`(T03 후속), 환자용 `PATIENT_DUPLICATE_CANDIDATES`(T05, 오류 객체에 `duplicateCandidates`), 상담용 `SEQUENCE_CONFLICT`·`REQUEST_KEY_REUSED`(T06)입니다. `FORBIDDEN`은 T06부터 담당 외 상담 수정 거부에도 씁니다. `VALIDATION_ERROR`는 입력값 원문 없이 항목별 안내(`fieldErrors`)를 담습니다. `FORBIDDEN`은 실제 관리자 경로(계정관리)에서 쓰입니다. 경로 표는 경로마다 `path`(`:이름` 부분 허용)·`method`를 두며, 같은 경로의 다른 방식은 `405`와 `Allow`로 답합니다.
 
 모든 오류 메시지는 개인정보·내부 프롬프트·공급자 키·스택트레이스를 노출하지 않습니다. 실제 OpenAPI 파일은 `packages/contracts/openapi.yaml`에서 관리합니다.
+
+## 상담 작업·방문 기록 (T08, P43~P45 구현 제안)
+
+| 경로 | 요청·응답 | 조건 |
+| --- | --- | --- |
+| `GET /consultations/:id/work` | consultation(마스킹 번호·담당·현재 권한), submission(id·definitionVersion·answers·submittedAt 또는 null), visit(최신 개정 또는 null), permissions.canSave, safetyFlags | 직원 인증·같은 기관. 원답 버전 미지원은 다른 버전으로 해석하지 않으며 저장 불가 |
+| `PUT /consultations/:id/visit` | version(상담 version), completionState(DRAFT/COMPLETE), confirmedTypes, fields, additionalAnswers, confirmations. 응답 `{work, changed}` | 128KiB 상한, 정의하지 않은 기관·기록자·확인자·시각 거부. 같은 기관 관리자·담당자, 제출 존재, 허용 단계 |
+
+- version이 오래됐고 내용도 다르면 409 VERSION_CONFLICT. 최신 저장 내용과 같으면 현재 권한·단계 재검사 뒤 changed=false(버전이 오래돼도 추가 저장 없음). 요청 식별자로 과거 모든 저장 성공 여부를 증명하는 API는 아니며, 그 뒤 다른 수정이 있으면 같은 재전송도 충돌할 수 있습니다. 결과 불명에서는 같은 입력·버전을 유지하거나 최신값을 조회해 명시적으로 새 편집을 시작합니다.
+- 본문의 확인값은 `{status: UNCONFIRMED|CONFIRMED, value?, reason, note}`이며 응답/DB는 confirmedBy·confirmedAt를 서버에서 더합니다. 입력 형식 오류는 400(항목별 fieldErrors), 담당 외 403, 타기관/없는 상담 404, 미제출·종결·미지원 버전·허용하지 않은 단계는 409 INVALID_STATE입니다. 문항 정정 이유/메모는 각 1000자, 방문 장문은 2000자 상한입니다. 오류·로그에는 답변 원문을 넣지 않습니다.
+- 안전 후보는 출처 문항·해당 응답·저장된 확인 상태/메모를 보여주며 진단·위험점수는 없습니다. 원답 후보는 정정해도 삭제하지 않고 새 확인값·추가 유형의 후보도 합칩니다. 원답·추가 답·방문 입력은 별개입니다.
+- `POST /consultations/search`에 concernType(ALL/NAIL/PAIN_INSOLE)·safety(ALL/NONE/UNREVIEWED/REVIEWED/UNAVAILABLE)를 추가했습니다. 유형은 최신 확인 유형 우선, 주의 NONE은 지원되는 제출의 후보 0개, UNREVIEWED는 미확인 후보 있음, REVIEWED는 후보가 있고 모두 확인, UNAVAILABLE은 미제출/미지원 버전입니다. 목록·환자 회차의 safetyFlagCount/unreviewedSafetyFlagCount는 이 기준의 건수(null은 판정 불가)이며 필터는 서버 SQL에서 페이지 제한 전에 적용합니다.
