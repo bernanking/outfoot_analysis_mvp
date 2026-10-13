@@ -75,7 +75,7 @@ describe("staff layout with a signed-in session", () => {
     expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
     const admin = await mountLayout("/admin/users", "ADMIN");
     expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
-    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("실제 연결: 환자 관리 · 상담 목록·접수·사전답변·방문상담 · 사용자 관리");
+    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("실제 연결: 환자 관리 · 상담 목록·접수·사전답변·방문상담·사진 · 사용자 관리");
     expect(admin.wrapper.get(".sidebar-foot").text()).toContain("합성 시안: 예시 상담 작업(사진·분석·결과 포함)·기록 화면");
     await admin.router.push("/admin/records/audit");
     await flushPromises();

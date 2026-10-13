@@ -48,8 +48,8 @@ describe("staff login page (real authentication)", () => {
   it("states which screens are connected after login without calling every screen real or every screen synthetic (T05·T06)", async () => {
     const { wrapper } = await openLogin();
     const note = wrapper.get(".auth-footnote").text();
-    expect(note).toContain("환자 관리, 상담 목록·접수(질문지 링크 발급 포함), 사용자 관리(관리자)는 실제 서버에 연결");
-    expect(note).toContain("상담 작업(사전답변·방문상담·사진·분석·결과)·기록 화면과 환자 질문지 작성은 아직 합성 데이터 시안");
+    expect(note).toContain("환자 관리, 상담 목록·접수·사전답변·방문상담·사진, 사용자 관리(관리자)는 실제 서버에 연결");
+    expect(note).toContain("분석·최종결과·기록 화면과 예시 상담은 합성 데이터 시안");
     expect(note).not.toContain("업무 기능은 연결 전");
   });
 

@@ -110,7 +110,7 @@ onUnmounted(() => {
       <div class="sidebar-foot">
         <button class="sidebar-logout" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
         <p>로그인: 실제 인증 연결</p>
-        <p>실제 연결: 환자 관리 · 상담 목록·접수·사전답변·방문상담{{ isAdmin ? ' · 사용자 관리' : '' }}</p>
+        <p>실제 연결: 환자 관리 · 상담 목록·접수·사전답변·방문상담·사진{{ isAdmin ? ' · 사용자 관리' : '' }}</p>
         <p>합성 시안: 예시 상담 작업(사진·분석·결과 포함){{ isAdmin ? '·기록' : '' }} 화면</p>
       </div>
     </aside>

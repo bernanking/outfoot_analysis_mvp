@@ -118,3 +118,7 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 2026-09-22에는 Vue 정적 자산을 Workers Assets로, `/api/v1`을 `apps/api`의 Worker로 처리하고, 업무 데이터는 D1, 이미지는 R2, 장기 작업은 D1 작업 테이블과 Queues 검토로 계획했습니다. 실제 구현은 상태 확인·합성 데모 경로 두 개뿐이었고 원격 자원은 만들지 않았습니다. 2026-10-02 T01A에서 `apps/api`, Cloudflare Vite 플러그인, D1·R2 바인딩, 데모 API를 제거했습니다.
 
 T08(2026-10-08)은 같은 직원 API/DB 경계에 work 조회·visit 저장을 추가하며 `@outfoot/questionnaire-definitions`의 순수 방문 정의·검증을 웹과 core가 공유합니다. 원답 조회/불변 방문 개정 SQL은 Edge 어댑터에만 있고 신규 플랫폼·외부 API·인프라는 추가하지 않습니다.
+
+### T09 파일 연결 (2026-10-13)
+
+웹 services/media → 업무 API(현재 기관/담당/공개 링크 검사) → 직접 DB(outfoot_api)와 Storage REST(서버 키). 업로드는 허용된 quarantine 서명URL로 브라우저가 직접 전송, 완료 API가 실제 바이트를 검사해 별도 불변 final객체와 메타데이터를 연결합니다. Cloudflare 업무 API/프록시는 추가하지 않습니다. Signed URL 로그 설정과 부분 실패/원본 보존은 보안 문서의 T09 항목을 따릅니다.

@@ -8,6 +8,7 @@
 // - 게이트웨이(Kong) 컨테이너 로그·함수 로그에서 이번 실행의 토큰이 보이지 않는지 확인합니다(로컬 플랫폼 로그 확인, 원격은 T17·T18A).
 // - 키·토큰·비밀번호·DB 접속 문자열·응답 본문·답변 원문은 출력하지 않습니다. 직원 로그인은 1회입니다.
 import { spawnSync } from "node:child_process";
+import { checkLocalStorageLogging } from "./local-storage-logging.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
@@ -53,17 +54,23 @@ export function countLeaks(text, secrets) {
 }
 
 /** 로그 원문은 판정에만 쓰고, 출력 가능한 판정/개수만 반환합니다. */
-export function checkGatewayLogs(startedAt, secrets) {
+export function checkGatewayLogs(startedAt, secrets, deps = {}) {
   const incomplete = (error) => ({ label: "게이트웨이 로그 토큰 검사", outcome: "INCOMPLETE", detail: `GATEWAY_LOGS · ${safeErrorCode(error)} · stdout·stderr 전체 수집 실패` });
   let collected;
   try {
-    collected = spawnSync("docker", ["logs", "--since", startedAt.toISOString(), kongContainer], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, timeout: 30000 });
+    collected = (deps.run ?? spawnSync)("docker", ["logs", "--since", startedAt.toISOString(), kongContainer], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, timeout: 30000 });
   } catch (error) { return incomplete(error); }
   // 부분 출력에 경로가 있더라도 정상 종료·양쪽 스트림 수집이 확인되지 않으면 판정하지 않습니다.
   if (collected.error || collected.status !== 0 || collected.signal || typeof collected.stdout !== "string" || typeof collected.stderr !== "string") return incomplete(collected.error);
   const kongText = `${collected.stdout}\n${collected.stderr}`;
   const sawPublicPath = kongText.includes(publicQuestionnairePaths.submit);
   const leaks = countLeaks(kongText, secrets);
+  // T09는 signed URL query 토큰 때문에 로컬 proxy 접근·오류 로그를 수집하지 않습니다.
+  // 빈 로그만으로 통과시키지 않고 실제 생성 설정을 별도로 확인합니다. 이전 경로 관찰 근거와 구분합니다.
+  if (!sawPublicPath && (deps.checkLogging ?? checkLocalStorageLogging)().ok) return {
+    label: "게이트웨이(Kong) proxy 로그 비수집 설정 확인·양쪽 출력 토큰 0건(T09 정책)",
+    outcome: leaks === 0 ? "PASS" : "FAIL", detail: `경로 관찰 대신 비수집 설정 확인 · 토큰 ${leaks}건`,
+  };
   return {
     label: "게이트웨이(Kong) 로그: 공개 질문지 요청 경로는 기록되고 토큰은 0건(토큰은 본문으로만 전송)",
     outcome: sawPublicPath && leaks === 0 ? "PASS" : "FAIL",

@@ -1,3 +1,6 @@
+import { createMediaService } from "@outfoot/api-core";
+import { createPostgresMediaStore } from "./mediaDatabase.ts";
+import { createSupabaseMediaStorage } from "./mediaStorage.ts";
 // Supabase Edge Functions(Deno) 진입점입니다. 실행환경 연동(환경변수 읽기, 로그 출력, DB 연결, 토큰 검증 키 주소)은
 // 이 폴더에만 두고, 요청 처리와 업무 규칙(직원 인증 판단 포함)은 런타임 중립 패키지 @outfoot/api-core에 둡니다.
 // 함수 게이트웨이의 JWT 검사는 끄고(config.toml verify_jwt = false) 직원 인증·공개 질문지 토큰을 api-core 경로별로 검사합니다(T03·T07).
@@ -52,7 +55,7 @@ function buildStaffAuthenticator(): StaffAuthenticator | undefined {
   });
 }
 
-// 관리자 계정관리 설정(T03 후속). SUPABASE_SERVICE_ROLE_KEY는 Supabase가 함수에 자동 주입하는 서버 전용 키로, Auth Admin API 호출에만 쓰고
+// 관리자 계정관리 설정(T03 후속). SUPABASE_SERVICE_ROLE_KEY는 Supabase가 함수에 자동 주입하는 서버 전용 키로, Auth Admin API와 T09 Storage REST 호출에만 쓰고
 // 웹·응답·로그에 내보내지 않습니다. AUTH_EMAIL_DOMAIN은 로그인 아이디 → 내부 인증 이메일 도메인(웹 VITE_AUTH_EMAIL_DOMAIN과 같은 값)으로
 // 함수 비밀값에 넣습니다. 누락·형식 오류면 변수 이름만 로그에 남기고 계정관리 경로는 인증·권한 검사 뒤 CONFIG_INVALID로 답합니다(/me는 영향 없음).
 function buildAccountAdmin(): AccountAdmin | undefined {
@@ -121,6 +124,19 @@ function buildPublicQuestionnaireService(): PublicQuestionnaireService | undefin
   return createPublicQuestionnaireService({ store: createPostgresPublicQuestionnaireStore(sharedDatabase(dbUrl)) });
 }
 
+// 서명 URL이 요청 로그에 기록되는 환경에서는 파일 기능을 켜지 않습니다. 로컬 wrapper가 Kong 설정을 확인한 실행에만 주입합니다.
+function buildMediaService() {
+  const dbUrl = readEnv("SUPABASE_DB_URL")?.trim();
+  const url = readEnv("SUPABASE_URL")?.trim();
+  const key = readEnv("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+  const publicUrl = readEnv("MEDIA_PUBLIC_STORAGE_URL")?.trim();
+  const loggingSafe = readEnv("MEDIA_SIGNED_URL_LOGGING_SAFE") === "true";
+  if (!dbUrl || !isPostgresUrl(dbUrl) || !url || !isHttpUrl(url) || !key || !publicUrl || !isHttpUrl(publicUrl) || !loggingSafe) return undefined;
+  const parsed = new URL(publicUrl);
+  if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== "/storage/v1" || (parsed.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(parsed.hostname))) return undefined;
+  return createMediaService({ store: createPostgresMediaStore(sharedDatabase(dbUrl)), storage: createSupabaseMediaStorage({ supabaseUrl: url, publicStorageUrl: publicUrl, serviceRoleKey: key }) });
+}
+
 const handler = createApiHandler({
   runtime: "supabase-edge",
   readEnv,
@@ -131,6 +147,7 @@ const handler = createApiHandler({
   consultationService,
   visitService: patientDeps ? createVisitService({ store: createPostgresVisitStore(sharedDatabase(patientDeps.dbUrl)), phone: patientDeps.phone }) : undefined,
   publicQuestionnaireService: buildPublicQuestionnaireService(),
+  mediaService: buildMediaService(),
 });
 
 Deno.serve(handler);

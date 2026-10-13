@@ -57,6 +57,16 @@ describe("navigation scroll and focus", () => {
     expect(scrollBehavior(location(1, "#main-content"), location(1), null)).toEqual({ el: "#main-content" });
   });
 
+  it("never hands a public questionnaire fragment to the DOM scroll selector", () => {
+    renderPage();
+    for (const path of ["/q", "/q/", "/Q", "/q/preview-active"]) {
+      const to = location(1, "#synthetic-questionnaire-fragment", path);
+      expect(scrollBehavior(to, location(0), null)).toEqual({ top: 0 });
+      expect(scrollBehavior(to, location(1, "#previous-synthetic-fragment", path), null)).toBe(false);
+      expect(scrollBehavior(to, location(1), { left: 0, top: 80 })).toEqual({ left: 0, top: 80 });
+    }
+  });
+
   it("focuses the next screen heading after an in-app link", async () => {
     const pinia = createPinia();
     setActivePinia(pinia);

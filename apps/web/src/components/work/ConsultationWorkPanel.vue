@@ -9,6 +9,7 @@ import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
 import ConnectedVisitForm from "./ConnectedVisitForm.vue";
 import OriginalAnswers from "./OriginalAnswers.vue";
+import MediaPanel from "../media/MediaPanel.vue";
 import { concernText, consultationStatusLabel, consultationStatusTone, formatDateTime } from "../patients/patientFormat";
 import { consultationErrorText, linkBadge, outcomeUnknown, sessionEnded } from "../consultations/consultationFormat";
 import { getConsultationWork, saveConsultationVisit } from "../../services/consultationWork";
@@ -20,7 +21,7 @@ const props = defineProps<{ consultationId: string }>();
 const route = useRoute();
 const session = useSessionStore();
 const tab = computed(() => String(route.name).replace("consultation-", ""));
-const connectedTab = computed(() => tab.value === "questionnaire" || tab.value === "visit");
+const connectedTab = computed(() => tab.value === "questionnaire" || tab.value === "visit" || tab.value === "media");
 const base = `/consultations/${props.consultationId}`;
 const work = ref<ConsultationWorkResponse | null>(null);
 const phase = ref<"loading" | "ready" | "error" | "not-found">("loading");
@@ -44,6 +45,10 @@ let disposed = false;
 let sequence = 0;
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const definition = computed(() => work.value?.submission ? definitionByVersion(work.value.submission.definitionVersion) : undefined);
+const footprintRequired = computed(() => {
+  const types = work.value?.visit?.confirmedTypes ?? work.value?.consultation.concernTypes.patientSelected;
+  return types?.length ? types.includes("PAIN_INSOLE") : undefined;
+});
 const dirty = computed(() => !!frozen.value || !!draft.value && JSON.stringify(draft.value) !== baseline.value);
 const canSave = computed(() => !!work.value?.permissions.canSave && !!definition.value && !!work.value.submission && currentness.value === "CURRENT" && !gone.value && !denied.value && !conflict.value && !reloading.value);
 const locked = computed(() => !canSave.value || saving.value || !!frozen.value);
@@ -207,13 +212,13 @@ onUnmounted(() => { disposed = true; clearPrivateState(); window.removeEventList
     <template v-else-if="phase === 'error'"><h1>상담 작업</h1><UiNotice live tone="danger" title="상담을 불러오지 못했습니다">{{ loadError }}</UiNotice><button class="secondary-button" type="button" @click="load(true)">다시 시도</button></template>
     <template v-else-if="work">
       <div class="page-heading">
-        <div><UiBreadcrumb :items="[{ label: '상담 관리', to: '/consultations' }, { label: work.consultation.patient.name, to: `/patients/${work.consultation.patient.id}` }, { label: tab === 'questionnaire' ? '사전답변' : '방문상담' }]" /><h1>{{ work.consultation.patient.name }} · {{ work.consultation.sequence }}회 상담</h1><p class="muted">담당 {{ work.consultation.practitioner.displayName }} · {{ work.permissions.canSave ? '수정 가능' : '조회 전용' }}</p></div>
+        <div><UiBreadcrumb :items="[{ label: '상담 관리', to: '/consultations' }, { label: work.consultation.patient.name, to: `/patients/${work.consultation.patient.id}` }, { label: tab === 'questionnaire' ? '사전답변' : tab === 'media' ? '사진·발도장' : '방문상담' }]" /><h1>{{ work.consultation.patient.name }} · {{ work.consultation.sequence }}회 상담</h1><p class="muted">담당 {{ work.consultation.practitioner.displayName }} <template v-if="tab !== 'media'"> · {{ work.permissions.canSave ? '수정 가능' : '조회 전용' }}</template></p></div>
         <div class="heading-actions"><RouterLink class="quiet-link" to="/consultations">상담 목록으로</RouterLink><RouterLink class="quiet-link" :to="`${base}/intake`">접수·링크 관리</RouterLink></div>
       </div>
       <div class="context-strip" aria-label="상담 상태"><UiStatusBadge :label="consultationStatusLabel[work.consultation.status]" :tone="consultationStatusTone[work.consultation.status]" /><UiStatusBadge :label="!work.submission ? '주의신호 미확인' : definition ? `주의신호 ${work.safetyFlags.length} · 미확인 ${pendingCautions}` : '주의신호 판정 불가'" :tone="pendingCautions ? 'warning' : 'neutral'" /><span class="save-status">{{ saveText }}</span></div>
       <UiNotice v-if="currentness === 'STALE'" live tone="warning" title="마지막으로 불러온 값입니다">현재 저장값을 확인하지 못했습니다. 아래 기록은 바뀌었을 수 있으며 다시 불러올 때까지 저장할 수 없습니다. {{ loadError }}</UiNotice>
-      <UiNotice v-if="!work.permissions.canSave || denied" title="조회 전용 · 저장할 수 없습니다" tone="warning">담당 시술자·관리자만 허용된 상담 단계에서 방문 기록을 저장할 수 있습니다.</UiNotice>
-      <nav class="work-tabs" aria-label="상담 작업 단계"><RouterLink :to="`${base}/questionnaire`" :aria-current="tab === 'questionnaire' ? 'page' : undefined">사전답변 <small>{{ work.submission ? '제출 완료' : '제출 대기' }}</small></RouterLink><RouterLink :to="`${base}/visit`" :aria-current="tab === 'visit' ? 'page' : undefined">방문상담 <small>{{ work.visit?.completionState === 'COMPLETE' ? '확인 완료' : work.visit ? '작성 중' : '시작 전' }}</small></RouterLink><span>사진·발도장 · 연결 예정</span><span>분석·보완 · 연결 예정</span><span>최종결과 · 연결 예정</span></nav>
+      <UiNotice v-if="tab !== 'media' && (!work.permissions.canSave || denied)" title="조회 전용 · 저장할 수 없습니다" tone="warning">담당 시술자·관리자만 허용된 상담 단계에서 방문 기록을 저장할 수 있습니다.</UiNotice>
+      <nav class="work-tabs" aria-label="상담 작업 단계"><RouterLink :to="`${base}/questionnaire`" :aria-current="tab === 'questionnaire' ? 'page' : undefined">사전답변 <small>{{ work.submission ? '제출 완료' : '제출 대기' }}</small></RouterLink><RouterLink :to="`${base}/visit`" :aria-current="tab === 'visit' ? 'page' : undefined">방문상담 <small>{{ work.visit?.completionState === 'COMPLETE' ? '확인 완료' : work.visit ? '작성 중' : '시작 전' }}</small></RouterLink><RouterLink :to="`${base}/media`" :aria-current="tab === 'media' ? 'page' : undefined">사진·발도장</RouterLink><span>분석·보완 · 연결 예정</span><span>최종결과 · 연결 예정</span></nav>
       <section class="surface-card saved-context" aria-label="저장된 상담 요약">
         <button class="summary-toggle" type="button" :aria-expanded="summaryOpen" aria-controls="connected-summary" @click="summaryOpen = !summaryOpen">저장된 상담 요약 {{ summaryOpen ? '접기' : '펼치기' }}</button>
         <dl v-show="summaryOpen" id="connected-summary" class="detail-grid"><div><dt>환자 원선택</dt><dd>{{ concernText(work.consultation.concernTypes.patientSelected) || '미선택' }}</dd></div><div><dt>저장된 확인 유형</dt><dd>{{ concernText(work.visit?.confirmedTypes ?? []) || '미확인' }}</dd></div><div><dt>저장된 불편점수</dt><dd>{{ work.visit?.fields.V04 === undefined ? '미확인' : `${work.visit.fields.V04} / 10` }}</dd></div><div><dt>저장된 방문 기록</dt><dd>{{ storedVisitText }}</dd></div></dl>
@@ -222,14 +227,15 @@ onUnmounted(() => { disposed = true; clearPrivateState(); window.removeEventList
       <UiNotice v-if="message" live :tone="message.tone" :title="message.title">{{ message.body }}</UiNotice>
       <div class="action-row"><button class="secondary-button" type="button" :disabled="saving || reloading" @click="load()">{{ reloading ? '불러오는 중…' : '현재 저장값 불러오기' }}</button><span v-if="latestLoaded" class="field-help">현재 저장값을 갱신했습니다. 내 입력과 편집 기준 버전 {{ editVersion }}은 유지했습니다.</span></div>
       <section v-if="latestLoaded && (dirty || conflict)" class="surface-card form-stack" aria-label="현재 저장값 비교"><h2>현재 저장값 · 상담 버전 {{ work.consultation.version }}</h2><p>{{ storedVisitText }}</p><p>주호소: {{ work.visit?.fields.V02 ?? '미입력' }} · 현재 불편점수: {{ work.visit?.fields.V04 ?? '미입력' }}</p><details><summary>현재 저장값 전체 비교</summary><dl class="current-value-list"><div v-for="(value, key) in work.visit?.fields ?? {}" :key="key"><dt>{{ visitFields.find(field => field.id === key)?.label ?? key }} · {{ key }}</dt><dd>{{ valueText(value) }}</dd></div></dl><OriginalAnswers v-if="work.submission" :submission="work.submission" :visit="work.visit" :base="base" /></details><button class="secondary-button" type="button" :disabled="saving || gone || currentness !== 'CURRENT'" @click="restart">내 입력 버리고 현재 값으로 다시 시작</button></section>
-      <UiNotice v-if="!connectedTab" title="아직 연결되지 않은 상담 단계입니다">이 상담의 사진·분석·최종결과는 후속 작업에서 연결합니다. 합성 시안의 결과를 이 상담에 표시하거나 저장하지 않습니다.</UiNotice>
+      <UiNotice v-if="!connectedTab" title="아직 연결되지 않은 상담 단계입니다">이 상담의 분석·최종결과는 후속 작업에서 연결합니다. 합성 시안의 결과를 이 상담에 표시하거나 저장하지 않습니다.</UiNotice>
+      <MediaPanel v-else-if="tab === 'media'" :access="{ kind: 'staff', consultationId }" :footprint-required="footprintRequired" />
       <template v-else-if="!work.submission"><UiNotice title="사전질문지가 아직 제출되지 않았습니다">질문지 상태: {{ linkBadge(work.consultation.questionnaireLink).label }}. 제출된 원답이 있어야 방문 기록을 시작합니다.</UiNotice><RouterLink class="text-link" :to="`${base}/intake`">질문지 링크 관리</RouterLink></template>
       <OriginalAnswers v-else-if="tab === 'questionnaire'" :submission="work.submission" :visit="work.visit" :base="base" />
       <template v-else-if="draft">
         <section class="surface-card form-stack"><h2>저장된 방문 기록</h2><p>{{ storedVisitText }}</p><p class="field-help">저장할 때마다 별도 개정 기록을 남깁니다. 아래 입력 상태는 저장된 확인 완료 표시를 바꾸지 않습니다.</p></section>
-        <ConnectedVisitForm v-model:draft="draft" :submission="work.submission" :disabled="locked" :errors="errors" :caution-ids="work.safetyFlags.map(flag => flag.questionId)" />
+        <ConnectedVisitForm v-model:draft="draft" :submission="work.submission" :disabled="locked" :errors="errors" :caution-ids="work.safetyFlags.map(flag => flag.questionId)" :media-path="`${base}/media`" />
         <div v-if="Object.keys(errors).length" class="surface-card work-error-summary" tabindex="-1"><strong>입력 확인</strong><ul><li v-for="(error, key) in errors" :key="key">{{ key }} · {{ error }}</li></ul></div>
-        <div class="action-bar work-actions"><button class="secondary-button" type="button" :disabled="saving || !dirty || currentness !== 'CURRENT' || !!frozen || conflict || gone" @click="restart">변경 취소</button><template v-if="frozen"><button class="primary-button" type="button" :disabled="!canSave || saving" @click="save(frozen.completionState)">{{ saving ? '확인 중…' : '같은 입력으로 저장 결과 다시 확인' }}</button></template><template v-else><button class="secondary-button" type="button" :disabled="!canSave || saving" @click="save('DRAFT')">{{ saving ? '저장 중…' : '작성 중으로 저장' }}</button><button class="primary-button" type="button" :disabled="!canSave || saving" @click="save('COMPLETE')">확인 완료로 저장</button></template><span class="field-help">사진·발도장은 T09 연결 예정</span></div>
+        <div class="action-bar work-actions"><button class="secondary-button" type="button" :disabled="saving || !dirty || currentness !== 'CURRENT' || !!frozen || conflict || gone" @click="restart">변경 취소</button><template v-if="frozen"><button class="primary-button" type="button" :disabled="!canSave || saving" @click="save(frozen.completionState)">{{ saving ? '확인 중…' : '같은 입력으로 저장 결과 다시 확인' }}</button></template><template v-else><button class="secondary-button" type="button" :disabled="!canSave || saving" @click="save('DRAFT')">{{ saving ? '저장 중…' : '작성 중으로 저장' }}</button><button class="primary-button" type="button" :disabled="!canSave || saving" @click="save('COMPLETE')">확인 완료로 저장</button></template><RouterLink class="text-link" :to="`${base}/media`">사진·발도장 관리</RouterLink></div>
       </template>
       <div v-if="tab === 'questionnaire'" class="action-bar"><p class="muted">원답은 읽기 전용입니다. 확인값은 방문상담에서 입력합니다.</p><RouterLink class="primary-link" :to="`${base}/visit`">다음: 방문상담</RouterLink></div>
     </template>

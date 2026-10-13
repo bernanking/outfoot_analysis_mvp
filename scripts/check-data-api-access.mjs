@@ -82,13 +82,14 @@ async function main() {
   try { env = JSON.parse(status.stdout); } catch { console.error("검사 미완료: 상태 출력을 해석하지 못했습니다."); process.exit(2); }
   const apiUrl = env.API_URL;
   if (!apiUrl || !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(apiUrl)) { console.error("검사 미완료: 로컬 API 주소가 아닙니다(원격 검사 금지)."); process.exit(2); }
-  const tables = ["organizations", "app_users", "patients", "consultations", "consultation_concern_types", "audit_logs", "questionnaire_links", "questionnaire_submissions", "visit_records"];
+  const tables = ["organizations", "app_users", "patients", "consultations", "consultation_concern_types", "audit_logs", "questionnaire_links", "questionnaire_submissions", "visit_records", "media_assets", "media_assessments", "footprint_slot_records"];
   // 수정 시도 본문: 테이블에 있는 열이어야 권한 검사까지 갑니다(없는 열은 형식 오류로 끝나 판정 불가).
-  const patchBody = { consultation_concern_types: { concern_type: "NAIL" }, audit_logs: { action: "USER_CREATED" }, questionnaire_submissions: { definition_version: "probe" }, visit_records: { definition_version: "probe" } };
+  const patchBody = { consultation_concern_types: { concern_type: "NAIL" }, audit_logs: { action: "USER_CREATED" }, questionnaire_submissions: { definition_version: "probe" }, visit_records: { definition_version: "probe" }, media_assets: { state: "REMOVED" }, media_assessments: { quality: "UNUSABLE" }, footprint_slot_records: { state: "NOT_PROVIDED" } };
   const rpcFunctions = [
     "set_updated_at", "app_users_check_status_transition", "consultations_check_transition",
     "questionnaire_submissions_immutable", "questionnaire_submissions_check_link", "questionnaire_links_check_submission",
     "visit_records_immutable", "visit_records_check_insert",
+    "media_assets_check_write", "media_records_check_insert", "media_records_immutable",
   ];
   const records = [];
   const notes = [];

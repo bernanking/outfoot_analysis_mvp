@@ -31,3 +31,6 @@ export {
 export type { VisitStore, VisitTransaction } from "./ports.ts";
 
 export { createVisitService, type VisitService, type VisitServiceDeps } from "./modules/visits/visits.ts";
+
+export * from "./mediaPorts.ts";
+export { createMediaService, type MediaService } from "./modules/media/media.ts";

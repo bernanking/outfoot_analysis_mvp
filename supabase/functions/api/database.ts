@@ -367,9 +367,9 @@ function toView(row: ViewRow): ConsultationListRow {
 /**
  * 상담 접수·조회·담당자·질문지 링크(T06)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단은 @outfoot/api-core가 합니다.
  * 열 목록은 마이그레이션 20261006120000_t06_consultations.sql에서 outfoot_api에 연 열과 같아야 합니다. 링크의 토큰 해시는 쓰기만 하고 읽지 않습니다.
- * 링크 만료(expired)는 DB 현재 시각(트랜잭션 시작 시각)으로 판단합니다.
+ * 링크 만료(expired)는 DB 벽시계(clock_timestamp)로 판단하여 잠금 대기 시간을 포함합니다.
  */
-function consultationOperations() {
+export function consultationOperations() {
   // 모든 쿼리에서 상담 테이블 별칭은 c입니다.
   const columns = (tx: Transaction) => tx`
     c.id::text as "id", c.organization_id::text as "organizationId", c.patient_id::text as "patientId", c.practitioner_id::text as "practitionerId",
@@ -381,7 +381,7 @@ function consultationOperations() {
     l.id::text as "id", l.consultation_id::text as "consultationId", l.issued_by::text as "issuedById",
     (select iu.display_name from public.app_users iu where iu.organization_id = l.organization_id and iu.id = l.issued_by) as "issuedByName",
     l.created_at as "issuedAt", l.expires_at as "expiresAt", l.revoked_at as "revokedAt", l.revoke_reason as "revokeReason", l.submitted_at as "submittedAt",
-    (l.expires_at <= now()) as "expired"`;
+    (l.expires_at <= clock_timestamp()) as "expired"`;
   // 화면용 상담: 환자 이름·암호문, 담당자 이름·역할·상태, 상담 유형, 가장 최근 링크(발급 시각 순). 삭제되지 않은 상담만.
   const viewQuery = (tx: Transaction, where: Fragment, tail: Fragment) => tx<ViewRow[]>`
     select ${columns(tx)},
@@ -402,7 +402,7 @@ function consultationOperations() {
     join public.app_users u on u.organization_id = c.organization_id and u.id = c.practitioner_id
     left join lateral (
       select l.id::text as id, l.issued_by::text as issued_by, iu.display_name as issued_by_name, l.created_at, l.expires_at, l.revoked_at, l.revoke_reason,
-        l.submitted_at, (l.expires_at <= now()) as expired
+        l.submitted_at, (l.expires_at <= clock_timestamp()) as expired
       from public.questionnaire_links l
       join public.app_users iu on iu.organization_id = l.organization_id and iu.id = l.issued_by
       where l.organization_id = c.organization_id and l.consultation_id = c.id
@@ -591,9 +591,11 @@ export function createPostgresVisitStore(sql: Sql): VisitStore {
       lockStaff, lockConsultation, updateConsultation, view, appendAudit,
       async readSubmission(organizationId, consultationId) {
         const [row] = await tx<(Omit<ConsultationSubmission, "submittedAt"> & { submittedAt: Date })[]>`
-          select id::text as "id", definition_version as "definitionVersion", answers as "answers", submitted_at as "submittedAt"
-          from public.questionnaire_submissions
-          where organization_id = ${organizationId}::uuid and consultation_id = ${consultationId}::uuid`;
+          select s.id::text as "id", s.definition_version as "definitionVersion", s.answers as "answers", s.submitted_at as "submittedAt",
+            coalesce((select array_agg(m.id::text order by m.id) from public.media_assets m
+              where m.organization_id = s.organization_id and m.consultation_id = s.consultation_id and m.submission_id = s.id), '{}') as "mediaIds"
+          from public.questionnaire_submissions s
+          where s.organization_id = ${organizationId}::uuid and s.consultation_id = ${consultationId}::uuid`;
         return row ? { ...row, submittedAt: row.submittedAt.toISOString() } : null;
       },
       readVisit,
@@ -647,12 +649,12 @@ const toSubmission = (row: SubmissionRow): QuestionnaireSubmissionRecord => ({ .
 
 /**
  * 공개 질문지(T07)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단(상태·재전송·검증)은 @outfoot/api-core가 합니다.
- * 토큰 원문은 받지 않고 해시로만 찾습니다. 만료는 트랜잭션 시각(now())으로 판단합니다. 잠금 순서는 상담(공유) → 링크(배타)입니다.
+ * 토큰 원문은 받지 않고 해시로만 찾습니다. 만료는 잠금 대기 뒤 DB 벽시계로 판단합니다. 잠금 순서는 상담 → 링크 → 파일(모두 배타)입니다.
  */
 export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestionnaireStore {
   const linkColumns = (tx: Transaction): Fragment => tx`
     l.id::text as "linkId", l.organization_id::text as "organizationId", l.consultation_id::text as "consultationId",
-    l.expires_at as "expiresAt", (l.expires_at <= now()) as "expired", l.revoked_at as "revokedAt", l.revoke_reason as "revokeReason",
+    l.expires_at as "expiresAt", (l.expires_at <= clock_timestamp()) as "expired", l.revoked_at as "revokedAt", l.revoke_reason as "revokeReason",
     l.submitted_at as "submittedAt", c.status as "consultationStatus", (c.deleted_at is not null) as "consultationDeleted",
     (o.status = 'ACTIVE') as "organizationActive"`;
   const linkFrom = (tx: Transaction): Fragment => tx`
@@ -662,11 +664,11 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
 
   const transactionFor = (tx: Transaction): PublicQuestionnaireTransaction => ({
     async lockConsultation(organizationId, consultationId) {
-      // 공유 잠금: 같은 상담의 링크 재발급·폐기(상담 행 배타 잠금)와 차례로 처리합니다. 논리삭제된 상담은 서버 역할 정책상 잠금 대상이 아니라 null입니다.
+      // T09: 제출 파일 binding과 업로드 완료도 상담부터 배타 잠금하여 잠금 승격 교착을 막습니다.
       const [row] = await tx<{ status: PublicQuestionnaireLink["consultationStatus"] }[]>`
         select c.status as "status" from public.consultations c
         where c.organization_id = ${organizationId}::uuid and c.id = ${consultationId}::uuid and c.deleted_at is null
-        for share`;
+        for update`;
       return row ? { status: row.status, deleted: false } : null;
     },
     async readLink(linkId) {
@@ -675,7 +677,8 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
     },
     async lockOpenLink(linkId) {
       // 폐기·제출된 링크는 서버 역할의 수정 정책(USING)이 잠금 대상에서 빼므로 비어 있으면 열린 링크가 아닙니다(호출자가 다시 읽어 판단).
-      const rows = await tx`select 1 from public.questionnaire_links l where l.id = ${linkId}::uuid and l.revoked_at is null and l.submitted_at is null for update of l`;
+      const rows = await tx`select 1 from public.questionnaire_links l where l.id = ${linkId}::uuid and l.revoked_at is null and l.submitted_at is null
+        and l.expires_at > clock_timestamp() for update of l`;
       return rows.length === 1;
     },
     async findSubmission(consultationId) {
@@ -695,9 +698,30 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
           submitted_at as "submittedAt"`;
       return toSubmission(row);
     },
+    async validateSubmissionMedia(input) {
+      if (input.mediaIds.length > 4 || new Set(input.mediaIds).size !== input.mediaIds.length) return false;
+      const rows = await tx<{ id: string }[]>`
+        select m.id::text as id from public.media_assets m
+        join public.questionnaire_links l on l.id = m.questionnaire_link_id and l.organization_id = m.organization_id and l.consultation_id = m.consultation_id
+        where m.organization_id = ${input.organizationId}::uuid and m.consultation_id = ${input.consultationId}::uuid
+          and m.id = any(${[...input.mediaIds]}::uuid[]) and m.source = 'QUESTIONNAIRE' and m.questionnaire_link_id = ${input.linkId}::uuid
+          and m.state = 'READY' and m.submission_id is null and l.revoked_at is null and l.submitted_at is null and l.expires_at > clock_timestamp()
+        order by m.id for update of m`;
+      return rows.length === input.mediaIds.length && rows.every((row) => input.mediaIds.includes(row.id));
+    },
+    async attachSubmissionMedia(input) {
+      if (input.mediaIds.length > 4 || new Set(input.mediaIds).size !== input.mediaIds.length) throw new Error("질문지 파일 연결 실패");
+      const rows = await tx`
+        update public.media_assets set submission_id = ${input.submissionId}::uuid, version = version + 1
+        where organization_id = ${input.organizationId}::uuid and consultation_id = ${input.consultationId}::uuid
+          and questionnaire_link_id = ${input.linkId}::uuid and source = 'QUESTIONNAIRE' and state = 'READY' and submission_id is null
+          and id = any(${[...input.mediaIds]}::uuid[]) returning id`;
+      if (rows.length !== input.mediaIds.length) throw new Error("질문지 파일 연결 실패");
+    },
     async markLinkSubmitted(linkId) {
       const [row] = await tx<{ submittedAt: Date }[]>`
         update public.questionnaire_links set submitted_at = now() where id = ${linkId}::uuid and revoked_at is null and submitted_at is null
+          and expires_at > clock_timestamp()
         returning submitted_at as "submittedAt"`;
       if (!row) throw new Error("질문지 링크 제출 기록 실패");
       return row.submittedAt.toISOString();

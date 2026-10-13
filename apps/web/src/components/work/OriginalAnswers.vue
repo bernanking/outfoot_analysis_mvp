@@ -5,6 +5,7 @@ import { answerText, definitionByVersion, isFieldVisible, type AnswerValue } fro
 import { RouterLink } from "vue-router";
 import { formatDateTime } from "../patients/patientFormat";
 import UiNotice from "../ui/UiNotice.vue";
+import MediaPanel from "../media/MediaPanel.vue";
 
 const props = defineProps<{ submission: ConsultationSubmission; visit: VisitRecord | null; base: string }>();
 const definition = computed(() => definitionByVersion(props.submission.definitionVersion));
@@ -54,7 +55,7 @@ function confirmationText(id: string): string {
       </section>
       <section v-if="visit && addedFields.length" class="answer-group"><h3>저장된 추가 유형 방문 답변 · 원답과 별도 기록</h3><p>개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="original-list"><div v-for="field in addedFields" :key="field.id"><dt>{{ field.id }} · {{ field.label }}</dt><dd>{{ answerText(definition, field, visitAnswers) ?? '미응답' }}</dd><dd v-if="visit.confirmations[field.id]?.status === 'CONFIRMED'" class="confirmed-value">방문 확인값: {{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason || '추가 답변과 같음' }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></section>
       <section v-if="visit && extraConfirmations.length" class="answer-group"><h3>정정 후 추가 확인 항목</h3><p>원답에는 없던 조건부 문항의 방문 확인값입니다. 개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="original-list"><div v-for="field in extraConfirmations" :key="field.id"><dt>{{ field.id }} · {{ field.label }}</dt><dd>{{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></section>
-      <p class="field-help">첨부 사진은 T09 연결 전입니다. 원답의 사진이 없는 것을 업로드 성공으로 표시하지 않습니다.</p>
+      <section class="answer-group"><h3>N14 · 제출된 사진</h3><MediaPanel v-if="submission.mediaIds?.length" :access="{ kind: 'staff', consultationId: base.split('/')[2]! }" :readonly-ids="submission.mediaIds" /><p v-else class="field-help">질문지에 첨부한 사진이 없습니다.</p></section>
     </template>
   </section>
 </template>

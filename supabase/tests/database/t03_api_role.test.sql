@@ -34,15 +34,15 @@ select is((select count(*)::int from t03_api_probe
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_table_privilege('outfoot_api', relid, 'DELETE')),
   array['app_users'], '테이블 단위 삭제 권한은 app_users뿐(정책이 PENDING 예약 행으로 제한)');
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'INSERT')),
-  array['app_users', 'audit_logs', 'consultation_concern_types', 'consultations', 'patients', 'questionnaire_links', 'questionnaire_submissions', 'visit_records'],
-  '추가 가능한 테이블은 계정 예약·감사·환자·상담·링크·제출·환자 선택 유형·방문 snapshot뿐');
+  array['app_users', 'audit_logs', 'consultation_concern_types', 'consultations', 'footprint_slot_records', 'media_assessments', 'media_assets', 'patients', 'questionnaire_links', 'questionnaire_submissions', 'visit_records'],
+  '추가 가능한 테이블은 계정 예약·감사·환자·상담·링크·제출·환자 선택 유형·방문 snapshot·T09 파일/품질/슬롯뿐');
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'UPDATE')),
-  array['app_users', 'consultations', 'patients', 'questionnaire_links'], '수정 가능한 테이블은 app_users·patients(T05)·consultations·questionnaire_links(T06)뿐');
+  array['app_users', 'consultations', 'media_assets', 'patients', 'questionnaire_links'], '수정 가능한 테이블은 app_users·patients(T05)·consultations·questionnaire_links(T06)·media_assets(T09)뿐');
 select is((select count(*)::int from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'REFERENCES')),
   0, 'outfoot_api 참조 권한 없음');
 select is((select array_agg(relname::text order by relname) from t03_api_probe where has_any_column_privilege('outfoot_api', relid, 'SELECT')),
-  array['app_users', 'consultation_concern_types', 'consultations', 'organizations', 'patients', 'questionnaire_links', 'questionnaire_submissions', 'visit_records'],
-  '조회 가능한 테이블은 직원·기관·환자·회차·유형·질문지 링크·직원용 원답·방문 snapshot뿐');
+  array['app_users', 'consultation_concern_types', 'consultations', 'footprint_slot_records', 'media_assessments', 'media_assets', 'organizations', 'patients', 'questionnaire_links', 'questionnaire_submissions', 'visit_records'],
+  '조회 가능한 테이블은 직원·기관·환자·회차·유형·질문지 링크·직원용 원답·방문 snapshot·T09 파일/품질/슬롯뿐');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.app_users'::regclass and a.attnum > 0 and not a.attisdropped
@@ -66,10 +66,10 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
 
 -- 정책: 모두 outfoot_api 대상. 조회 2개(1단계) + 계정관리 4개(후속 단계) + 환자·회차 5개(T05) + 상담 접수·수정 2개와 질문지 링크 3개(T06)
 -- + 질문지 제출 조회·추가 2개와 환자 선택 유형 추가 1개(T07), 방문 snapshot 조회·추가 2개(T08)
-select is((select count(*)::int from pg_policies where schemaname = 'public'), 21, 'public 정책 21개');
+select is((select count(*)::int from pg_policies where schemaname = 'public'), 28, 'public 정책 28개(T09 파일·품질·슬롯 7개 포함)');
 select is((select array_agg(tablename || ':' || cmd order by tablename, cmd) from pg_policies where schemaname = 'public' and roles = array['outfoot_api']::name[]),
-  array['app_users:DELETE', 'app_users:INSERT', 'app_users:SELECT', 'app_users:UPDATE', 'audit_logs:INSERT', 'consultation_concern_types:INSERT', 'consultation_concern_types:SELECT', 'consultations:INSERT', 'consultations:SELECT', 'consultations:UPDATE', 'organizations:SELECT', 'patients:INSERT', 'patients:SELECT', 'patients:UPDATE', 'questionnaire_links:INSERT', 'questionnaire_links:SELECT', 'questionnaire_links:UPDATE', 'questionnaire_submissions:INSERT', 'questionnaire_submissions:SELECT', 'visit_records:INSERT', 'visit_records:SELECT'],
-  '정책은 outfoot_api의 기존 계정·환자·상담·질문지 업무와 T08 방문 snapshot 조회·추가뿐');
+  array['app_users:DELETE', 'app_users:INSERT', 'app_users:SELECT', 'app_users:UPDATE', 'audit_logs:INSERT', 'consultation_concern_types:INSERT', 'consultation_concern_types:SELECT', 'consultations:INSERT', 'consultations:SELECT', 'consultations:UPDATE', 'footprint_slot_records:INSERT', 'footprint_slot_records:SELECT', 'media_assessments:INSERT', 'media_assessments:SELECT', 'media_assets:INSERT', 'media_assets:SELECT', 'media_assets:UPDATE', 'organizations:SELECT', 'patients:INSERT', 'patients:SELECT', 'patients:UPDATE', 'questionnaire_links:INSERT', 'questionnaire_links:SELECT', 'questionnaire_links:UPDATE', 'questionnaire_submissions:INSERT', 'questionnaire_submissions:SELECT', 'visit_records:INSERT', 'visit_records:SELECT'],
+  '정책은 outfoot_api의 기존 계정·환자·상담·질문지 업무와 T08 방문 snapshot 및 T09 파일·품질·슬롯뿐');
 
 -- 검사용 합성 데이터(되돌림): 다른 기관과 직원, 인증 사용자 ID 연결
 insert into public.organizations (id, name, status) values ('00000000-0000-4000-8000-0000000003f1', 'T03 합성 기관 2', 'INACTIVE');

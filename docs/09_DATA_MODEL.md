@@ -187,3 +187,11 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 - 직원 원답 조회를 위해 기존 `questionnaire_submissions.answers` SELECT 열 하나를 추가했습니다. 공개 질문지 처리기는 기존 답변을 SELECT·응답하지 않습니다. 브라우저 Data API 역할은 신규 테이블·함수도 차단합니다. 상담 종결·분석검토·결론 변경은 계속 차단합니다.
 - 마이그레이션: `20261008120000_t08_visit_records.sql`, `20261008130000_t08_review_audit.sql`. 첫 로컬 적용 뒤 pgTAP에서 기존 PATIENT_UPDATED의 필드-ID `fields` 감사와 제약 충돌을 찾아 보완했습니다. 초기 파일은 빈 DB 적용에서도 기존 감사가 허용되도록 정정했고 후속 파일은 이미 적용한 로컬 DB를 같은 최종 제약으로 맞춥니다(초기화·기존 행 변경 없음). VISIT_SAVED는 revision·completionState·fieldIds만 허용합니다.
 - 기관 비활성화 직렬화 경계는 T05/T06과 같습니다. 기관 상태 확인을 통과한 진행 중 요청들은 반영될 수 있고 다음 요청은 거부합니다(T18B 운영 결정). 목록의 유형·주의 조건은 SQL에서 커서·LIMIT 전에 적용합니다. 주의 건수는 미제출·미지원 정의에서 null이며 0과 다릅니다.
+
+## T09 파일 데이터 (2026-10-13, P46~P48 제안)
+
+- media_assets: 기관/상담/원천(STAFF·QUESTIONNAIRE)/직원 또는 링크, requestKey·최초 업로드 속성·checksum·크기·MIME·치수·상태/버전·예약 만료, quarantine/final의 안정 저장 참조. 원본 파일명·서명URL은 저장하지 않습니다. PENDING→READY→REMOVED/REPLACED, 물리삭제 권한 없음. 같은 키를 다른 내용으로 쓰면409입니다.
+- media_assessments·footprint_slot_records: 품질/사유와 좌우 촬영 불가 기록의 불변 개정·서버 기록자/시각. 최신값을 화면에 표시하며 이전 행은 보존합니다.
+- 공개 사진의 submission_id는 같은 기관/상담/링크의 READY 사진을 제출 트랜잭션에서 한 번만 연결합니다. 질문지 원답과 연결은 불변이고 제출 뒤 공개 접근은 닫습니다. T07 제출 잠금은 상담 배타→링크 배타→파일 순서로 통일해 첨부 연결 중 잠금 승격을 피합니다.
+- outfoot_api는 필요한 열 SELECT/INSERT·media_assets 상태/완료/제출 연결 열 UPDATE만, 새 테이블 DELETE·기존 원답/방문 UPDATE 없음. anon/authenticated/service_role의 업무 Data API 권한 회수 유지. Storage는 private buckets, 브라우저 직접 RLS 정책 추가 없음. 서버 키는 Auth Admin·Storage REST에만 사용하며 업무 쿼리는 전용 DB 역할 그대로입니다.
+- 직원 상태 변경은 직원 공유 잠금과 직렬화합니다. 기관 행은 기존과 같이 잠그지 않아 이미 상태 확인을 통과한 진행 중 요청은 반영될 수 있습니다(T18B 운영 결정). 파일 완료·제거·교체·품질/슬롯은 상담 version을 올려 후속 분석 입력 오래됨에 연결하고 예약만으로는 올리지 않습니다.

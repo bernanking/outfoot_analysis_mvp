@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { questionnaireTokenPattern, type PublicQuestionnaireOpenResponse } from "@outfoot/contracts";
 import {
@@ -7,6 +7,7 @@ import {
   type AnswerValue, type ConcernType, type QuestionnaireDefinition, type QuestionnaireField, type QuestionnaireQuestion,
 } from "@outfoot/questionnaire-definitions";
 import UiNotice from "../ui/UiNotice.vue";
+import MediaPanel from "../media/MediaPanel.vue";
 import { ApiError } from "../../services/http";
 import { openPublicQuestionnaire, submitPublicQuestionnaire } from "../../services/publicQuestionnaire";
 
@@ -35,6 +36,9 @@ const fieldErrors = ref<Record<string, string>>({});
 const submitting = ref(false);
 /** 결과를 모르는 제출(같은 키·같은 답으로 다시 확인). 있으면 답변을 고칠 수 없습니다. */
 const unresolved = ref<Record<string, AnswerValue> | null>(null);
+const frozenMediaIds = ref<string[] | null>(null);
+const mediaOpened = ref(false);
+const mediaState = ref({ readyIds: [] as string[], busy: false, unresolved: false, hasAssets: false, loaded: false });
 const submitMessage = ref<{ tone: "danger" | "warning"; title: string; body: string } | null>(null);
 let disposed = false;
 
@@ -49,6 +53,9 @@ const progressKnown = computed(() => concernTypes.value.length > 0);
 const addedStepCount = computed(() => steps.value.filter((item) => item.scope === "nail" || item.scope === "pain").length);
 const locked = computed(() => submitting.value || unresolved.value !== null);
 const dirty = computed(() => phase.value.kind === "form" && Object.values(answers).some((value) => isAnswered(value)));
+// 사진 단계를 연 뒤에는 기존 첨부 목록도 확인해야 합니다. 첫 조회 실패를 사진 없음으로 제출하지 않습니다.
+const mediaBlocksSubmit = computed(() => (mediaOpened.value && !mediaState.value.loaded) || mediaState.value.busy || mediaState.value.unresolved);
+watch(current, value => { if (value?.kind === "photo") mediaOpened.value = true; });
 
 const typeChoice = computed({
   get: () => (concernTypes.value.length === 2 ? "BOTH" : concernTypes.value[0] ?? ""),
@@ -165,8 +172,9 @@ const outcomeUnknown = (error: unknown) => error instanceof ApiError && (error.c
 
 async function submit(): Promise<void> {
   const def = definition.value;
-  if (!def || !token.value || submitting.value) return;
+  if (!def || !token.value || submitting.value || mediaBlocksSubmit.value) return;
   const payload = unresolved.value ?? cleanAnswers(def, answerView.value);
+  const mediaIds = frozenMediaIds.value ?? (concernTypes.value.includes("NAIL") ? [...mediaState.value.readyIds] : []);
   if (!unresolved.value) {
     const checked = validateAnswers(def, payload);
     if (!checked.ok) {
@@ -179,27 +187,32 @@ async function submit(): Promise<void> {
   submitting.value = true;
   submitMessage.value = null;
   try {
-    const result = await submitPublicQuestionnaire({ token: token.value, submissionKey, definitionVersion: def.version, answers: payload });
+    const result = await submitPublicQuestionnaire({ token: token.value, submissionKey, definitionVersion: def.version, answers: payload, mediaIds });
     if (disposed) return;
     unresolved.value = null;
+    frozenMediaIds.value = null;
     phase.value = { kind: "done", submittedAt: result.submittedAt, created: result.created };
     await focusStep();
   } catch (error) {
     if (disposed) return;
     if (error instanceof ApiError && error.code === "QUESTIONNAIRE_ALREADY_SUBMITTED") {
       unresolved.value = null;
+      frozenMediaIds.value = null;
       phase.value = { kind: "submitted", submittedAt: null };
     } else if (error instanceof ApiError && (error.code === "QUESTIONNAIRE_EXPIRED" || error.code === "QUESTIONNAIRE_REVOKED" || error.code === "QUESTIONNAIRE_CLOSED")) {
       unresolved.value = null;
+      frozenMediaIds.value = null;
       phase.value = { kind: "closed", state: error.code === "QUESTIONNAIRE_EXPIRED" ? "EXPIRED" : error.code === "QUESTIONNAIRE_REVOKED" ? "REVOKED" : "CLOSED", reissued: false };
     } else if (error instanceof ApiError && error.code === "QUESTIONNAIRE_VERSION_MISMATCH") {
       unresolved.value = null;
+      frozenMediaIds.value = null;
       phase.value = { kind: "version-mismatch" };
     } else if (unresolved.value !== null || outcomeUnknown(error)) {
       // 제출됐을 수 있습니다. 같은 키·같은 답으로 다시 확인하면 한 번만 저장되므로 답을 고정합니다.
       // 위의 확정된 질문지 상태 외 오류는 키 조회 전에도 날 수 있습니다(CONFIG_INVALID·본문 검증·출처·404 등).
       // 재확인 요청의 거부만으로 이전 제출을 미저장으로 바꾸거나, 검증 오류의 답 수정을 허용하지 않습니다.
       unresolved.value = payload;
+      frozenMediaIds.value = mediaIds;
       submitMessage.value = { tone: "danger", title: "제출 결과를 확인하지 못했습니다", body: "접수됐을 수 있습니다. '같은 답변으로 다시 확인'을 누르면 두 번 저장되지 않습니다. 확인하기 전에는 답변을 고칠 수 없습니다." };
     } else if (error instanceof ApiError && error.code === "VALIDATION_ERROR") {
       fieldErrors.value = Object.fromEntries(Object.entries(error.fieldErrors).filter(([key]) => !key.startsWith("_")));
@@ -217,7 +230,7 @@ async function submit(): Promise<void> {
 }
 
 function beforeUnload(event: BeforeUnloadEvent): void {
-  if (!dirty.value && unresolved.value === null) return;
+  if (!dirty.value && unresolved.value === null && !mediaBlocksSubmit.value) return;
   event.preventDefault();
 }
 const formatTime = (value: string | null) => (value ? new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : null);
@@ -289,7 +302,7 @@ const closedText = {
 
       <section v-else-if="current.kind === 'photo'" class="surface-card form-stack">
         <h2>발톱 사진 · 선택</h2>
-        <p>사진 올리기는 아직 연결되지 않았습니다. 사진 없이 제출할 수 있으며, 필요하면 방문하실 때 촬영합니다.</p>
+        <p>사진 없이 제출할 수 있으며, 필요하면 방문하실 때 촬영합니다. 등록 완료한 사진 중 첨부를 선택한 사진만 질문지에 함께 제출합니다.</p>
       </section>
 
       <section v-else-if="current.kind === 'review'" class="form-stack">
@@ -349,12 +362,16 @@ const closedText = {
         </div>
       </section>
 
+      <UiNotice v-if="!concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" title="발톱 유형에서 올린 사진은 이번 답변에 첨부하지 않습니다" tone="warning">사진은 자동 삭제되지 않습니다. 아래 목록에서 필요 없는 사진을 삭제하거나, 발톱 유형을 다시 선택해 첨부할 수 있습니다.</UiNotice>
+      <MediaPanel v-if="token && mediaOpened" v-show="current.kind === 'photo' || !concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" :access="{ kind: 'public', token }" :disabled="locked" @state="mediaState = $event" />
+      <p v-if="current.kind === 'review' && concernTypes.includes('NAIL')" class="field-help">제출할 사진 {{ (frozenMediaIds ?? mediaState.readyIds).length }}장 · 등록 완료하고 첨부를 선택한 사진만 제출합니다.</p>
+      <UiNotice v-if="mediaBlocksSubmit" title="사진 처리를 확인한 뒤 제출할 수 있습니다" tone="warning">사진 목록이나 처리 결과를 아직 확인하지 못했습니다. 사진 단계에서 목록을 다시 확인하고, 완료 확인 전 사진이 있으면 확인하거나 삭제해 주세요.</UiNotice>
       <UiNotice v-if="submitMessage" live :title="submitMessage.title" :tone="submitMessage.tone">{{ submitMessage.body }}<template v-if="errorCount && submitMessage.tone === 'warning'"> (확인할 질문 {{ errorCount }}개)</template></UiNotice>
       <div class="questionnaire-actions">
         <button class="secondary-button" type="button" :disabled="step === 0 || locked" @click="moveStep(-1)">이전</button>
         <button v-if="returnToReview && !isLast" class="secondary-button" type="button" :disabled="locked" @click="backToReview">답변 확인으로</button>
         <button v-if="!isLast" class="primary-button" type="button" @click="moveStep(1)">다음</button>
-        <button v-else class="primary-button" type="button" :disabled="submitting" @click="submit">{{ submitting ? '제출 중…' : unresolved ? '같은 답변으로 다시 확인' : '제출하기' }}</button>
+        <button v-else class="primary-button" type="button" :disabled="submitting || mediaBlocksSubmit" @click="submit">{{ submitting ? '제출 중…' : unresolved ? '같은 답변으로 다시 확인' : '제출하기' }}</button>
       </div>
     </template>
   </section>

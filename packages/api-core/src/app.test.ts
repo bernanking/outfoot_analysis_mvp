@@ -45,6 +45,18 @@ describe("server config", () => {
 });
 
 describe("api handler", () => {
+  it("permits the requested method for every registered route in CORS preflights, including PUT slots", async () => {
+    const { handler } = setup();
+    expect(apiRoutes.some(route => route.name === "media.slot" && route.method === "PUT")).toBe(true);
+    for (const route of apiRoutes) {
+      const response = await handler(new Request(`http://localhost/api/v1${route.path}`, {
+        method: "OPTIONS", headers: { origin: "https://outfoot.example", "access-control-request-method": route.method, "access-control-request-headers": "authorization,content-type" },
+      }));
+      expect(response.status).toBe(204);
+      expect(response.headers.get("access-control-allow-origin")).toBe("https://outfoot.example");
+      expect(response.headers.get("access-control-allow-methods")?.split(",").map(method => method.trim())).toContain(route.method);
+    }
+  });
   it("answers health without claiming connected integrations", async () => {
     const { handler } = setup();
     for (const path of ["/api/v1/health", "/functions/v1/api/v1/health"]) {
@@ -167,7 +179,7 @@ describe("route access (verify_jwt = false)", () => {
     // 공개 경로를 추가하려면 이 목록을 함께 바꿔야 합니다(업무 데이터를 다루는 경로는 공개로 두지 않음).
     expect(apiRoutes.filter((route) => route.access === "public").map((route) => route.name)).toEqual(["health"]);
     // 공개 질문지 경로(T07)도 목록을 고정합니다. 모두 /public 아래 POST이고 경로에 토큰 등 변수 부분이 없습니다(토큰은 본문).
-    expect(questionnaireRoutes.map((route) => `${route.method} ${route.path}`)).toEqual(["POST /public/questionnaire/open", "POST /public/questionnaire/submit"]);
+    expect(questionnaireRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual(["POST /public/questionnaire/open", "POST /public/questionnaire/submit", "POST /public/questionnaire/media/list", "POST /public/questionnaire/media/upload-request", "POST /public/questionnaire/media/complete", "POST /public/questionnaire/media/remove", "POST /public/questionnaire/media/download"].sort());
     for (const route of apiRoutes) expect(route.path.startsWith("/public/")).toBe(route.access === "questionnaire");
     expect(staffRoutes.map((route) => route.name)).toContain("me");
     // 같은 경로·방식이 두 번 등록되지 않음

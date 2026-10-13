@@ -51,6 +51,7 @@ export function readLocalSupabase(run = defaultStatusRunner) {
     apiUrl: env.API_URL,
     dbUrl: env.DB_URL,
     secretKey: env.SECRET_KEY,
+    serviceRoleKey: env.SERVICE_ROLE_KEY ?? null,
     publishableKey: env.PUBLISHABLE_KEY,
     anonKey: env.ANON_KEY,
     jwtSecret: env.JWT_SECRET,

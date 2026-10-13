@@ -68,3 +68,5 @@ T01에서 기존 AI 호출 실험 코드를 제거하고 workspace를 만들었�
 web·api마다 별도 lockfile을 두거나, 모든 코드를 `utils`에 모으거나, 질문지 문구를 Vue 화면에 흩뿌리거나, 환자 이미지와 `.env`를 저장소에 넣거나, 실험 코드를 운영 요청 경로에서 직접 실행하지 않습니다. Cloudflare에 Workers 업무 API·Pages Functions를 추가해 Supabase 함수와 서버 처리 경로를 중복시키지 않습니다.
 
 T08 추가: `packages/api-core/src/modules/visits`(업무 규칙·직원 경로), `packages/questionnaire-definitions/src/visit.ts`(방문 입력/검증/주의 후보), `apps/web/src/components/work/ConsultationWorkPanel.vue`·관련 실제 입력 컴포넌트, `services/consultationWork.ts`, `scripts/check-visits.mjs`, T08 마이그레이션/pgTAP. 기존 작업 시안은 `PreviewConsultationWorkPage.vue`로 분리했습니다.
+
+T09 파일 구현: contracts/src/media.ts, api-core/src/mediaPorts.ts·modules/media, functions/api/mediaDatabase.ts·mediaStorage.ts, web/services/media.ts·components/media. 로컬 파일 검사 scripts/check-media.mjs, 로그 준비 local-storage-logging.mjs·함수 기동 serve-local-functions.mjs.

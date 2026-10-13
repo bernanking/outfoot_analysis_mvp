@@ -2,7 +2,7 @@
 
 업무 API는 Supabase Edge Function `api` 하나가 처리하며(D25·P18) 기준 주소는 `<SUPABASE_URL>/functions/v1/api/v1`입니다(웹 설정 `VITE_API_BASE_URL`). 아래 경로는 이 기준 주소 뒤에 붙습니다. JSON 응답은 `{ data, meta }`, 오류는 `{ error: { code, message, fieldErrors?, requestId } }` 형태이며 공용 Zod 계약(`packages/contracts`)으로 서버·웹이 함께 검증합니다. 목록은 cursor 또는 page 기반 중 하나로 초기 구현에서 통일합니다(T05에서 커서 방식으로 정함, P32).
 
-현재 구현은 `GET /health`(T01A, 공개), `GET /me`(T03 1단계, 직원), 관리자 계정관리 6개 경로(T03 후속, 관리자, 아래 "관리자 계정관리"), 환자 5개 경로(T05, 직원, 아래 "환자"), 상담 7개 경로(T06, 직원, 아래 "상담 접수·질문지 링크"), 공개 질문지 2개 경로(T07, 질문지 링크 토큰, 아래 "공개 질문지")입니다. 상태 확인은 직원 인증 구현이 주입되면 인증·DB를 `CONFIGURED`(설정됨, 실연결 점검 아님), 없으면 `NOT_CONNECTED`로 답하고 파일은 `NOT_CONNECTED`, AI는 `mock`/`disabled`입니다. 아래 표의 나머지 경로는 계획입니다.
+현재 구현은 `GET /health`(공개), `GET /me`·관리자·환자·상담·원답/방문(T03~T08, 직원), 공개 질문지 open/submit(T07, 링크 토큰), T09 직원 파일·공개 질문지 파일 경로입니다(아래 각 절). 상태 확인의 인증·DB·Storage `CONFIGURED`는 필요한 설정이 주입됐다는 뜻이며 실연결 점검은 아닙니다. Storage는 로그 보호 설정까지 확인돼야 CONFIGURED이고 그렇지 않으면 NOT_CONNECTED, AI는 mock/disabled입니다. 분석·최종확정 등 아래 표의 후속 경로는 계획입니다.
 
 ### GET /me (T03 1단계 구현)
 
@@ -73,7 +73,7 @@
 | POST `/public/questionnaire/open` | `{ token }` | `{ state, definitionVersion, expiresAt, submittedAt, revokeReason }` — `state`는 `OPEN`(작성 가능, 버전·만료 시각 있음)·`SUBMITTED`(제출 시각)·`EXPIRED`·`REVOKED`(사유 `REISSUED`·`REVOKED_BY_STAFF`)·`CLOSED`(상담이 사전질문 단계가 아님·기관 비활성). 환자·상담 정보와 답변 없음 | 404(형식 오류·없는 토큰·지운 상담을 구분하지 않음), 400(정의하지 않은 항목) |
 | POST `/public/questionnaire/submit` | `{ token, submissionKey, definitionVersion, answers }` — 본문 최대 64KB(장문 답변) | 201 `{ submittedAt, created: true }`, 같은 `submissionKey` 재전송은 200 `{ submittedAt, created: false }`(처음 시각) | 400 `VALIDATION_ERROR`(`fieldErrors`는 문항 ID별 안내, 답변 원문 없음), 404, 409 `QUESTIONNAIRE_ALREADY_SUBMITTED`(다른 제출 키로 이미 제출)·`QUESTIONNAIRE_EXPIRED`·`QUESTIONNAIRE_REVOKED`·`QUESTIONNAIRE_CLOSED`·`QUESTIONNAIRE_VERSION_MISMATCH`(화면의 버전이 서버의 현재 버전과 다름)·`QUESTIONNAIRE_CONCERN_CONFLICT`(제출 기록 없이 먼저 기록된 환자 선택 유형과 C01 불일치, 이번 요청 저장 없음·기존 값 비공개) |
 
-- 판정 순서: 링크 확인 → 상담 행 공유 잠금 → 링크 상태(제출됨이면 같은 키 재전송은 처음 결과, 다른 키 409 — 만료·버전과 무관) → 만료·폐기·단계 → 버전 → 답 검증 → 열린 링크 배타 잠금 → 기존 환자 선택 유형과 C01 집합 비교(비어 있으면 추가, 같으면 기존 행 보존·재사용, 다르면 409) → 원답·링크 제출 시각·환자 선택 유형·감사를 한 트랜잭션으로 저장. 잠금을 기다리는 동안 다른 요청이 제출·폐기했으면 바뀐 상태를 다시 읽어 판단합니다. 같은 링크의 동시 제출은 한 건만 저장되고, 직원 재발급·폐기와 동시면 둘 중 하나만 성공합니다.
+- 판정 순서: 링크 확인 → 상담 행 배타 잠금(T09에서 파일 연결 잠금 승격 방지) → 링크 상태(제출됨이면 같은 키 재전송은 처음 결과, 다른 키 409 — 만료·버전과 무관) → 만료·폐기·단계 → 버전 → 답 검증 → 열린 링크 배타 잠금 → 기존 환자 선택 유형과 C01 집합 비교(비어 있으면 추가, 같으면 기존 행 보존·재사용, 다르면 409) → 원답·링크 제출 시각·환자 선택 유형·감사를 한 트랜잭션으로 저장. 잠금을 기다리는 동안 다른 요청이 제출·폐기했으면 바뀐 상태를 다시 읽어 판단합니다. 같은 링크의 동시 제출은 한 건만 저장되고, 직원 재발급·폐기와 동시면 둘 중 하나만 성공합니다.
 - 답 검증: 같은 버전의 공유 정의로 알 수 없는 문항·형식·보이지 않는 조건부 답·허용되지 않은 값·`없음` 동시 선택·필수 미응답을 거부하고, 문자열은 앞뒤 공백을 지우며 다중 선택은 정의 순서로 저장합니다(P41).
 - 웹 연결: `apps/web/src/services/publicQuestionnaire.ts` → `/q#<토큰>` 화면(`components/questionnaire/PublicQuestionnaire.vue`). 웹은 조각에서 토큰을 읽어 메모리에만 두고(저장소·주소 쿼리에 넣지 않음), 결과를 모르는 제출은 같은 키·같은 답으로 다시 확인합니다. 2026-10-08 보완: 재확인의 설정·본문 검증·출처·404 등 오류는 이전 저장 여부를 증명하지 않으므로 결과 불명과 답 잠금을 유지합니다. 성공 및 질문지 제출됨·만료·폐기·닫힘·버전 불일치의 상태 안내는 유지합니다. 최초 유형 충돌은 답을 고정하지 않고 미제출·기관 문의를 안내합니다.
 
@@ -104,7 +104,7 @@
 - 공개 질문지 경로(`/public/...`): 직원 토큰을 받지 않고 질문지 토큰의 해시로 상담을 찾습니다. 그 상담의 질문지·허용된 사진 업로드만 다룹니다. 환자에게 주는 웹 링크는 T06에서 `/q#<토큰>`(URL 조각, P39)으로 정했고, T07(2026-10-07, P40)에서 공개 API는 토큰을 JSON 본문으로 받도록 정했습니다(경로·쿼리에 없음, 로컬 게이트웨이 로그에서 토큰 0건 확인 — 원격 확인은 T17·T18A, [보안](13_SECURITY_OPERATIONS.md#공개-질문지-링크)). 경로 표는 접근 방식 `questionnaire`로 따로 관리합니다.
 - 내부 작업 경로(`/internal/jobs/run`): pg_cron이 호출하며 함수 비밀값으로 만든 전용 키를 확인합니다. 브라우저 출처를 받지 않습니다(T10A).
 - 함수 게이트웨이의 JWT 검사는 끄고(`verify_jwt = false`) 위 세 가지를 경로별로 검사합니다. 검사 없는 경로를 추가하지 않습니다. `packages/api-core`의 경로 표(`apiRoutes`)는 경로마다 접근 방식(`public`·`staff`, 이후 질문지 토큰·내부 작업)을 반드시 정하고, 테스트가 공개 경로 목록이 `health` 하나인지, 모든 직원 경로가 토큰 없이·무효 토큰으로 처리기 실행 전에 401이 되는지, `/admin`으로 시작하는 경로가 모두 ADMIN 전용이며 시술자·비활성·생성 미완료 사용자·비활성 기관 요청에서 처리기가 실행되지 않는지(본문에 ADMIN 역할·다른 기관 ID를 넣어도) 확인합니다.
-- 브라우저 요청은 함수 비밀값 `ALLOWED_ORIGINS`에 등록한 출처만 받습니다(CORS).
+- 브라우저 요청은 함수 비밀값 `ALLOWED_ORIGINS`에 등록한 출처만 받습니다(CORS). API 자체 OPTIONS 응답은 GET·POST·PUT·PATCH·DELETE·OPTIONS를 허용합니다(2026-10-13 PUT 누락 보완). 등록 경로의 메서드가 허용 목록에서 빠지지 않는지 테스트하며 실제 요청 인증은 그대로입니다. 로컬 Kong의 사전 요청 처리와 별개이고 원격 게이트웨이 확인은 T18A입니다.
 
 ## 주요 엔드포인트
 
@@ -178,3 +178,20 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 - 본문의 확인값은 `{status: UNCONFIRMED|CONFIRMED, value?, reason, note}`이며 응답/DB는 confirmedBy·confirmedAt를 서버에서 더합니다. 입력 형식 오류는 400(항목별 fieldErrors), 담당 외 403, 타기관/없는 상담 404, 미제출·종결·미지원 버전·허용하지 않은 단계는 409 INVALID_STATE입니다. 문항 정정 이유/메모는 각 1000자, 방문 장문은 2000자 상한입니다. 오류·로그에는 답변 원문을 넣지 않습니다.
 - 안전 후보는 출처 문항·해당 응답·저장된 확인 상태/메모를 보여주며 진단·위험점수는 없습니다. 원답 후보는 정정해도 삭제하지 않고 새 확인값·추가 유형의 후보도 합칩니다. 원답·추가 답·방문 입력은 별개입니다.
 - `POST /consultations/search`에 concernType(ALL/NAIL/PAIN_INSOLE)·safety(ALL/NONE/UNREVIEWED/REVIEWED/UNAVAILABLE)를 추가했습니다. 유형은 최신 확인 유형 우선, 주의 NONE은 지원되는 제출의 후보 0개, UNREVIEWED는 미확인 후보 있음, REVIEWED는 후보가 있고 모두 확인, UNAVAILABLE은 미제출/미지원 버전입니다. 목록·환자 회차의 safetyFlagCount/unreviewedSafetyFlagCount는 이 기준의 건수(null은 판정 불가)이며 필터는 서버 SQL에서 페이지 제한 전에 적용합니다.
+
+## T09 비공개 파일 API (2026-10-13, 구현 제안)
+
+| 경로 | 접근·동작 |
+| --- | --- |
+| GET /consultations/:id/media | 같은 기관 현재 직원. 공개 사진은 제출 연결 뒤에만 표시, 직원 파일/좌우 슬롯·수정 가능 여부 |
+| POST /consultations/:id/media/upload-request | 관리자/현재 담당자. requestKey·mediaType·laterality·toeNumber·sizeBytes·mimeType·checksum·replaceAssetId. 경로/파일명/기관 입력 거부 |
+| POST /consultations/:id/media/complete | mediaId. 실제 바이트 검증·final 저장 후 현재 권한 재확인·READY/교체/감사 |
+| GET /media/:id/download | 같은 기관 권한 확인 후 짧은 서명URL. 만료URL을DB에저장하지 않음 |
+| DELETE /media/:id | version 확인 후 논리제거, 원본 객체 보존. 제출 사진은 불가 |
+| PATCH /media/:id/assessment | 품질·사유·version, 서버 기록자/시각으로 새 개정 |
+| PUT /consultations/:id/media/slots/:side | 좌우별 파일 없음/촬영 불가·사유·version. 파일이 있으면 먼저 명시적 제거 필요 |
+| POST /public/questionnaire/media/list·upload-request·complete·download·remove | 직원 인증 미사용, 매 요청 본문 token으로 OPEN 링크 확인. 그 링크의 사진만. FOOTPRINT 금지, 환자/상담 정보·직원 사진 비공개 |
+
+공개 제출에 mediaIds(중복 없는 최대4개)를 추가합니다. 발톱 분기만 허용하고 같은 링크의 READY 사진만 원답과 원자적으로 연결합니다. 같은 제출 키 재전송은 이전 결과를 반환하며 첨부/원답을 다시 쓰지 않습니다. 입력 오류·파일 검증 실패(400 MEDIA_INVALID_FILE), 개수 상한(MEDIA_LIMIT_REACHED), 예약 만료(MEDIA_UPLOAD_EXPIRED), 링크 만료/폐기/제출·상태409, 권한403, 타기관/미노출대상404를 구분합니다. no-store 응답이며 rawStorage오류/토큰/서명URL은 로그detail에 넣지 않습니다. 서명 뒤 권한을 재확인하지만 최종 확인과 네트워크 전달은 원자적이지 않으며 이미 전달된 URL은 TTL까지 유효합니다(P48).
+
+2026-10-13 검토 보완: 품질·슬롯의 선택 `reason`은 빈 문자열·공백·null·생략을 null로 통일하며, 그 외 값은 trim 후 최대500자입니다. UNUSABLE·CAPTURE_UNAVAILABLE은 정규화 뒤 비어 있으면400 `VALIDATION_ERROR`입니다. DB의 비어 있지 않은 사유 CHECK는 유지합니다. 정규화한 값이 최신 저장값과 같으면 이전 버전의 재전송도 기존 개정 반환(감사/상담 version 추가 없음), 다른 값이면 기존 version 충돌 검사를 적용합니다. 웹은 목록 조회 중 같은 파일 확인/재전송을 막고 변경 성공 뒤 새 목록 확인까지 공개 제출을 차단합니다. 조회 실패 때 완료 파일·같은 요청/선택 파일은 해당 단계에 맞춰 보존하며, 과거 목록을 변경 후 확인으로 쓰지 않습니다.

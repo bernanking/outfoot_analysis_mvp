@@ -1,3 +1,5 @@
+import { mediaRoutes } from "./modules/media/routes.ts";
+import type { MediaService } from "./modules/media/media.ts";
 import type { ApiErrorCode, ApiErrorResponse, ApiRuntime, HealthResponse, StaffRole } from "@outfoot/contracts";
 import { ConfigError, loadServerConfig, type EnvReader, type ServerConfig } from "./config.ts";
 import { RouteError } from "./errors.ts";
@@ -44,6 +46,7 @@ export interface ApiDeps {
   /** 공개 질문지 구현(T07). 없으면(DB 설정 누락) 공개 질문지 경로는 CONFIG_INVALID로 답합니다. */
   publicQuestionnaireService?: PublicQuestionnaireService;
   visitService?: VisitService;
+  mediaService?: MediaService;
   /** 경로 표. 기본은 apiRoutes이며 테스트에서 역할 제한 경로 등을 검사할 때만 바꿉니다. */
   routes?: readonly ApiRoute[];
 }
@@ -74,6 +77,9 @@ const errorMessages: Record<ApiErrorCode, string> = {
   QUESTIONNAIRE_CLOSED: "이 링크로는 더 이상 작성할 수 없습니다. 상담 기관에 문의해 주세요.",
   QUESTIONNAIRE_ALREADY_SUBMITTED: "이미 제출한 질문지입니다. 고칠 내용은 방문하실 때 담당자에게 말씀해 주세요.",
   QUESTIONNAIRE_VERSION_MISMATCH: "질문지가 바뀌었습니다. 화면을 새로 고친 뒤 다시 작성해 주세요.",
+  MEDIA_LIMIT_REACHED: "파일 개수 상한을 확인해 주세요.",
+  MEDIA_INVALID_FILE: "파일의 크기·형식·내용을 확인해 주세요. 완료되지 않은 업로드는 다시 전송할 수 있습니다.",
+  MEDIA_UPLOAD_EXPIRED: "업로드 예약이 만료되었습니다. 새 업로드를 시작해 주세요.",
   QUESTIONNAIRE_CONCERN_CONFLICT: "제출을 진행할 수 없습니다. 상담 기관에 문의해 주세요.",
 };
 
@@ -112,11 +118,13 @@ export interface RouteServices {
   consultations?: ConsultationService;
   publicQuestionnaire?: PublicQuestionnaireService;
   visits?: VisitService;
+  media?: MediaService;
 }
 export interface RouteContext {
   config: ServerConfig;
   runtime: ApiRuntime;
   staffAuthConfigured: boolean;
+  mediaConfigured?: boolean;
   requestId: string;
   /** 경로 패턴의 :이름 부분(디코딩된 값). 형식 검사는 각 처리기가 합니다. */
   params: Readonly<Record<string, string>>;
@@ -147,13 +155,13 @@ export const apiRoutes: readonly ApiRoute[] = [
     access: "public",
     // 실제 연결 점검은 하지 않습니다(공개 경로에서 DB·인증 서버를 호출하지 않음). 직원 인증 구현이 주입되면 CONFIGURED,
     // 없으면 NOT_CONNECTED입니다. 파일은 T09 전까지 NOT_CONNECTED입니다.
-    handle: ({ config, runtime, staffAuthConfigured }) => {
+    handle: ({ config, runtime, staffAuthConfigured, mediaConfigured }) => {
       const connected = staffAuthConfigured ? "CONFIGURED" : "NOT_CONNECTED";
       const data: HealthResponse = {
         ok: true,
         service: "outfoot-api",
         runtime,
-        integrations: { database: connected, auth: connected, storage: "NOT_CONNECTED", ai: config.aiMode },
+        integrations: { database: connected, auth: connected, storage: mediaConfigured ? "CONFIGURED" : "NOT_CONNECTED", ai: config.aiMode },
       };
       return { status: 200, body: { data } };
     },
@@ -169,6 +177,7 @@ export const apiRoutes: readonly ApiRoute[] = [
   ...patientRoutes,
   ...consultationRoutes,
   ...visitRoutes,
+  ...mediaRoutes,
   ...publicQuestionnaireRoutes,
 ];
 
@@ -213,7 +222,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
   const newRequestId = deps.newRequestId ?? (() => crypto.randomUUID());
   const routes = deps.routes ?? apiRoutes;
   const services: RouteServices = {
-    accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService, publicQuestionnaire: deps.publicQuestionnaireService, visits: deps.visitService,
+    accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService, publicQuestionnaire: deps.publicQuestionnaireService, visits: deps.visitService, media: deps.mediaService,
   };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.
   let config: ServerConfig | null = null;
@@ -254,7 +263,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
       return respond(500, errorBody("CONFIG_INVALID", requestId), {}, "CONFIG_INVALID", configError?.message);
     }
     if (request.method === "OPTIONS") {
-      const preflight = { ...cors, "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS", "access-control-allow-headers": allowedHeaders, "access-control-max-age": "600" };
+      const preflight = { ...cors, "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "access-control-allow-headers": allowedHeaders, "access-control-max-age": "600" };
       log({ level: "info", requestId, method: request.method, route: routeName, status: 204 });
       return new Response(null, { status: 204, headers: { ...preflight, "x-request-id": requestId } });
     }
@@ -268,7 +277,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
       return respond(405, errorBody("METHOD_NOT_ALLOWED", requestId), { ...cors, allow }, "METHOD_NOT_ALLOWED");
     }
     const context: RouteContext = {
-      config, runtime: deps.runtime, staffAuthConfigured: deps.staffAuthenticator !== undefined, requestId, params: matched.params,
+      config, runtime: deps.runtime, staffAuthConfigured: deps.staffAuthenticator !== undefined, mediaConfigured: deps.mediaService !== undefined, requestId, params: matched.params,
       readJson: () => readJsonBody(request, route.access !== "public" ? route.maxBodyBytes : undefined), services,
     };
     try {

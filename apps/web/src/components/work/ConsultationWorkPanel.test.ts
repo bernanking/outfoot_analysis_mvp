@@ -12,6 +12,7 @@ import { ApiError } from "../../services/http";
 import { getConsultationWork, saveConsultationVisit } from "../../services/consultationWork";
 
 vi.mock("../../services/consultationWork", () => ({ getConsultationWork: vi.fn(), saveConsultationVisit: vi.fn() }));
+vi.mock("../../services/media", async (original) => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(async () => ({ assets: [], slots: [], canEdit: false })) }));
 // 합성 응답을 쓰는 화면 검사. DB의 개정 불변성·기관/담당 권한은 core/실제 서버 검사에서 별도로 검증합니다.
 const id = "00000000-0000-4000-8000-000000000102";
 const basePath = () => `/consultations/${id}/visit`;
@@ -53,6 +54,19 @@ function saved(body: VisitSaveRequest): ConsultationWorkResponse {
 }
 
 describe("T08 실제 상담 원답·방문 화면", () => {
+  it.each<{ patientSelected: VisitPayload["confirmedTypes"]; confirmed: VisitPayload["confirmedTypes"] | null; label: string }>([
+    { patientSelected: [], confirmed: null, label: "유형 확인 후 결정" },
+    { patientSelected: ["NAIL"], confirmed: null, label: "선택 항목" },
+    { patientSelected: ["NAIL"], confirmed: ["NAIL", "PAIN_INSOLE"], label: "기본 필요" },
+  ])("shows footprint need from current consultation types: $label", async ({ patientSelected, confirmed, label }) => {
+    const work = confirmed ? withVisit(fixture()) : fixture();
+    work.consultation.concernTypes.patientSelected = patientSelected;
+    if (!patientSelected.length) work.submission = null;
+    if (work.visit && confirmed) work.visit.confirmedTypes = confirmed;
+    getWork.mockResolvedValue(work);
+    const { wrapper } = await open("media");
+    expect(wrapper.get(".media-panel h2").text()).toBe(`좌우 발도장 · ${label}`);
+  });
   it("uses the submitted definition/version/time and immutable original, with no synthetic work lookup for UUID", async () => {
     const { wrapper } = await open("questionnaire");
     expect(getWork).toHaveBeenCalledWith(id);

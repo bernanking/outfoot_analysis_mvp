@@ -61,7 +61,7 @@ export const apiErrorCodeSchema = z.enum([
   "PATIENT_DUPLICATE_CANDIDATES",
   "SEQUENCE_CONFLICT", "REQUEST_KEY_REUSED",
   "QUESTIONNAIRE_EXPIRED", "QUESTIONNAIRE_REVOKED", "QUESTIONNAIRE_CLOSED", "QUESTIONNAIRE_ALREADY_SUBMITTED", "QUESTIONNAIRE_VERSION_MISMATCH",
-  "QUESTIONNAIRE_CONCERN_CONFLICT",
+  "QUESTIONNAIRE_CONCERN_CONFLICT", "MEDIA_LIMIT_REACHED", "MEDIA_INVALID_FILE", "MEDIA_UPLOAD_EXPIRED",
 ]);
 export type ApiErrorCode = z.infer<typeof apiErrorCodeSchema>;
 export const apiErrorResponseSchema = z.object({
@@ -607,6 +607,7 @@ export const publicQuestionnaireSubmitRequestSchema = z.strictObject({
   definitionVersion: z.string().min(1).max(64),
   /** 문항 ID → 답. 형식·분기·필수·허용값은 서버가 같은 버전 정의로 다시 검증합니다. */
   answers: z.record(z.string().max(40), z.unknown()),
+  mediaIds: z.array(z.uuid().transform(v => v.toLowerCase())).max(4).refine(v => new Set(v).size === v.length).default([]),
 });
 export type PublicQuestionnaireSubmitRequest = z.input<typeof publicQuestionnaireSubmitRequestSchema>;
 export const publicQuestionnaireSubmitResponseSchema = z.object({ submittedAt: z.iso.datetime({ offset: true }), created: z.boolean() });
@@ -640,6 +641,7 @@ export type VisitRecord = z.infer<typeof visitRecordSchema>;
 export const consultationSubmissionSchema = z.object({
   id: z.uuid(), definitionVersion: z.string().min(1).max(64), answers: visitAnswersSchema,
   submittedAt: z.iso.datetime({ offset: true }),
+  mediaIds: z.array(z.uuid()).max(4).optional(),
 });
 export type ConsultationSubmission = z.infer<typeof consultationSubmissionSchema>;
 export const safetyFlagSchema = z.object({
@@ -661,3 +663,5 @@ export const consultationWorkPaths = {
   get: (id: string) => `/consultations/${encodeURIComponent(id)}/work`,
   save: (id: string) => `/consultations/${encodeURIComponent(id)}/visit`,
 } as const;
+
+export * from "./media.ts";

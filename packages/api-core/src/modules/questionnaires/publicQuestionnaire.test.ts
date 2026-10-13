@@ -33,7 +33,7 @@ interface Row {
   organizationActive: boolean;
 }
 
-async function setup(options: { status?: ConsultationStatus; existingTypes?: ConcernType[] } = {}) {
+async function setup(options: { status?: ConsultationStatus; existingTypes?: ConcernType[]; mediaReady?: boolean; mediaFailure?: boolean } = {}) {
   const issued = await generateQuestionnaireToken();
   const state = {
     clock: Date.parse("2026-10-07T00:00:00.000Z"),
@@ -84,6 +84,8 @@ async function setup(options: { status?: ConsultationStatus; existingTypes?: Con
           draft.submissions.push(record);
           return { id: record.id, linkId: record.linkId, submissionKey: record.submissionKey, definitionVersion: record.definitionVersion, submittedAt: record.submittedAt };
         },
+        async validateSubmissionMedia(input) { state.calls.push("validateSubmissionMedia"); return options.mediaReady === true && input.organizationId === org && input.consultationId === consultationId && input.linkId === linkId; },
+        async attachSubmissionMedia() { state.calls.push("attachSubmissionMedia"); if (options.mediaFailure) throw new Error("synthetic media binding failure"); },
         async markLinkSubmitted(id) {
           state.calls.push("markLinkSubmitted");
           if (!draft.submissions.some((item) => item.linkId === id)) throw new Error("제출 행 없음");
@@ -282,5 +284,33 @@ describe("공개 질문지 제출(T07, P40~P42)", () => {
     reissued.state.beforeLock = (row) => { row.link.revokedAt = "2026-10-07T00:00:00.000Z"; row.link.revokeReason = "REISSUED"; };
     await routeError(reissued.service.submit(submitBody(reissued.token), "r"), 409, "QUESTIONNAIRE_REVOKED");
     expect(reissued.state.submissions).toHaveLength(0);
+  });
+});
+
+
+describe("T09 제출 사진 연결", () => {
+  it("validates owned READY attachments after the link lock and binds before marking submitted", async () => {
+    const {service,state,token}=await setup({mediaReady:true});
+    expect((await service.submit(submitBody(token,{mediaIds:[key(3)]}),"request")).status).toBe(201);
+    expect(state.calls.indexOf("validateSubmissionMedia")).toBeGreaterThan(state.calls.indexOf("lockOpenLink"));
+    expect(state.calls.indexOf("attachSubmissionMedia")).toBeGreaterThan(state.calls.indexOf("insertSubmission"));
+    expect(state.calls.indexOf("attachSubmissionMedia")).toBeLessThan(state.calls.indexOf("markLinkSubmitted"));
+    expect((await service.submit(submitBody(token,{mediaIds:[key(4)]}),"retry")).data.created).toBe(false);
+    expect(state.calls.filter(c=>c==="attachSubmissionMedia")).toHaveLength(1);
+  });
+  it("rejects unready/foreign attachments without writing answers, link state, concerns or audit", async () => {
+    const {service,state,token}=await setup();
+    await routeError(service.submit(submitBody(token,{mediaIds:[key(3)]}),"request"),409,"INVALID_STATE");
+    expect(state.submissions).toHaveLength(0); expect(state.audits).toHaveLength(0); expect(state.concernTypes).toHaveLength(0); expect(state.row.link.submittedAt).toBeNull();
+  });
+  it("rolls back the whole submission when attachment binding fails", async () => {
+    const {service,state,token}=await setup({mediaReady:true,mediaFailure:true});
+    await expect(service.submit(submitBody(token,{mediaIds:[key(3)]}),"request")).rejects.toThrow("synthetic");
+    expect(state.submissions).toHaveLength(0); expect(state.audits).toHaveLength(0); expect(state.row.link.submittedAt).toBeNull();
+  });
+  it("does not accept N14 files in a pain-only answer branch", async () => {
+    const {service,state,token}=await setup({mediaReady:true});
+    await routeError(service.submit(submitBody(token,{answers:answersFor(["PAIN_INSOLE"]),mediaIds:[key(3)]}),"request"),409,"INVALID_STATE");
+    expect(state.submissions).toHaveLength(0);
   });
 });

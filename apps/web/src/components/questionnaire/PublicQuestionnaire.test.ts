@@ -1,11 +1,14 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import { currentQuestionnaire } from "@outfoot/questionnaire-definitions";
 import QuestionnairePage from "../../pages/QuestionnairePage.vue";
 import { createAppRouter } from "../../router";
 import { installFakePublicQuestionnaireApi, syntheticQuestionnaireToken } from "../../test/publicQuestionnaireApi";
+
+// T07 답변 회귀에서는 확인된 빈 사진 목록을 사용합니다. 목록 실패·첨부 처리는 PublicQuestionnaire.media.test.ts에서 검증합니다.
+vi.mock("../../services/media", async (original) => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(async () => ({ assets: [], slots: [], canEdit: true })) }));
 
 // 공개 질문지 작성·제출 화면(S06, T07). 서버는 가짜 공개 질문지 API(합성 데이터, 같은 공유 정의로 검증)이며,
 // 실제 서버 규칙(토큰 해시·잠금·동시성·트리거)과 게이트웨이·함수 로그 확인은 api-core 테스트와 로컬 통합 검사(npm run questionnaires:check-local)에서 합니다.
@@ -150,7 +153,7 @@ describe("공개 질문지 작성·제출(T07)", () => {
     await click(wrapper, "제출하기");
     expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
     const [request] = submits(api);
-    expect(request.body).toMatchObject({ token: syntheticQuestionnaireToken, definitionVersion: currentQuestionnaire.version, answers: { C01: ["NAIL"], N01: ["L1"] } });
+    expect(request.body).toMatchObject({ token: syntheticQuestionnaireToken, definitionVersion: currentQuestionnaire.version, answers: { C01: ["NAIL"], N01: ["L1"] }, mediaIds: [] });
     expect(request.body!.submissionKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(request.authorization).toBeNull();
     expect(api.state.submission?.answers.N01).toEqual(["L1"]);

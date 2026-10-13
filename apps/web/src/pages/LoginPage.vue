@@ -87,7 +87,7 @@ async function submit(): Promise<void> {
         <UiNotice v-if="message" live :title="message.title" :tone="message.tone">{{ message.body }}</UiNotice>
         <UiButton class="full-width" type="submit" :label="submitting ? '확인 중' : '로그인'" :loading="submitting" />
       </form>
-      <p class="auth-footnote">로그인 후 환자 관리, 상담 목록·접수(질문지 링크 발급 포함), 사용자 관리(관리자)는 실제 서버에 연결되어 있고, 상담 작업(사전답변·방문상담·사진·분석·결과)·기록 화면과 환자 질문지 작성은 아직 합성 데이터 시안입니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요. 운영기관·개인정보 안내 문구는 확정 전입니다.</p>
+      <p class="auth-footnote">로그인 후 환자 관리, 상담 목록·접수·사전답변·방문상담·사진, 사용자 관리(관리자)는 실제 서버에 연결되어 있습니다. 환자 질문지는 발급한 링크로 작성·사진 첨부·제출할 수 있습니다. 분석·최종결과·기록 화면과 예시 상담은 합성 데이터 시안입니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요. 운영기관·개인정보 안내 문구는 확정 전입니다.</p>
     </section>
   </main>
 </template>

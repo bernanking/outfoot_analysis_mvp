@@ -121,10 +121,14 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
             if (existingTypes.length > 0 && (existingTypes.length !== validated.concernTypes.length || existingTypes.some((type) => !validated.concernTypes.includes(type)))) {
               throw new RouteError(409, "QUESTIONNAIRE_CONCERN_CONFLICT", { detail: "questionnaire:concern_conflict" });
             }
+            if (input.mediaIds.length > 0 && (!validated.concernTypes.includes("NAIL") || !tx.validateSubmissionMedia || !tx.attachSubmissionMedia || !await tx.validateSubmissionMedia({ organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId, mediaIds: input.mediaIds }))) {
+              throw new RouteError(409, "INVALID_STATE", { detail: "questionnaire:media_not_ready" });
+            }
             const created = await tx.insertSubmission({
               id: newId().toLowerCase(), organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId,
               definitionVersion: definition.version, submissionKey, answers: validated.answers,
             });
+            if (input.mediaIds.length > 0) await tx.attachSubmissionMedia!({ organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId, submissionId: created.id, mediaIds: input.mediaIds });
             const submittedAt = await tx.markLinkSubmitted(link.linkId);
             if (existingTypes.length === 0) await tx.insertPatientConcernTypes(link.organizationId, link.consultationId, validated.concernTypes);
             await tx.appendSubmissionAudit({

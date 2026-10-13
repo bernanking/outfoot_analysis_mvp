@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { RouterLink } from "vue-router";
 import type { ConsultationSubmission, VisitPayload } from "@outfoot/contracts";
 import { answerText, concernTypesOf, deriveSafetyFlags, definitionByVersion, isFieldVisible, visitFields, visitFieldVisible, type AnswerValue, type QuestionnaireDefinition, type QuestionnaireField } from "@outfoot/questionnaire-definitions";
 import WorkFieldInput from "./WorkFieldInput.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import { concernText } from "../patients/patientFormat";
 
-const props = defineProps<{ draft: VisitPayload; submission: ConsultationSubmission; disabled: boolean; errors: Readonly<Record<string, string>>; cautionIds: readonly string[] }>();
+const props = defineProps<{ draft: VisitPayload; submission: ConsultationSubmission; disabled: boolean; errors: Readonly<Record<string, string>>; cautionIds: readonly string[]; mediaPath?: string }>();
 // 초안은 이 화면의 부모가 소유합니다. 브라우저 저장소·합성 시안 스토어에 쓰지 않습니다.
 const emit = defineEmits<{ "update:draft": [value: VisitPayload] }>();
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -132,7 +133,7 @@ function fieldError(id: string): string | undefined { return props.errors[`field
         </div>
       </details>
     </section>
-    <UiNotice v-if="draft.confirmedTypes.includes('PAIN_INSOLE')" title="PV09 · 발도장 상태 / PV10 · 분석 결과·보완">사진·발도장 파일은 T09, 분석 원본·보완은 이후 단계 연결 예정입니다. 자동 측정값이나 분석 결과를 만들지 않습니다.</UiNotice>
+    <UiNotice v-if="draft.confirmedTypes.includes('PAIN_INSOLE')" title="PV09 · 발도장 상태 / PV10 · 분석 결과·보완"><RouterLink v-if="mediaPath" class="text-link" :to="mediaPath">사진·발도장 관리에서 좌우 파일과 촬영 불가 사유 확인</RouterLink><p>분석 원본·보완은 이후 단계 연결 예정입니다. 파일 등록으로 자동 측정값이나 분석 결과를 만들지 않습니다.</p></UiNotice>
     <p class="field-help">입력 항목·선택지·주의 후보는 구현 제안입니다. 의료 진단이나 정상 판정이 아닙니다. 일반 케어 확정과 분석 기준은 O04·O05 결정 전입니다.</p>
   </fieldset>
 </template>
