@@ -49,7 +49,9 @@ describe("사용자 목록: 실제 API 연결", () => {
   it("marks the screen as connected, shows server statuses, and keeps synthetic sections labelled", async () => {
     const { wrapper, api, router } = await openUsers();
     expect(wrapper.text()).toContain("사용자 관리는 실제 서버(업무 DB·인증 서버)에 연결되어 있으며");
-    expect(api.adminRequests()).toEqual([expect.objectContaining({ method: "GET", path: "/admin/users", authorization: expect.stringMatching(/^Bearer /) })]);
+    expect(api.adminRequests().map(r => r.path)).toEqual(["/admin/users", "/admin/recent-logins"]);
+    expect(api.adminRequests().every(r => r.authorization?.startsWith("Bearer "))).toBe(true);
+    expect(wrapper.text()).toContain("미확인");
     expect(wrapper.findAll("tbody tr")).toHaveLength(4);
     expect(rowFor(wrapper, "관리자 박").text()).toContain("본인");
     const choi = rowFor(wrapper, "시술자 최");
@@ -59,8 +61,8 @@ describe("사용자 목록: 실제 API 연결", () => {
     expect(wrapper.findAll("tbody tr")).toHaveLength(1);
     await router.push("/admin/records/audit");
     await flushPromises();
-    expect(wrapper.text()).toContain("감사 기록 예시");
-    expect(wrapper.text()).toContain("조회는 아직 연결하지 않았습니다(T16)");
+    expect(wrapper.text()).toContain("감사 기록");
+    expect(wrapper.text()).toContain("기록을 조회하지 못했습니다");
   });
 
   it("distinguishes loading, error with retry, and filtered-empty states", async () => {
@@ -348,7 +350,7 @@ describe("계정 상태·역할·비밀번호", () => {
 // PATCH 응답(과거 값)과 이어지는 GET(현재 값)을 따로 제어하고, 요청 순서(PATCH → GET)로 판정합니다.
 describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () => {
   const requestsAfterPatch = (api: ReturnType<typeof installFakeAdminApi>) => {
-    const requests = api.adminRequests();
+    const requests = api.adminRequests().filter(r => r.path.startsWith("/admin/users"));
     const patchIndex = requests.findIndex((request) => request.method === "PATCH");
     return requests.slice(patchIndex + 1).map((request) => `${request.method} ${request.path}`);
   };
@@ -457,7 +459,7 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     await flushPromises();
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
   };
-  const adminCalls = (api: ReturnType<typeof installFakeAdminApi>) => api.adminRequests().map((request) => `${request.method} ${request.path}`);
+  const adminCalls = (api: ReturnType<typeof installFakeAdminApi>) => api.adminRequests().filter(r => r.path.startsWith("/admin/users")).map((request) => `${request.method} ${request.path}`);
 
   it("shows a late FAILED result for account A on the page with A's name, never in account B's dialog", async () => {
     const { wrapper, api } = await openUsers();

@@ -1,5 +1,7 @@
 # AI 종합분석 설계
 
+T15 연결(2026-10-16): AI 원본은 계속 UNREVIEWED_DRAFT/REVIEW_REQUIRED이며 담당자의 별도 저장 초안·불변 최종 개정으로 연결했습니다. 확정 트랜잭션은 T13 서버 전체 입력/해시를 다시 계산하고 선택 AI 작업·입력·프롬프트/지식/스키마 기준을 비교합니다. 확정 자체의 업무 version 변화는 analysis_input_version을 유지합니다. SUMMARY_ONLY 성공을 케어 허가로 해석하지 않으며 일반 결론은 합성/mock 흐름 검증만 허용합니다. 고객 안내는 담당자가 별도 작성한 확정 내용만 인쇄합니다. [확정 정책과 제한](22_FINAL_REPORTS_LOCAL.md).
+
 ## 현재 개발 범위(2026-10-06 D28)
 
 실제 AI API 연동·분석과 실제 공급자 품질평가(T14)는 후순위로 미룹니다. 당분간 외부 AI 호출 없이 합성 환자·질문지·방문 기록과 미리 정한 mock 분석 응답을 생성해 T13의 입력·출력 계약, 근거 참조 검증, 버전·오래됨, 오류·결과 불명 처리와 T15의 최종본 흐름을 테스트합니다. 업무 데이터의 실제 로컬 저장·권한 검증은 계속 수행합니다.
@@ -55,3 +57,45 @@ AI는 사전질문, 방문 확인값, 발도장 분석·품질, 시술자 보완
 ## 평가
 
 대표 사례에 대해 시술자가 `정확 / 수정필요 / 위험 / 근거부족`으로 평가하고 필수 확인 누락, 금지표현, 사실 불일치, 케어 범위 일탈, 구조 오류를 기록합니다. 보류 기준을 통과하기 전 `CARE_SUPPORT`를 운영 기본값으로 열지 않습니다. 실제 운영 중에도 AI 결과는 표본 검토합니다.
+
+## T10에서 제공하는 연결 기준 (2026-10-14)
+
+발도장 결과는 출처(NONE/MOCK/REAL)·공급자/버전·mock fixture 식별자·입력 해시·좌우 결과와 값별 상태를 전달합니다. mock은 실제 수치나 임상 판정을 포함하지 않습니다. T13은 이 출처와 미제공/촬영 불가/측정불가를 입력 묶음에 보존하고, 발도장·방문·품질/슬롯 변경에 따른 오래됨을 AI 입력 해시 및 최종확정 조건에 연결해야 합니다. 발도장 해시를 AI 전체 입력 해시로 대신하지 않습니다. 이번 T10은 AI 지침·평가·실제 API·AI 저장/실행을 구현하지 않았습니다.
+
+## T10A에서 T13으로 넘기는 책임 (2026-10-15)
+
+T10A는 발도장 전용 요청·조회, 불변 스냅샷/결과, 이벤트·retryOf, 임대·전송 단계·중단 회수와 내부 서명 주기 실행을 로컬에서 구현했습니다. T10A 종료 당시 AI 작업은 없었습니다. 이후 아래 T13에서 별도 AI 작업을 구현했으며 발도장 테이블에 AI 결과를 넣거나 발도장 해시를 AI 전체 입력 해시로 대신하지 않습니다.
+
+T13은 원답·방문 개정·발도장 작업 ID/입력 해시/결과 출처·별도 보완·프롬프트/지식 버전을 포함한 AI 입력 계약을 정하고 구조·근거 참조·허용값을 검증해야 합니다. T10A의 전송/소유권/불명 처리 경계를 필요한 만큼 재사용하되 AI의 입력, 원본, 오류 분류와 실행 기록은 구분합니다. mock 표시는 AI 저장·화면까지 유지하고 변경 입력은 STALE로 표시합니다. 실제 OpenAI 호출·모델/비용 평가는 T14, 확정 트랜잭션의 최신성 재검사와 인쇄 출처는 T15입니다.
+
+## T13 로컬 구현 계약 (2026-10-15, P55~P58)
+
+공통 계약은 `packages/contracts/src/ai.ts`, 런타임 중립 구현은 `api-core/src/modules/ai`, DB 어댑터는 `functions/api/aiDatabase.ts`입니다. 실제 OpenAI SDK/API/모델 평가 없이 SUMMARY_ONLY mock만 연결했습니다. 예약된 `aiAnalysisModeSchema`의 CARE_SUPPORT는 실행 요청에서 거부합니다. 기존 서버 설정 AI_MODE(mock/not-configured)와 분석 모드는 별개입니다.
+
+### 입력과 현재성
+
+직원→상담 잠금의 같은 트랜잭션에서 원답·제출 definitionVersion에 해당하는 고정 질문지 정의 전체를 canonical JSON으로 복사하고 방문 개정/fields/additionalAnswers/confirmations/주의 확인을 읽습니다. 정의가 없으면 UNAVAILABLE이고 mock은 INPUT_INCOMPLETE로 종료합니다. 확인자 이름/ID·확인 시각은 공급자 입력에서 제외하되 방문 개정 참조로 원기록을 추적합니다. 원답을 확인값으로 덮지 않습니다.
+
+발도장은 최신 종결 작업(생성시각·ID 내림차순)을 서버가 선택합니다. 최신 실패도 포함하며 과거 성공으로 대신하지 않습니다. 종결 전에는 selected=null이고 대기/실행 작업은 선택에서 제외합니다. 선택 작업 ID·해시·결과 schemaVersion·NONE/MOCK/REAL 출처·좌우/품질/측정 상태·오류와 현재성, 현재 파일 체크섬/품질 개정/슬롯 및 전체 발도장 입력 해시를 보존합니다. 발도장 currentness는 선택 작업 해시와 현재 발도장 해시 비교입니다. 클라이언트 결과 ID 주입은 허용하지 않습니다.
+
+AI 전체 해시는 ai-input-v1 전체 내용의 키 정렬 JSON에 SHA-256을 적용합니다. 상담 version/복합 유형, 실제 원답/정의/방문 내용과 참조 개정, 주의 확인, 발도장 선택 원본·현재 입력 상태, SUMMARY_ONLY, promptVersion/knowledgeVersion/schemaVersion와 내용 해시를 포함합니다. 배열 순서는 보존하고 유형 집합만 정렬합니다. 단순 조회시각·임대·시도·runAfter·이벤트는 제외합니다. 조회는 현재 서버 입력을 다시 구성해 CURRENT/STALE을 계산하며 원본 실행 상태·스냅샷은 변경하지 않습니다. 변경된 지침으로 과거 대기 작업을 실행하지 않도록 실행 전 지침 내용 식별자도 확인합니다(CONFIG_BLOCKED, 새 작업 필요).
+
+원답 근거는 상담ID:ORIGINAL:제출ID:문항ID, 확인값/추가답/방문 필드는 상담ID:CONFIRMED/ADDITIONAL/VISIT:방문개정:필드ID, 주의 확인은 SAFETY:개정:문항, 발도장은 FOOTPRINT:작업ID:쪽/항목입니다. 같은 C02도 출처·개정이 다르면 다른 참조입니다. L1/R1과 LEFT/RIGHT는 각각 유지하고 양쪽 비교는 양쪽 근거가 필요합니다. 시술자 보완은 아직 저장 기능이 없어 NOT_STORED이며 T10 별도 보완 계약을 바꾸지 않았습니다.
+
+공급자 투영에는 이름·전화·고객번호·생년 같은 직접 식별 필드와 직원 식별자, storage 객체 경로, 이미지/서명 URL이 없습니다. 내부 사례·제출·분석의 불변 ID는 참조에 사용합니다. 자유서술에 개인정보가 없다고 보장하지 않으며 이번에는 합성 자료만 사용했습니다.
+
+### 출력·검증과 mock
+
+ai-draft-v1은 기존 구조를 구체화합니다. caseSummary/patientFriendlyDraft는 문자열, footFindings.left/right/comparison와 safetyConsiderations는 text/sourceRefs, evidence는 statement/sourceRefs/kind/side입니다. missingInformation/followUpQuestions/limitations는 문자열 목록, careDirectionDraft는 빈 배열만 허용합니다. 문장은 최대1500자, 근거 최대50건·항목당20개 참조, 소견 쪽당20건, 추가질문/부족정보/주의확인 최대30건, 한계 최대20건입니다. 객체의 추가 키·허용하지 않은 진단/케어 필드, 잘못된 구조/참조/출처/개정/좌우/없는 측정 근거는 REJECTED와 FAILED/PROVIDER_OUTPUT_INVALID입니다. MEASUREMENT 근거는 현재 성공 발도장에서 MEASURED/ESTIMATED인 항목만 허용합니다.
+
+확정 진단/치료 권장 등의 제한된 문구 예제도 SUMMARY_ONLY_VIOLATION으로 거부합니다. 이는 고객 승인 금지표현 목록이나 완전한 의미 검사가 아닙니다. 자유문장의 사실 일치·근거와 문장의 의미 대응·모든 임상 표현은 검증하지 못합니다. 검증된 출력도 항상 REVIEW_REQUIRED/UNREVIEWED_DRAFT이며, 원답과 확인값 차이는 INPUT_CONFLICT로 남깁니다. 미제공·미구성·측정불가·STALE을 정상/0으로 채우지 않습니다.
+
+지침 summary-synthetic-v1과 지식 synthetic-no-clinical-knowledge-v1은 SYNTHETIC_TEST_ONLY입니다. 고정 지침과 비신뢰 JSON 데이터를 분리하고 원답/메모 속 명령을 지침으로 사용하지 않습니다. INJECTION fixture는 명령문을 데이터로 유지하는 경계와 mock 결과만 검증하며 실제 LLM의 공격 방어 성능은 검증하지 않습니다. SUCCESS/INPUT_INCOMPLETE/NOT_CONFIGURED/FAILED/REFUSED/INVALID_STRUCTURE/INVALID_EVIDENCE/OUTCOME_UNKNOWN/INJECTION을 재현합니다.
+
+결과 ai-result-v1에는 모드/해시/출처/providerVersion/fixtureId/설정 버전과 내용 해시/실행시각/검증/오류가 있습니다. 정상 mock도 실제 API 성공이나 임상 승인이 아니며 usage=null로 비용·토큰을 실측값처럼 만들지 않습니다. raw 문자열(64KiB 이하), JSON 파싱값, 검증된 결과는 구분하며 잘못된 출력은 검증된 draft=null입니다. raw 초과는 원문 저장 없이 RAW_TOO_LARGE, JSON 파싱 실패는 raw만 별도 저장합니다. 원시 응답을 직원 DTO·화면·로그에 노출하지 않습니다.
+
+### 저장·실행·후속
+
+AI 전용 불변 입력·결과와 이벤트/원시 응답 표를 사용합니다. 생성/조회는 분리되고 키 재사용 충돌·명시 재시도·원본 보존과 소유권 fencing은 T10A 원칙을 따릅니다. 전송 전 안전 실패만 최대3회, 입력 부족/거부/출력 오류/미구성은 자동 재시도하지 않습니다. SENDING 뒤 중단은 UNKNOWN이며 자동 재호출하지 않습니다. [AI 로컬 절차](21_AI_JOBS_LOCAL.md)를 참고하세요.
+
+T15는 직원 최종본을 별도 개정으로 작성하고 확정 트랜잭션에서 최신 AI 전체 입력·권한을 재검사해야 합니다. 고객 공개/인쇄에 mock 출처를 전달해야 하며 이 초안을 그대로 최종본으로 승격하지 않습니다. T14는 승인 자료·실제 공급자/모델·비용·의미/안전/인젝션 평가, T17은 실제 브라우저/OS 중단·부하, T18A는 승인된 원격 환경과 로그/키/주기 실행 검증을 담당합니다.

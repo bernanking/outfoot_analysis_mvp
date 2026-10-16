@@ -1,5 +1,12 @@
 # 플랫폼 이전 경계 (Supabase → AWS 후보)
 
+## T16 현재 연결 · 2026-10-16
+
+T16의 PostgreSQL 관리자 경계 함수·Auth audit 조회·업무/worker 트리거와 D31 공식 비밀번호 검증 훅은 Supabase 어댑터/마이그레이션 의존입니다. 계약과 감사 허용 투영은 api-core에 유지합니다. 제한 NOLOGIN 소유자·Auth 전용 실행 권한으로 훅이 별도 트랜잭션에 저장하고 네이티브 오류/시간 초과 정책을 따릅니다. 기존 실행 중 Auth는 보존했고 config.toml의 훅은 다음 재기동 때 적용됩니다. 같은 설치 이미지의 임시 Auth로 실제 요청을 검증했습니다. 원격 훅 지원/플랜·설정·로그 접근/귀속/보존·장애 관측은 T18A/T17 책임이며 이번에 착수하지 않습니다. AWS 구현·원격 변경은 없습니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. 다음 작업은 대기하며 아래 과거 단계 기록은 당시 근거로 보존합니다.
+
+
+T15 경계(2026-10-16): 최종본 정책/계약은 contracts·api-core에, PostgreSQL 잠금·역할·저장은 Edge adapter/마이그레이션에 둡니다. 고객 안내는 정적 웹 브라우저 인쇄이며 별도 PDF 서버·공유 링크·큐 서버를 추가하지 않았습니다. AWS 추가 구현/이전 준비 없이 D29 구조를 유지합니다. [T15 연결](22_FINAL_REPORTS_LOCAL.md).
+
 > **현재 상태(2026-10-06 D29): 참고 자료입니다.** OUTFOOT는 Cloudflare 정적 웹 + Supabase로 운영하며 AWS 이전 계획·일정은 없습니다. 사용자 증가나 기능 고도화로 필요해질 때 성능·비용·운영 측면에서 재검토합니다(O14, T19는 현재 계획 밖). 이 문서는 현재 실행 계획이 아니며 AWS 전용 구현·추가 이전 준비를 하지 않습니다. 계속 유지하는 것은 이미 둔 런타임 중립 경계(`packages/api-core`의 실행환경 분리, 웹 `services/` 경계, 그 경계 검사)와 아래 Supabase 전용 기능의 사용 기록입니다. 아래 본문은 D26 기준으로 작성했습니다.
 
 2026-10-02 사용자 결정 D26의 실행 기준입니다(2026-10-06 D29로 참고 자료로 바뀜). MVP는 Cloudflare 정적 웹 + Supabase로 출시하고, 서비스 지속이 확인되면 AWS(Vue + Node.js + PostgreSQL, EC2·RDS·S3)로 옮길 수 있게 준비합니다. **이전 일정·여부는 미정(O14)이며 지금 AWS 자원을 만들지 않습니다.** 이전 대비는 작은 경계와 기록으로만 하고, 아직 쓰지 않는 범용 계층이나 모든 공급자용 구현을 미리 만들지 않습니다.
@@ -30,9 +37,9 @@
 | RLS 정책 | 업무 테이블 기본 차단(정책 최소화) | Data API 직접 호출 방어 | RDS에서도 RLS는 표준 PostgreSQL 기능이나 Data API가 없으므로 앱 권한 검사가 주 방어선 |
 | Data API(PostgREST) 노출 | 업무 테이블 미노출(P19) | — | 해당 없음 |
 | Storage 스키마·서명 URL | T09 | 비공개 파일 | S3 사전 서명 URL |
-| pg_cron | T10A(1분 주기 작업 회수) | 별도 서버 없이 지속 실행 | RDS PostgreSQL의 pg_cron 지원 여부를 이전 시 확인하거나 Node 스케줄러·워커로 대체 |
-| pg_net | T10A(cron에서 함수 호출) | DB에서 함수 HTTP 호출 | Node 워커가 DB 작업 테이블을 직접 폴링 |
-| Vault | T10A(작업 실행 키 보관) | cron 호출 키 비밀 보관 | AWS Secrets Manager 등 |
+| pg_cron | T10A 로컬 사용·검증 완료(1분 주기 작업 회수) | 별도 서버 없이 지속 실행 | RDS PostgreSQL의 pg_cron 지원 여부를 이전 시 확인하거나 Node 스케줄러·워커로 대체 |
+| pg_net | T10A 로컬 사용·검증 완료(cron에서 함수 호출) | DB에서 함수 HTTP 호출 | Node 워커가 DB 작업 테이블을 직접 폴링 |
+| Vault | T10A 로컬 사용·검증 완료(작업 서명 키 보관) | cron 호출 키 비밀 보관 | AWS Secrets Manager 등 |
 | pgTAP·`supabase test db` | T02 DB 검사(`supabase/tests/database`) | RLS·권한·제약 회귀 검사 | pgTAP은 PostgreSQL 확장이므로 RDS 지원 여부를 이전 시 확인하고, 실행은 `pg_prove` 등 일반 도구로 대체 |
 | Data API(PostgREST) 접근 검사 스크립트 | T02(`scripts/check-data-api-access.mjs`) | Supabase Data API로 업무 테이블에 접근할 수 없음을 확인 | Data API가 없는 RDS에서는 불필요(DB 권한 검사는 pgTAP으로 유지) |
 | Edge Function 자동 주입 변수 | `SUPABASE_URL`(T03: JWKS 주소), `SUPABASE_DB_URL`(T03: 직접 연결). `SUPABASE_SERVICE_ROLE_KEY`(T03 후속: Auth Admin API와 T09 Storage REST 전용, 업무 DB 접근에는 쓰지 않음, 웹·로그로 내보내지 않음). 그 밖의 `SUPABASE_*_KEY(S)`는 쓰지 않음. 원격에서 레거시 키를 끄면 새 secret 키 주입 방식으로 바꿔야 하는지 T18(2026-10-06 D29로 T18A) 확인 | 연결 정보 | 진입점에서 일반 환경변수로 대체(`EnvReader`), JWKS 주소·DB 접속 정보 직접 지정 |
@@ -75,3 +82,11 @@ T08(2026-10-08) 사용 기록: 기존 PostgreSQL JSONB·행 잠금·트리거·�
 ## T09 Storage 경계 기록 (2026-10-13, 참고)
 
 MediaObjectStorage는 업로드 서명·바이트 검증/불변 final 생성·읽기 서명을 담당하고 Supabase REST는 functions/api/mediaStorage.ts에 둡니다. MediaStore와 PostgreSQL GRANT/트리거는 DB 경계입니다. SDK 추가 없이 Web fetch/crypto를 쓰며 서비스 키는 Auth Admin·Storage REST에만 사용합니다. 안정 참조의 provider/bucket/objectPath와 TTL차이·로그 설정·Storage/DB부분실패를 기록하지만 AWS 구현·추가 이전 준비는 하지 않습니다(D29).
+
+## T10A 작업 실행 경계 기록 (2026-10-15)
+
+P21의 pg_cron·pg_net·Vault를 실제 로컬 경로에 사용했습니다. 장기 키는 Vault/함수 비밀값에만 두고 pg_net에는 짧은 유효시간의 HMAC 서명을 전달합니다. 플랫폼별 큐 헤더 접근 권한과 로그 동작을 [보안 문서](13_SECURITY_OPERATIONS.md)에 기록했습니다. 스케줄러 SQL·outfoot_worker 최소 권한은 마이그레이션, PostgreSQL 트랜잭션과 환경 주입은 함수 진입점입니다. api-core는 WebCrypto와 저장소 인터페이스만 사용합니다. Cloudflare 서버 코드·별도 큐 서버·AWS 코드·새 패키지는 추가하지 않았습니다. 원격 동작/비용/한도 확인은 T18A/T18B입니다.
+
+## T13 플랫폼 사용 기록 (2026-10-15)
+
+AI는 T10A와 같은 PostgreSQL claim/lease/CAS와 Supabase pg_cron·pg_net·Vault를 별도 AI 작업/내부 경로에 연결했습니다. Node 로컬 도구만 .env/Vault를 구성하며 core는 WebCrypto·TS/Zod와 저장소 포트만 사용합니다. 새 패키지·OpenAI SDK·AWS 구현·Cloudflare 업무 서버는 추가하지 않았습니다. 실제 공급자의 제한·사용량·모델 호환성과 원격 실행 검증은 T14/T18A에서 별도로 수행합니다.

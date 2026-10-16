@@ -12,6 +12,8 @@ import { ApiError } from "../../services/http";
 import { getConsultationWork, saveConsultationVisit } from "../../services/consultationWork";
 
 vi.mock("../../services/consultationWork", () => ({ getConsultationWork: vi.fn(), saveConsultationVisit: vi.fn() }));
+vi.mock("../../services/aiJobs", () => ({ listAiJobs: vi.fn(async () => ({ version: 4, canRequest: true, mockEligible: false, jobs: [] })), requestAiJob: vi.fn() }));
+vi.mock("../../services/footprintJobs", () => ({ listFootprintJobs: vi.fn(async () => ({ version: 4, canRequest: true, mockEligible: false, jobs: [] })), requestFootprintJob: vi.fn() }));
 vi.mock("../../services/media", async (original) => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(async () => ({ assets: [], slots: [], canEdit: false })) }));
 // 합성 응답을 쓰는 화면 검사. DB의 개정 불변성·기관/담당 권한은 core/실제 서버 검사에서 별도로 검증합니다.
 const id = "00000000-0000-4000-8000-000000000102";
@@ -88,7 +90,9 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     getWork.mockResolvedValue({ ...fixture(), submission: null });
     const missing = await open(); expect(missing.wrapper.text()).toContain("사전질문지가 아직 제출되지 않았습니다"); expect(missing.wrapper.find("textarea").exists()).toBe(false);
     getWork.mockResolvedValue(fixture());
-    const later = await open("analysis"); expect(later.wrapper.text()).toContain("아직 연결되지 않은 상담 단계"); expect(later.wrapper.find("textarea").exists()).toBe(false); expect(later.wrapper.text()).not.toContain("분석 원본 · 합성");
+    const later = await open("analysis"); expect(later.wrapper.text()).toContain("분석 공급자 미구성"); expect(later.wrapper.find("textarea").exists()).toBe(false); expect(later.wrapper.text()).not.toContain("분석 원본 · 합성");
+    expect(later.wrapper.find(`a[href="/consultations/${id}/analysis"][aria-current="page"]`).exists()).toBe(true);
+    expect(saveVisit).not.toHaveBeenCalled();
   });
   it("does not interpret unsupported submission answers as current visit questions", async () => {
     const work = fixture();

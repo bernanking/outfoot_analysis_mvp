@@ -35,9 +35,10 @@ test("removes only rows of the run's temporary organizations, in FK order, and t
   const result = await cleanupAdminTemp({ orgIds: ["org-a", "org-b"], authUserIds: ["tracked-stranger"] }, { sql, admin });
   assert.deepEqual(result, { failures: [], authUsersRemoved: 2 });
   assert.deepEqual(queries.map((query) => query.text.split(" ").slice(0, 3).join(" ")), [
-    "select auth_user_id::text as", "delete from public.audit_logs", "delete from public.app_users", "delete from public.organizations",
+    "select auth_user_id::text as", "delete from public.auth_password_failures", "delete from public.audit_logs", "delete from public.app_users", "delete from public.organizations", "delete from public.auth_password_failures",
   ]);
-  for (const query of queries) assert.deepEqual(query.values, [["org-a", "org-b"]]);
+  for (const query of queries.slice(0,-1)) assert.deepEqual(query.values, [["org-a", "org-b"]]);
+  assert.deepEqual(queries.at(-1).values, [["tracked-stranger","auth-of-temp-staff"]]);
   assert.deepEqual(deleted.sort(), ["auth-of-temp-staff", "tracked-stranger"]);
 });
 

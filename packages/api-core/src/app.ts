@@ -1,3 +1,11 @@
+import { adminRecordRoutes } from "./modules/adminRecords/routes.ts";
+import type { AdminRecordsService } from "./modules/adminRecords/records.ts";
+import { finalReportRoutes } from "./modules/finalReports/routes.ts";
+import type { FinalReportService } from "./modules/finalReports/reports.ts";
+import { aiJobRoutes } from "./modules/ai/routes.ts";
+import type { AiJobService } from "./modules/ai/jobs.ts";
+import { footprintJobRoutes } from "./modules/footprints/routes.ts";
+import type { FootprintJobService } from "./modules/footprints/jobs.ts";
 import { mediaRoutes } from "./modules/media/routes.ts";
 import type { MediaService } from "./modules/media/media.ts";
 import type { ApiErrorCode, ApiErrorResponse, ApiRuntime, HealthResponse, StaffRole } from "@outfoot/contracts";
@@ -31,6 +39,7 @@ export interface ApiLogEntry {
 }
 
 export interface ApiDeps {
+  adminRecordsService?: AdminRecordsService;
   runtime: ApiRuntime;
   readEnv: EnvReader;
   log?: (entry: ApiLogEntry) => void;
@@ -47,6 +56,13 @@ export interface ApiDeps {
   publicQuestionnaireService?: PublicQuestionnaireService;
   visitService?: VisitService;
   mediaService?: MediaService;
+  finalReportService?: FinalReportService;
+  aiJobService?: AiJobService;
+  runAiJobs?: () => Promise<{ processed: number }>;
+  authenticateAiInternal?: (request: Request) => Promise<boolean>;
+  footprintJobService?: FootprintJobService;
+  runFootprintJobs?: () => Promise<{ processed: number }>;
+  authenticateInternal?: (request: Request) => Promise<boolean>;
   /** 경로 표. 기본은 apiRoutes이며 테스트에서 역할 제한 경로 등을 검사할 때만 바꿉니다. */
   routes?: readonly ApiRoute[];
 }
@@ -113,12 +129,18 @@ function apiPath(url: URL): string | null {
 /** logDetail은 로그에만 남는 처리 결과 분류입니다(예: 인증 서버 동기화 실패). 비밀값·입력값 원문을 넣지 않습니다. */
 export type RouteResult = { status: number; body: unknown; logDetail?: string };
 export interface RouteServices {
+  adminRecords?: AdminRecordsService;
   accountAdmin?: AccountAdmin;
   patients?: PatientService;
   consultations?: ConsultationService;
   publicQuestionnaire?: PublicQuestionnaireService;
   visits?: VisitService;
   media?: MediaService;
+  finalReports?: FinalReportService;
+  aiJobs?: AiJobService;
+  runAiJobs?: () => Promise<{ processed: number }>;
+  footprintJobs?: FootprintJobService;
+  runFootprintJobs?: () => Promise<{ processed: number }>;
 }
 export interface RouteContext {
   config: ServerConfig;
@@ -140,9 +162,10 @@ export interface RouteContext {
  * path는 `/admin/users/:userId`처럼 :이름 부분을 둘 수 있습니다. 같은 경로에 요청 방식별로 경로를 따로 둡니다.
  * - questionnaire(T07): 공개 질문지 경로. 직원 인증을 받지 않고(Authorization을 읽지 않음) 처리기가 본문의 질문지 토큰으로 그 상담의 질문지만 다룹니다.
  *   공개 허용 목록(public)과 따로 관리하며, 테스트가 이 접근 방식의 경로 목록을 고정합니다. maxBodyBytes로 본문 크기 상한을 경로별로 둘 수 있습니다.
- * 내부 작업(T10A) 경로는 해당 작업에서 접근 방식을 추가합니다.
+ * internal(T10A): 전용 서버 키로 인증하며 직원 토큰을 내부 실행 권한으로 쓰지 않습니다.
  */
 export type ApiRoute =
+  | { name: string; method: string; path: string; access: "internal"; maxBodyBytes?: number; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
   | { name: string; method: string; path: string; access: "public"; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
   | { name: string; method: string; path: string; access: "questionnaire"; maxBodyBytes?: number; handle: (context: RouteContext) => RouteResult | Promise<RouteResult> }
   | { name: string; method: string; path: string; access: "staff"; maxBodyBytes?: number; roles?: readonly StaffRole[]; handle: (context: RouteContext & { principal: StaffPrincipal }) => RouteResult | Promise<RouteResult> };
@@ -173,10 +196,12 @@ export const apiRoutes: readonly ApiRoute[] = [
     access: "staff",
     handle: ({ principal }) => ({ status: 200, body: { data: toMeResponse(principal) } }),
   },
-  ...adminUserRoutes,
+  ...adminUserRoutes, ...adminRecordRoutes,
   ...patientRoutes,
   ...consultationRoutes,
   ...visitRoutes,
+  ...aiJobRoutes, ...finalReportRoutes,
+  ...footprintJobRoutes,
   ...mediaRoutes,
   ...publicQuestionnaireRoutes,
 ];
@@ -222,7 +247,9 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
   const newRequestId = deps.newRequestId ?? (() => crypto.randomUUID());
   const routes = deps.routes ?? apiRoutes;
   const services: RouteServices = {
+    adminRecords: deps.adminRecordsService,
     accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService, publicQuestionnaire: deps.publicQuestionnaireService, visits: deps.visitService, media: deps.mediaService,
+    aiJobs: deps.aiJobService, finalReports: deps.finalReportService, runAiJobs: deps.runAiJobs, footprintJobs: deps.footprintJobService, runFootprintJobs: deps.runFootprintJobs,
   };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.
   let config: ServerConfig | null = null;
@@ -281,6 +308,12 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
       readJson: () => readJsonBody(request, route.access !== "public" ? route.maxBodyBytes : undefined), services,
     };
     try {
+      if (route.access === "internal") {
+        const authenticate = route.name === "ais.run" ? deps.authenticateAiInternal : deps.authenticateInternal;
+        if (!authenticate || !await authenticate(request)) return respond(403, errorBody("FORBIDDEN", requestId), {}, "FORBIDDEN");
+        const result = await route.handle(context);
+        return respond(result.status, result.body);
+      }
       // 공개·공개 질문지 경로: 직원 인증을 하지 않습니다(질문지 경로는 처리기가 본문의 토큰을 확인).
       if (route.access === "public" || route.access === "questionnaire") {
         const result = await route.handle(context);

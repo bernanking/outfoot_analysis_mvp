@@ -21,7 +21,7 @@ select ok((select relrowsecurity from pg_class where oid = 'public.patients'::re
 select ok((select relrowsecurity from pg_class where oid = 'public.consultations'::regclass), 'consultations RLS 켜짐');
 select ok((select relrowsecurity from pg_class where oid = 'public.consultation_concern_types'::regclass), 'consultation_concern_types RLS 켜짐');
 select is((select count(*)::int from pg_tables where schemaname = 'public' and not rowsecurity), 0, 'public 테이블 모두 RLS 켜짐');
-select is((select count(*)::int from pg_policies where schemaname = 'public' and roles <> array['outfoot_api']::name[]), 0, 'public 정책은 서버 역할 outfoot_api 대상만 있음(Data API 역할 대상 정책 없음)');
+select is((select count(*)::int from pg_policies where schemaname = 'public' and roles <> array['outfoot_api']::name[] and roles <> array['outfoot_auth_audit_owner']::name[]), 0, 'public 정책은 업무 API와 Auth 감사 소유자만 대상(Data API 역할 대상 정책 없음)');
 
 -- Data API 역할의 실효 권한: 직접 부여뿐 아니라 PUBLIC·상속 역할로 받은 권한까지 has_*_privilege로 확인합니다.
 -- 테이블 권한(조회·추가·수정·삭제·비우기·참조·트리거, PostgreSQL 17의 MAINTAIN)과 열 단위 권한을 함께 셉니다.

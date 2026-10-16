@@ -364,7 +364,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
                   <td>{{ item.practitioner.displayName }}<small>{{ isMine(item) ? '내 담당 · ' : '' }}{{ item.canEdit ? '수정 가능' : '조회 전용' }}</small></td>
                   <td><UiStatusBadge :label="consultationStatusLabel[item.status]" :tone="consultationStatusTone[item.status]" /></td>
                   <td>{{ item.finalDecision ? decisionLabel[item.finalDecision] : '미확정' }}</td>
-                  <td>{{ safetySummary(item) }}</td><td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/questionnaire`">상담 작업</RouterLink> · <RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
+                  <td>{{ safetySummary(item) }}</td><td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/questionnaire`">상담 작업</RouterLink> · <RouterLink class="text-link" :to="`/consultations/${item.id}/result`">최종결과</RouterLink> · <RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
                 </tr>
               </tbody>
             </table>

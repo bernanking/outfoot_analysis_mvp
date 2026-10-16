@@ -10,6 +10,7 @@ import IntakePage from "../pages/IntakePage.vue";
 import ConsultationWorkPage from "../pages/ConsultationWorkPage.vue";
 import QuestionnairePage from "../pages/QuestionnairePage.vue";
 import AdminPage from "../pages/AdminPage.vue";
+import PreviewAdminPage from "../pages/PreviewAdminPage.vue";
 import PrintPage from "../pages/PrintPage.vue";
 import { ADMIN_REVALIDATE_MAX_AGE_MS, STAFF_REVALIDATE_MAX_AGE_MS, useSessionStore } from "../stores/session";
 import { consultationFor } from "../data/preview";
@@ -54,11 +55,13 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
           { path: "consultations/:consultationId/media", name: "consultation-media", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },
           { path: "consultations/:consultationId/analysis", name: "consultation-analysis", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },
           { path: "consultations/:consultationId/result", name: "consultation-result", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },
-          { path: "consultations/:consultationId/print", name: "consultation-print", component: PrintPage, meta: { nav: "consultations" } },
+          { path: "consultations/:consultationId/print", name: "consultation-print", component: PrintPage, meta: { nav: "consultations", connectedWork: true } },
           { path: "admin/users", name: "admin-users", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-users", connected: true } },
+          { path: "preview/admin/records/consultations", component: PreviewAdminPage, meta: { requiresAdmin: true } },
+          { path: "preview/admin/records/audit", component: PreviewAdminPage, meta: { requiresAdmin: true } },
           { path: "admin/records", name: "admin-records", redirect: "/admin/records/consultations" },
-          { path: "admin/records/consultations", name: "admin-consultation-records", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-consultation-records" } },
-          { path: "admin/records/audit", name: "admin-audit-records", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-audit-records" } },
+          { path: "admin/records/consultations", name: "admin-consultation-records", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-consultation-records", connected: true } },
+          { path: "admin/records/audit", name: "admin-audit-records", component: AdminPage, meta: { requiresAdmin: true, nav: "admin-audit-records", connected: true } },
         ],
       },
       { path: "/:pathMatch(.*)*", name: "unknown-path", redirect: "/404" },

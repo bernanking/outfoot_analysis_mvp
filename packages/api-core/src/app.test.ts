@@ -175,7 +175,8 @@ const jsonRequest = (route: ApiRoute, headers: Record<string, string>, body: unk
 
 describe("route access (verify_jwt = false)", () => {
   it("declares an access mode on every route and keeps the public list explicit", () => {
-    for (const route of apiRoutes) expect(["public", "staff", "questionnaire"]).toContain(route.access);
+    for (const route of apiRoutes) expect(["public", "staff", "questionnaire", "internal"]).toContain(route.access);
+    expect(apiRoutes.filter(route => route.access === "internal").map(route => `${route.method} ${route.path}`)).toEqual(["POST /internal/ai-jobs/run", "POST /internal/footprint-jobs/run"]);
     // 공개 경로를 추가하려면 이 목록을 함께 바꿔야 합니다(업무 데이터를 다루는 경로는 공개로 두지 않음).
     expect(apiRoutes.filter((route) => route.access === "public").map((route) => route.name)).toEqual(["health"]);
     // 공개 질문지 경로(T07)도 목록을 고정합니다. 모두 /public 아래 POST이고 경로에 토큰 등 변수 부분이 없습니다(토큰은 본문).
@@ -184,6 +185,17 @@ describe("route access (verify_jwt = false)", () => {
     expect(staffRoutes.map((route) => route.name)).toContain("me");
     // 같은 경로·방식이 두 번 등록되지 않음
     expect(new Set(apiRoutes.map((route) => `${route.method} ${route.path}`)).size).toBe(apiRoutes.length);
+  });
+
+  it("internal execution rejects absent or failed dedicated authentication and never uses staff auth", async () => {
+    let runs = 0, staffCalls = 0;
+    const request = () => new Request("http://localhost/api/v1/internal/footprint-jobs/run", { method: "POST", headers: { authorization: "Bearer synthetic-staff" } });
+    const extra: Partial<ApiDeps> = { runFootprintJobs: async () => { runs++; return { processed: 1 }; }, staffAuthenticator: { authenticate: async () => { staffCalls++; throw new Error("not used"); } } };
+    expect((await setup(validEnv, extra).handler(request())).status).toBe(403);
+    expect((await setup(validEnv, { ...extra, authenticateInternal: async () => false }).handler(request())).status).toBe(403);
+    expect(runs).toBe(0); expect(staffCalls).toBe(0);
+    expect((await setup(validEnv, { ...extra, authenticateInternal: async () => true }).handler(request())).status).toBe(200);
+    expect(runs).toBe(1);
   });
 
   it("runs questionnaire routes without staff authentication: the Authorization header is never read and gives no staff access", async () => {
@@ -203,7 +215,9 @@ describe("route access (verify_jwt = false)", () => {
     expect(adminRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
       "DELETE /admin/users/:userId/provisioning", "GET /admin/users", "PATCH /admin/users/:userId", "POST /admin/users",
       "POST /admin/users/:userId/password-reset", "POST /admin/users/:userId/provisioning",
-    ]);
+      "GET /admin/recent-logins", "POST /admin/records/audit/search", "POST /admin/records/consultations/search", "POST /admin/records/consultations/:id/history",
+    ].sort());
+    expect(apiRoutes.find(route => route.name === "adminRecords.delete")).toMatchObject({ access: "staff", roles: ["ADMIN"] });
     for (const route of adminRoutes) {
       expect(route.access).toBe("staff");
       expect(route.access === "staff" ? route.roles : undefined).toEqual(["ADMIN"]);
@@ -255,7 +269,7 @@ describe("route access (verify_jwt = false)", () => {
       const response = await handler(jsonRequest(route, bearer()));
       expect(response.status).toBe(500);
       expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("CONFIG_INVALID");
-      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: "계정관리 설정 없음" });
+      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: route.name.startsWith("adminRecords.") ? "기록관리 설정 없음" : "계정관리 설정 없음" });
     }
     expect((await handler(jsonRequest(adminRoutes[0], {}))).status).toBe(401);
   });

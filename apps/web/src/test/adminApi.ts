@@ -53,6 +53,7 @@ export function installFakeAdminApi(options: { users?: AdminUser[]; me?: MeRespo
       return errorResponse(override.status, override.code ?? "INTERNAL_ERROR", override.fieldErrors);
     }
     if (method === "GET" && path === "/admin/users") return dataResponse(200, { users: state.users });
+    if (method === "GET" && path === "/admin/recent-logins") return dataResponse(200, { users: state.users.map(user => ({ id: user.id, lastLoginAt: null })), source: "AUTH_LOGIN_AUDIT" });
     if (method === "POST" && path === "/admin/users") {
       const loginId = normalizeLoginId(String(body?.loginId ?? ""));
       if (state.users.some((user) => user.loginId === loginId)) return errorResponse(409, "LOGIN_ID_TAKEN");

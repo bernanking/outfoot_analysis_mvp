@@ -40,12 +40,17 @@ export async function cleanupAdminTemp(temp, { sql, admin }) {
       for (const row of rows) authIds.add(row.id);
     } catch { failures.push("임시 기관 직원의 인증 사용자 ID 조회 실패"); }
     for (const [label, run] of [
+      ["임시 인증 실패 감사 삭제 실패", () => sql`delete from public.auth_password_failures where organization_id = any(${temp.orgIds}::uuid[])`],
       ["임시 감사 기록 삭제 실패", () => sql`delete from public.audit_logs where organization_id = any(${temp.orgIds}::uuid[])`],
       ["임시 업무 사용자 삭제 실패", () => sql`delete from public.app_users where organization_id = any(${temp.orgIds}::uuid[])`],
       ["임시 기관 삭제 실패", () => sql`delete from public.organizations where id = any(${temp.orgIds}::uuid[])`],
     ]) {
       try { await run(); } catch { failures.push(label); }
     }
+  }
+  if (authIds.size > 0) {
+    try { await sql`delete from public.auth_password_failures where auth_user_id = any(${[...authIds]}::uuid[])`; }
+    catch { failures.push("기관 미귀속 임시 인증 실패 감사 삭제 실패"); }
   }
   for (const id of authIds) {
     const removed = await admin.deleteUser(id).catch(() => ({ ok: false, status: 0 }));

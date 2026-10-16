@@ -1,5 +1,12 @@
 # 기술 아키텍처 기준
 
+## T16 현재 연결 · 2026-10-16
+
+T16 계약은 packages/contracts/adminRecords, 업무 검증/감사 투영은 api-core/modules/adminRecords, PostgreSQL 호출은 functions/api/adminRecordsDatabase로 나눕니다. D31의 공식 PostgreSQL 비밀번호 훅만 Auth 실행 경계에 추가하고 제한 NOLOGIN 역할이 소유합니다. 기존 Auth 직접 로그인과 성공 감사 조회를 유지하며 프록시·새 큐 서버를 추가하지 않았습니다. Cloudflare 정적 웹, api-core 런타임 중립 경계를 유지합니다. 로컬 검증 도구는 기존 설치 Auth 이미지의 임시 인스턴스만 쓰고 정리합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. 다음 작업은 대기하며 아래 과거 단계 기록은 당시 근거로 보존합니다.
+
+
+T15(2026-10-16): `contracts/finalReports` → 런타임 중립 `api-core/modules/finalReports` → Edge `finalReportDatabase`로 분리했습니다. 확정은 현재 권한·전체 입력 재계산·불변 개정·상태/version·감사·재전송 응답을 단일 DB 트랜잭션에서 처리하고 외부 호출을 하지 않습니다. 직원→기관/환자→상담, worker 상담→작업 순서와 분석 입력 개정 분리는 [상세 절차](22_FINAL_REPORTS_LOCAL.md)를 따릅니다. Cloudflare 정적 웹/Supabase 구조와 기존 내부 인증·임대 경계를 유지합니다.
+
 2026-10-02 사용자 결정 D25·D26으로 MVP 구성을 바꿨습니다. 2026-09-22의 Cloudflare Workers API·D1·R2 구성(D19 일부·D22·P10)은 아래 [이전 구성](#이전-구성-2026-09-22)에 기록으로 남깁니다. 라이브러리 버전은 호환성·라이선스를 확인해 루트 lockfile로 고정하고, PrimeVue·테마 버전은 [디자인 문서](07_DESIGN_SYSTEM.md)에 기록합니다. AWS 이전 경계는 [플랫폼 이전 문서](19_PLATFORM_MIGRATION.md)를 따릅니다. 2026-10-06 D29로 운영도 이 구성으로 하며 AWS 이전 계획·일정은 없습니다. 이전 문서는 런타임 중립 경계·플랫폼 의존 기록의 참고 자료이고, AWS 전용 구현·추가 이전 준비는 하지 않습니다.
 
 ## MVP 구성 (2026-10-02~)
@@ -74,12 +81,12 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 2. **상태 저장**: `QUEUED → RUNNING → SUCCEEDED | FAILED | NOT_CONFIGURED | OUTCOME_UNKNOWN`, 결과의 값별 상태(`MEASURED`·`NOT_PROVIDED`·`NOT_MEASURABLE` 등)는 성공과 구분합니다.
 3. **실행 주체와 경로**: 실행기는 함수 `api`의 내부 작업 경로이며, Supabase pg_cron이 1분마다 pg_net으로 호출합니다(호출 키는 Vault에 보관). 요청 직후 한 번 바로 실행을 시도할 수는 있지만 그것만으로 완료를 보장한다고 보지 않습니다.
 4. **원자적 선점**: DB 함수가 `FOR UPDATE SKIP LOCKED`로 한 건을 골라 `RUNNING`, 새 `lockToken`, `lockedUntil`(임대 만료), `attempt + 1`을 한 번에 기록합니다. 중단 회수로 다시 선점하는 경우도 `attempt`가 늘어나며 같은 상한을 적용합니다.
-5. **외부 전송 단계 기록**: 외부 공급자(AI 등)를 부르는 작업은 `dispatchState`를 둡니다(`NOT_SENT → SENDING → RESPONSE_STORED`). 전송 직전에 한 번의 갱신으로 소유권·임대를 확인하면서 `SENDING`·`dispatchedAt`을 기록하고(`WHERE id = ? AND lockToken = ? AND status = 'RUNNING' AND lockedUntil > now()`), 이 갱신이 커밋된 경우에만 외부 요청을 보냅니다. 응답은 원문과 함께 같은 소유권 조건으로 저장하며 `RESPONSE_STORED`와 결과 상태를 기록합니다.
+5. **외부 전송 단계 기록**: 외부 공급자(AI 등)를 부르는 작업은 `dispatchState`를 둡니다(`NOT_SENT → SENDING → RESPONSE_STORED`). 전송 직전에 한 번의 갱신으로 소유권·임대를 확인하면서 `SENDING`·`dispatchedAt`을 기록하고(`WHERE id = ? AND lockToken = ? AND status = 'RUNNING' AND lockedUntil > now()`), 이 갱신이 커밋된 경우에만 외부 요청을 보냅니다. 응답은 검증된 분석 원본을 같은 소유권 조건으로 저장하며 `RESPONSE_STORED`와 결과 상태를 기록합니다.
 6. **중단 회수**: 임대가 지난 `RUNNING` 작업은 다음 주기에 회수합니다.
    - `NOT_SENT`(외부 전송 전 중단, 또는 외부 호출이 없는 작업): 다시 선점해 실행합니다.
    - `SENDING`(전송됐을 가능성 있음. 전송 직후 중단, 응답 수신 후 DB 저장 전 중단 모두 여기에 남음): 공급자의 중복 방지(같은 요청 키 재전송 시 원 결과를 돌려준다는 공식 보장)나 요청 ID로 결과를 조회하는 기능이 공식 문서로 확인된 경우에만 그 방법으로 확인합니다. 확인할 수 없으면 `OUTCOME_UNKNOWN`으로 바꾸고 자동으로 다시 부르지 않습니다.
    - 늦게 끝난 이전 실행의 결과 저장은 `lockToken`이 달라 반영되지 않습니다. 임대 토큰은 **DB 결과 덮어쓰기를 막는 수단일 뿐 외부 중복 호출·중복 과금을 막지 못합니다.**
-7. **재시도 상한**: 일시 오류(전송 전 확인된 실패, 공급자가 명시적으로 거절한 요청 등)만 재시도하고 `runAfter`를 늘려 간격을 둡니다. 기본 제안 최대 3회(1·5·15분)이며 중단 회수로 인한 재선점도 횟수에 포함합니다. 초과 시 `FAILED`. 입력 부족·미구성·형식 오류는 재시도하지 않습니다.
+7. **재시도 상한**: 일시 오류(전송 전 확인된 실패, 공급자가 명시적으로 거절한 요청 등)만 재시도하고 `runAfter`를 늘려 간격을 둡니다. T10A/P52는 최초 실행 포함 최대3회, 두 번의 재시도 대기는60초·300초이며 중단 회수로 인한 재선점도 횟수에 포함합니다. 초과 시 `FAILED`. 입력 부족·미구성·형식 오류는 재시도하지 않습니다.
 8. **중복 제출과 수동 재시도 구분**: 같은 `idempotencyKey`(상담·종류·입력 버전)로 들어온 요청은 새 작업을 만들지 않고 기존 작업을 돌려줍니다. `OUTCOME_UNKNOWN`·`FAILED` 뒤 담당자가 비용 중복 가능성을 확인하고 다시 실행하는 것은 수동 재시도로, 새 시도 번호를 포함한 새 키와 `retryOf`(이전 작업), 확인한 사람·시각을 남깁니다(감사 기록).
 9. **오래된 결과**: 결과의 입력 버전이 현재 상담 입력 버전과 다르면 `STALE`로 계산하고 최종확정에 쓰지 못합니다.
 10. **외부 AI 중복 과금**: 공급자가 같은 요청 키로 중복 실행을 막는지 공급자 선택(O06) 때 공식 문서로 확인합니다. 확인 전에는 지원하지 않는다고 가정합니다. "정확히 한 번 실행"을 보장한다고 표현하지 않습니다.
@@ -91,12 +98,12 @@ MVP 기본 방식(P21 구현 제안, T10A에서 구현·검증. 고객 확정 �
 
 업무 모듈은 `packages/api-core/src/modules/<이름>`에 두고(T03에서 `auth`부터 생성), 저장소·인증·파일 구현은 진입점에서 주입합니다.
 
-- `auth`(T03 1단계 구현): Bearer 토큰 추출, JWKS 기반 접근 토큰 검증(`accessToken.ts`), 업무 사용자 매핑과 역할·기관·활성 상태 확인(`staffAuthenticator.ts`), `/me` 응답. 경로 표(`app.ts` `apiRoutes`)는 경로마다 `public`·`staff` 접근 방식을 반드시 지정하고, `staff` 경로는 인증을 통과해야 처리기가 실행되며 `roles`로 업무 DB 현재 역할을 제한합니다
+- `auth`(T03 1단계 구현): Bearer 토큰 추출, JWKS 기반 접근 토큰 검증(`accessToken.ts`), 업무 사용자 매핑과 역할·기관·활성 상태 확인(`staffAuthenticator.ts`), `/me` 응답. 경로 표(`app.ts` `apiRoutes`)는 경로마다 `public`·`staff`·`questionnaire`·`internal` 접근 방식을 반드시 지정하고, `staff` 경로는 인증을 통과해야 처리기가 실행되며 `roles`로 업무 DB 현재 역할을 제한합니다
 - `patients`(T05 구현): 환자 검색·등록·수정·전화번호 중복 후보·상담 회차 조회(`patients.ts`, 경로 `routes.ts`), 전화번호 암호화·조회 해시(`phoneProtection.ts`, 웹 표준 WebCrypto만 사용). DB 쿼리는 `PatientStore` 경계로 진입점(`supabase/functions/api/database.ts`)이 구현하고, 키는 진입점이 함수 비밀값에서 읽어 주입합니다(P31~P34).
 - `consultations`(T06 구현): 상담 접수·목록·상세·담당자 변경·질문지 링크 발급·폐기(`consultations.ts`, 경로 `routes.ts`), 권한·단계·링크 상태 판단(`access.ts`), 질문지 토큰 생성·해시(`questionnaireToken.ts`, 웹 표준 WebCrypto만). DB 쿼리는 `ConsultationStore` 경계로 진입점이 구현합니다(P37~P39). 본문 검사·목록 커서는 환자와 함께 `modules/shared`를 씁니다
 - `questionnaires`(T07 구현): 공개 질문지 상태 확인·원자적 제출(`publicQuestionnaire.ts`, 경로 `routes.ts`, 접근 방식 `questionnaire` — 직원 인증 없이 본문의 토큰으로 처리기가 확인). 질문 정의·분기·검증은 런타임 의존 없는 `packages/questionnaire-definitions`(웹·서버 공용)에 두고, DB 쿼리는 `PublicQuestionnaireStore` 경계로 진입점이 구현합니다(P40~P42)
 - `media`: 파일 메타데이터, 업로드·다운로드 권한
-- `footprints`: 분석 요청·결과·시술자 보완, 공급자 계약
+- `footprints`: 분석 요청·결과·시술자 보완, 공급자 계약. **T10(2026-10-14)**은 `modules/footprints`의 입력 투영·SHA-256 해시·출력 검증·mock/미구성 공급자·보완 참조 검증만 구현합니다. `analyzeFootprint`는 공급자를 한 번 부르는 런타임 중립 함수이며 작업 실행기·HTTP 경로·DB 저장이 아닙니다. 입력/출력 Zod 계약은 `packages/contracts/src/footprints.ts`, 재현 사례는 core의 `fixtures.ts`에 둡니다. 웹은 공통 계약만 가져오고 core나 fixture를 번들에 넣지 않습니다. T10A에서 인증·현재 권한·동일 DB 스냅샷 조회·작업 저장·실행·조회 경로를 연결합니다.
 - `ai-analysis`: 지식 버전·요청 스냅샷·구조화 출력·오래됨 처리
 - `jobs`: 작업 선점·회수·재시도
 - `reports`: 최종본과 고객 안내 인쇄 데이터
@@ -122,3 +129,17 @@ T08(2026-10-08)은 같은 직원 API/DB 경계에 work 조회·visit 저장을 �
 ### T09 파일 연결 (2026-10-13)
 
 웹 services/media → 업무 API(현재 기관/담당/공개 링크 검사) → 직접 DB(outfoot_api)와 Storage REST(서버 키). 업로드는 허용된 quarantine 서명URL로 브라우저가 직접 전송, 완료 API가 실제 바이트를 검사해 별도 불변 final객체와 메타데이터를 연결합니다. Cloudflare 업무 API/프록시는 추가하지 않습니다. Signed URL 로그 설정과 부분 실패/원본 보존은 보안 문서의 T09 항목을 따릅니다.
+
+## T10A 로컬 구현 (2026-10-14~15, P52~P54)
+
+`footprints/jobs.ts`는 직원→상담 잠금 안에서 T09 조회 연산을 같은 트랜잭션으로 사용하고 T10 스냅샷/해시를 만듭니다. 요청·조회·실행은 분리하며 원답/방문/파일을 바꾸거나 상담 단계를 자동 진행하지 않습니다. `worker.ts`는 선점 커밋→전송 단계 커밋→mock 호출→검증 결과 저장 순서입니다. 호출 중 DB 트랜잭션·행 잠금은 없습니다. SQL과 Supabase 환경 설정은 `functions/api/footprintDatabase.ts`·진입점에만 둡니다. 별도 공통 큐 프레임워크는 추가하지 않았습니다.
+
+실제 경로는 `/internal/footprint-jobs/run`이며 일반 `/internal/jobs/run`은 미구현입니다. HMAC 서명·일회 nonce로 보호하고 pg_cron/pg_net/Vault를 로컬에서 연결했습니다. NONE 공급자는 외부 전송이 없어 NOT_SENT에서 미구성 결과를 저장합니다. MOCK 호출은 외부 전송을 가정한 SENDING 경계를 검증합니다. 요청자·기관·담당·상담 상태를 전송 직전 다시 확인하고, 이미 전송한 작업의 권한 변경은 외부 호출 취소를 보장하지 않습니다. 조회 CURRENT/STALE은 원본 실행 상태와 별개입니다.
+
+임대120초·최초 포함3회·60/300초 대기·주기1분은 구현 제안입니다. 임대 연장/장시간 공급자 지원은 없습니다. 원격 제한·부하·회복 시간은 T17/T18A, 실제 공급자 확인/중복 방지는 T12/T14에서 검증합니다. [로컬 절차와 서명 경계](20_FOOTPRINT_JOBS_LOCAL.md)를 따릅니다.
+
+## T13 AI 실행 연결 (2026-10-15)
+
+AI 입력 구성·근거 검증·mock·작업 서비스/worker는 런타임 중립 core, SQL/환경/서명 스케줄러는 Supabase 경계입니다. 기존 발도장 입력 조회를 같은 tx에서 재사용하고 AI 작업/응답은 별도 표에 저장합니다. HMAC 검증 함수는 허용 목적 footprint-run-v1/ai-run-v1만 공유하며 AI는 별도 키/nonce/cron/내부 인증을 사용합니다. 전송 기록 커밋→공급자→검증/원본 저장을 분리하고 호출 중 행 잠금을 유지하지 않습니다.
+
+AI도 임대120초·최초/회수 재선점 포함3회·60/300초 안전 재시도입니다. 별도1분 cron은 비활성으로 설치하며 발도장과 각각 최대5개 실행합니다. production에서 mock은 금지하고 실제 공급자가 없으면 NONE/NOT_CONFIGURED입니다. Cloudflare 정적 웹·단일 저장소·기존 패키지를 유지하며 새 런타임/큐/SDK/패키지는 추가하지 않았습니다.

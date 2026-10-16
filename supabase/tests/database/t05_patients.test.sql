@@ -60,7 +60,7 @@ select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.consultations'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.consultations'::regclass, a.attnum, 'SELECT')),
-  array['create_request_key', 'created_at', 'deleted_at', 'final_decision', 'id', 'initial_practitioner_id', 'organization_id', 'patient_id', 'practitioner_id', 'sequence', 'status', 'updated_at', 'version'],
+  array['analysis_input_version', 'create_request_key', 'created_at', 'deleted_at', 'final_decision', 'id', 'initial_practitioner_id', 'organization_id', 'patient_id', 'practitioner_id', 'sequence', 'status', 'updated_at', 'version'],
   'consultations 조회 열: 회차 표시용 + T06 버전·수정 시각·접수 요청 키·최초 담당자(삭제 사유·삭제자 제외)');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a

@@ -1,8 +1,17 @@
 # API 계약 초안
 
+## T16 현재 연결 · 2026-10-16
+
+T16 POST /admin/records/consultations/search, /admin/records/audit/search, /admin/records/consultations/:id/history, GET /admin/recent-logins와 DELETE /consultations/:id를 연결했습니다. 삭제 본문은 version/idempotencyKey/reason, 조회는 허용 DTO와 시각+UUID cursor입니다. 같은 키 최초 응답 재생에도 현재 ADMIN 권한을 확인하고 다른 요청409 REQUEST_KEY_REUSED, 이미 삭제된 다른 키409 INVALID_STATE입니다. history itemId/visitVersion은 지정 상담 소속과 현재 관리자 권한 아래 정확한 개정을 반환합니다.
+
+D31 감사 응답의 `authenticationCoverage=PASSWORD_FAILURES`는 제한된 비밀번호 실패 조회 범위입니다. `passwordFailureCollection={runtimeStatus:UNVERIFIED,lastCollectedAt:null|ISO시각}`를 필수로 동반합니다. 현재 훅 활성/건강 상태를 주장하지 않으며 SUCCESS_ONLY 응답에는 이 필드가 없습니다. LOGIN_FAILED는 source=AUTH_HOOK/result=FAILED/actorType=UNVERIFIED, actorId/actorName/consultationId=null, entityType=APP_USER·entityId=대상 업무 사용자입니다. 허용 요약은 고정 reason=PASSWORD_MISMATCH와 collectedAt뿐입니다. 수집 RPC는 업무 API로 공개하지 않으며 최근 로그인은 기존 Auth login 성공 근거만 사용합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. 다음 작업은 대기하며 아래 과거 단계 기록은 당시 근거로 보존합니다.
+
+
+T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consultations/:id/final-report-draft`, `POST /consultations/:id/final-reports`, `GET /consultations/:id/print-view`, `GET /consultations/:id/print-view/:revisionId`를 연결했습니다. 요청에 idempotencyKey·version·draftVersion·baseRevisionId, 확정에 reviewed=true가 필요하며 확정 본문에 편집 내용을 주입할 수 없습니다. 동일 요청 재전송은 기존 응답, 내용 재사용/CAS 충돌은409, 권한은 현재 DB로 재검사합니다. 클라이언트 hash/dataOrigin/확정자/시각을 신뢰하지 않습니다. 인쇄는 고객 전용 strict DTO입니다. [계약·상태·권한 상세](22_FINAL_REPORTS_LOCAL.md).
+
 업무 API는 Supabase Edge Function `api` 하나가 처리하며(D25·P18) 기준 주소는 `<SUPABASE_URL>/functions/v1/api/v1`입니다(웹 설정 `VITE_API_BASE_URL`). 아래 경로는 이 기준 주소 뒤에 붙습니다. JSON 응답은 `{ data, meta }`, 오류는 `{ error: { code, message, fieldErrors?, requestId } }` 형태이며 공용 Zod 계약(`packages/contracts`)으로 서버·웹이 함께 검증합니다. 목록은 cursor 또는 page 기반 중 하나로 초기 구현에서 통일합니다(T05에서 커서 방식으로 정함, P32).
 
-현재 구현은 `GET /health`(공개), `GET /me`·관리자·환자·상담·원답/방문(T03~T08, 직원), 공개 질문지 open/submit(T07, 링크 토큰), T09 직원 파일·공개 질문지 파일 경로입니다(아래 각 절). 상태 확인의 인증·DB·Storage `CONFIGURED`는 필요한 설정이 주입됐다는 뜻이며 실연결 점검은 아닙니다. Storage는 로그 보호 설정까지 확인돼야 CONFIGURED이고 그렇지 않으면 NOT_CONNECTED, AI는 mock/disabled입니다. 분석·최종확정 등 아래 표의 후속 경로는 계획입니다.
+현재 구현은 `GET /health`(공개), `GET /me`·관리자·환자·상담·원답/방문(T03~T08, 직원), 공개 질문지 open/submit(T07, 링크 토큰), T09 직원 파일·공개 질문지 파일 경로와 T10A 발도장 및 T13 AI 작업 생성/조회·내부 실행 경로입니다(아래 각 절). 상태 확인의 인증·DB·Storage `CONFIGURED`는 필요한 설정이 주입됐다는 뜻이며 실연결 점검은 아닙니다. Storage는 로그 보호 설정까지 확인돼야 CONFIGURED이고 그렇지 않으면 NOT_CONNECTED, AI는 mock/disabled입니다. AI·보완·최종확정 등 미구현 경로는 계획입니다.
 
 ### GET /me (T03 1단계 구현)
 
@@ -102,7 +111,7 @@
 
 - 직원 경로: 브라우저가 Supabase Auth로 로그인해 받은 접근 토큰을 `Authorization: Bearer`로 보냅니다. 함수는 비대칭 서명(ES256·RS256)을 JWKS 공개키로 검증하고 만료·발급자·대상(`authenticated`)·`sub`를 확인한 뒤(P25) `authUserId`로 업무 사용자를 조회해 현재 활성·역할·기관을 확인합니다(JWT 역할 클레임을 쓰지 않음). 미매핑은 `AUTH_INVALID`(401), 사용자·기관 비활성은 `ACCOUNT_DISABLED`(403), 경로에 필요한 역할이 아니면 `FORBIDDEN`(403).
 - 공개 질문지 경로(`/public/...`): 직원 토큰을 받지 않고 질문지 토큰의 해시로 상담을 찾습니다. 그 상담의 질문지·허용된 사진 업로드만 다룹니다. 환자에게 주는 웹 링크는 T06에서 `/q#<토큰>`(URL 조각, P39)으로 정했고, T07(2026-10-07, P40)에서 공개 API는 토큰을 JSON 본문으로 받도록 정했습니다(경로·쿼리에 없음, 로컬 게이트웨이 로그에서 토큰 0건 확인 — 원격 확인은 T17·T18A, [보안](13_SECURITY_OPERATIONS.md#공개-질문지-링크)). 경로 표는 접근 방식 `questionnaire`로 따로 관리합니다.
-- 내부 작업 경로(`/internal/jobs/run`): pg_cron이 호출하며 함수 비밀값으로 만든 전용 키를 확인합니다. 브라우저 출처를 받지 않습니다(T10A).
+- 내부 작업 경로(`/internal/footprint-jobs/run`): pg_cron이 호출하며 서버 비밀값의 HMAC 서명·유효시각·일회 nonce를 확인합니다. 키 원문과 브라우저 출처를 받지 않습니다(T10A/P53).
 - 함수 게이트웨이의 JWT 검사는 끄고(`verify_jwt = false`) 위 세 가지를 경로별로 검사합니다. 검사 없는 경로를 추가하지 않습니다. `packages/api-core`의 경로 표(`apiRoutes`)는 경로마다 접근 방식(`public`·`staff`, 이후 질문지 토큰·내부 작업)을 반드시 정하고, 테스트가 공개 경로 목록이 `health` 하나인지, 모든 직원 경로가 토큰 없이·무효 토큰으로 처리기 실행 전에 401이 되는지, `/admin`으로 시작하는 경로가 모두 ADMIN 전용이며 시술자·비활성·생성 미완료 사용자·비활성 기관 요청에서 처리기가 실행되지 않는지(본문에 ADMIN 역할·다른 기관 ID를 넣어도) 확인합니다.
 - 브라우저 요청은 함수 비밀값 `ALLOWED_ORIGINS`에 등록한 출처만 받습니다(CORS). API 자체 OPTIONS 응답은 GET·POST·PUT·PATCH·DELETE·OPTIONS를 허용합니다(2026-10-13 PUT 누락 보완). 등록 경로의 메서드가 허용 목록에서 빠지지 않는지 테스트하며 실제 요청 인증은 그대로입니다. 로컬 Kong의 사전 요청 처리와 별개이고 원격 게이트웨이 확인은 T18A입니다.
 
@@ -129,37 +138,36 @@
 | POST `/consultations/:id/footprint-analyses` | 발도장 분석 작업 생성 | 담당자·관리자 |
 | GET `/footprint-analyses/:id` | 상태·결과(요청과 조회 분리) | 직원 |
 | POST `/footprint-analyses/:id/overrides` | 시술자 보완 | 담당자·관리자 |
-| POST `/consultations/:id/ai-analyses` | 종합분석 작업 생성 | 담당자·관리자 |
-| GET `/ai-analyses/:id` | 상태·원본·구조화 결과 | 직원 |
+| POST `/consultations/:id/ai-jobs` | AI SUMMARY_ONLY 검토 초안 작업 생성(구현됨, T13) | 담당자·관리자 |
+| GET `/consultations/:id/ai-jobs`, GET `/consultations/:id/ai-jobs/:jobId` | 상태·검증된 초안·이력·현재성(구현됨, T13, raw 비공개) | 직원 |
 | POST `/consultations/:id/final-reports` | 최종본 확정·개정 | 담당 시술자, 관리자 여부 보류 |
 | GET `/consultations/:id/print-view` | 확정 고객안내 | 직원 |
 | GET·POST `/admin/users`, PATCH `/admin/users/:id`, POST `/admin/users/:id/password-reset`, POST·DELETE `/admin/users/:id/provisioning` | 계정관리. 함수가 업무 DB로 관리자 권한을 확인한 뒤 Supabase Auth Admin API 호출(위 "관리자 계정관리") | 관리자(구현됨, T03 후속) |
-| POST `/internal/jobs/run` | 작업 선점·실행·회수 1회 | 내부(pg_cron) |
+| POST `/internal/footprint-jobs/run` | 발도장 작업 선점·실행·회수, 아래 T10A 계약 | 내부(HMAC 서명, 구현됨) |
 
 ## 동시성·중복 방지
 
-PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409 VERSION_CONFLICT`를 반환합니다. 질문지 제출은 본문의 `submissionKey`(T07, P42: 같은 키 재전송은 처음 결과, 상담마다 제출 1회), 분석 실행은 `Idempotency-Key`를 사용합니다. 업로드 완료는 checksum과 저장 객체 상태를 확인한 뒤 MediaAsset을 `READY`로 바꿉니다. 분석·AI 작업의 선점·재시도·중단 회수·외부 호출 결과 불명 처리는 [아키텍처](08_ARCHITECTURE.md#분석ai-작업-처리)를 따릅니다. 최종확정은 권한·입력 버전 비교·확정본 생성·감사 기록을 한 트랜잭션으로 처리합니다.
+PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409 VERSION_CONFLICT`를 반환합니다. 질문지 제출은 본문의 `submissionKey`(T07, P42: 같은 키 재전송은 처음 결과, 상담마다 제출 1회), T10A 발도장 실행은 본문의 `idempotencyKey`를 사용합니다(헤더 방식은 미구현). 업로드 완료는 checksum과 저장 객체 상태를 확인한 뒤 MediaAsset을 `READY`로 바꿉니다. 분석·AI 작업의 선점·재시도·중단 회수·외부 호출 결과 불명 처리는 [아키텍처](08_ARCHITECTURE.md#분석ai-작업-처리)를 따릅니다. 최종확정은 권한·입력 버전 비교·확정본 생성·감사 기록을 한 트랜잭션으로 처리합니다.
 
-## 발도장 어댑터 계약
+## 발도장 어댑터 계약 (T10, 2026-10-14, P49~P51 구현 제안)
 
-분석 방식이 미정이어도 API 응답 구조는 다음을 따릅니다.
+공통 계약은 `packages/contracts/src/footprints.ts`, 실행환경 중립 구현은 `packages/api-core/src/modules/footprints`입니다. T10 당시 HTTP 경로는 없었으며 T10A 생성/조회는 아래 `footprint-jobs` 경로로 구현했습니다. 기존 발도장 분석/보완 후보 경로와 별칭은 미구현입니다. T10A 이후 현재 권한·입력 조회·영구 저장과 연결하며, 아래 코어 함수 호출을 실제 API 성공으로 기록하지 않습니다.
 
-```json
-{
-  "status": "SUCCEEDED",
-  "provider": "MANUAL_REVIEW",
-  "quality": { "status": "REVIEW_REQUIRED", "reasons": [] },
-  "measurements": {
-    "footLengthMm": { "status": "NOT_MEASURABLE", "value": null },
-    "contactAreaMm2": { "status": "NOT_MEASURABLE", "value": null }
-  },
-  "observations": [],
-  "screening": { "status": "NOT_CONFIGURED", "labels": [] },
-  "inputSnapshotHash": "..."
-}
-```
+| 계약/함수 | 내용 |
+| --- | --- |
+| `footprintInputSnapshotSchema` | `footprint-input-v1`. 기관·상담 ID/version, 합성 출처, 원답 ID/정의 버전, 방문 개정/완성 상태/확인 유형, LEFT/RIGHT 제공 상태·슬롯 개정, READY FOOTPRINT의 final 안정 참조·체크섬·version·형식·크기·치수·품질 개정. URL/이름/전화번호 필드는 받지 않음 |
+| `buildFootprintSnapshot(source)` | 같은 DB 스냅샷에서 권한 확인 후 읽은 T09 행을 투영. PENDING·교체·제거 파일 제외, 좌우 중복/미지정·다른 기관/상담·중복 슬롯 거부. FILE이 있으면 이전 미제공 사유를 가리되 슬롯 개정은 보존 |
+| `prepareFootprintInput(snapshot)` | strict 검증·정규화 후 별도 복사본을 깊게 동결하고 SHA-256 `inputSnapshotHash` 반환. 객체 키 사전순·confirmedTypes 집합 정렬, 그 외 배열은 순서 보존 |
+| `FootprintProvider.analyze(input, analyzedAt)` | 준비된 입력과 실행시각을 받아 비신뢰 결과 반환. 실제 공급자 구현 없음 |
+| `analyzeFootprint(provider, snapshot, analyzedAt)` | 입력 준비 → 한 번 호출 → 결과 schema/해시/출처/실행시각/좌우 파일/품질/근거 재검증. 작업 테이블·선점·재시도 없음 |
+| `footprintCurrentness(result, currentSnapshot)` | 현재 해시와 다르면 STALE, 같으면 CURRENT. 원본 실행 상태를 변경하거나 확정을 허용하는 함수가 아님 |
+| `footprintOverrideSchema` / `validateFootprintOverride(reference, raw)` | 원본 analysisId·입력 해시·별도 개정·좌우·기록자/시각·이유·관찰/실측을 검증. 원본 병합·덮어쓰기 없음. 권한·채번·DB 보존은 후속 작업 |
 
-미구성 상태에서 성공·정상 수치를 생성하지 않습니다. 공급자별 원시 응답은 내부 보관하고 화면은 정규화 결과만 사용합니다.
+작업 상태는 `QUEUED/RUNNING/SUCCEEDED/FAILED/NOT_CONFIGURED/OUTCOME_UNKNOWN`, 현재성은 `CURRENT/STALE`입니다. 제공 상태(FILE/NOT_PROVIDED/CAPTURE_UNAVAILABLE), 품질(NEEDS_REVIEW/USABLE/UNUSABLE), 좌우 결과(SUCCEEDED/NOT_PROVIDED/NOT_MEASURABLE), 값별 상태(MEASURED/ESTIMATED/NOT_PROVIDED/NOT_MEASURABLE/NOT_APPLICABLE)를 섞지 않습니다. 숫자가 있는 항목은 유한한 비음수·단위·방법을 요구하고, 값이 없는 상태는 null과 사유를 요구합니다. 후보 필드는 길이/폭(mm)·접촉면적(mm2)이며 지원 항목·허용오차 확정이 아닙니다. 압력·점수·정상 판정 필드는 없습니다.
+
+결과 `footprint-result-v1`은 `inputSnapshotHash`, `status`, `provenance`, `analyzedAt`, `error`, 좌우 `feet`, 미구성 `screening`을 포함합니다. 출처는 NONE/NOT_CONFIGURED, MOCK/MOCK(providerVersion·fixtureId 필수), REAL/후보 공급자를 구분합니다. REAL 계약 공간은 T11·T12 이후 확장용이며 실제 호출 구현은 없습니다. 실패·미구성·결과 불명에는 feet를 넣을 수 없고, mock 결과에는 숫자를 넣을 수 없습니다. 정상 mock도 항목별 NOT_MEASURABLE/null이며 임상 판정은 NOT_CONFIGURED/빈 labels입니다.
+
+`createMockFootprintProvider`는 `{appEnv: local|staging, syntheticDataOnly: true, scenario}`만 받습니다. 입력의 `dataOrigin`도 SYNTHETIC이어야 하며 UNVERIFIED는 거부합니다. 이 값들은 클라이언트 자기 선언이나 임상 데이터 탐지 수단이 아닙니다. T10A가 신뢰할 수 있는 서버 환경·자료 출처를 확인해 주입해야 합니다. fixture는 SUCCESS·INPUT_INCOMPLETE·NOT_CONFIGURED·FAILED·OUTCOME_UNKNOWN 5종이며 실제 Storage 객체를 만들거나 이미지를 읽지 않습니다. 내부 ContractError는 고정 코드만 포함하며 현재 HTTP 오류코드의 추가가 아닙니다. 분류되지 않은 공급자 예외는 원문을 노출하지 않고 OUTCOME_UNKNOWN/retryable=false, 출력 위반은 PROVIDER_OUTPUT_INVALID로 거부합니다.
 
 ## 오류코드 예시
 
@@ -197,3 +205,31 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 공개 제출에 mediaIds(중복 없는 최대4개)를 추가합니다. 발톱 분기만 허용하고 같은 링크의 READY 사진만 원답과 원자적으로 연결합니다. 같은 제출 키 재전송은 이전 결과를 반환하며 첨부/원답을 다시 쓰지 않습니다. 입력 오류·파일 검증 실패(400 MEDIA_INVALID_FILE), 개수 상한(MEDIA_LIMIT_REACHED), 예약 만료(MEDIA_UPLOAD_EXPIRED), 링크 만료/폐기/제출·상태409, 권한403, 타기관/미노출대상404를 구분합니다. no-store 응답이며 rawStorage오류/토큰/서명URL은 로그detail에 넣지 않습니다. 서명 뒤 권한을 재확인하지만 최종 확인과 네트워크 전달은 원자적이지 않으며 이미 전달된 URL은 TTL까지 유효합니다(P48).
 
 2026-10-13 검토 보완: 품질·슬롯의 선택 `reason`은 빈 문자열·공백·null·생략을 null로 통일하며, 그 외 값은 trim 후 최대500자입니다. UNUSABLE·CAPTURE_UNAVAILABLE은 정규화 뒤 비어 있으면400 `VALIDATION_ERROR`입니다. DB의 비어 있지 않은 사유 CHECK는 유지합니다. 정규화한 값이 최신 저장값과 같으면 이전 버전의 재전송도 기존 개정 반환(감사/상담 version 추가 없음), 다른 값이면 기존 version 충돌 검사를 적용합니다. 웹은 목록 조회 중 같은 파일 확인/재전송을 막고 변경 성공 뒤 새 목록 확인까지 공개 제출을 차단합니다. 조회 실패 때 완료 파일·같은 요청/선택 파일은 해당 단계에 맞춰 보존하며, 과거 목록을 변경 후 확인으로 쓰지 않습니다.
+
+## T10A 발도장 작업 API (2026-10-14~15)
+
+공통 계약은 `packages/contracts/src/footprintJobs.ts`. 모든 성공 응답은 기존 `{data}` 봉투를 사용합니다.
+
+| 경로 | 요청·응답 |
+| --- | --- |
+| POST /consultations/:consultationId/footprint-jobs | `{idempotencyKey: UUID, version, retryOf?: UUID|null, acknowledgeDuplicate?: boolean}`. 생성202/같은 요청200, `{created, job}`. 스냅샷·해시·dataOrigin·공급자 자기 선언은400 |
+| GET /consultations/:consultationId/footprint-jobs | `{version, canRequest, mockEligible, jobs}`. 최신20개, 각 작업의 결과·시도 이벤트·조회 시점 CURRENT/STALE |
+| GET /consultations/:consultationId/footprint-jobs/:jobId | 같은 응답 형태의 jobs 한 건. 다른 상담/기관 작업은404 |
+| POST /internal/footprint-jobs/run | `x-outfoot-job-time`·`x-outfoot-job-nonce`·`x-outfoot-job-signature`. 서명 인증 뒤 최대5개 순차 실행, `{processed}`만 반환. 직원/익명/잘못된 서명/재사용/Origin은403 |
+
+조회는 같은 기관 활성 직원, 생성·수동 재시도는 관리자/현재 담당자이며 종결은 조회만, 삭제는404입니다. 사용자/기관 비활성403, version 불일치409 VERSION_CONFLICT, 같은 키 다른 내용409 REQUEST_KEY_REUSED, 진행 작업 중 새 요청·잘못된 retryOf·최신 실패/불명 뒤 확인 없는 일반 요청은409 INVALID_STATE입니다. 같은 키의 재전송은 현재 권한 확인 뒤 키를 먼저 찾아 입력이 바뀌어도 기존 작업과 STALE을 반환합니다. 임상 실행 허용 조건은 이 기술 권한과 별개입니다.
+
+수동 재시도는 retryOf와 acknowledgeDuplicate=true가 함께 필요하며 새 작업·서버 요청자/확인 시각·FOOTPRINT_JOB_RETRIED 감사를 남깁니다. 입력은 현재 버전으로 새로 수집하고 이전 작업/결과를 보존합니다. 결과·입력 해시·출처·오류의 일치 여부를 Zod로 검증합니다. 원본 스냅샷, 임대 토큰, 서명 URL은 직원 응답에 포함하지 않습니다. 일시 준비 실패는 제한 재시도, 잘못된 출력은 FAILED/PROVIDER_OUTPUT_INVALID(원문 미저장), 전송 이후 불명은 OUTCOME_UNKNOWN이며 자동 재호출하지 않습니다.
+
+## T13 AI 작업 API (2026-10-15)
+
+공통 ai-input-v1/ai-draft-v1/ai-result-v1 및 작업 DTO는 contracts/ai.ts입니다. 상태 SUCCEEDED는 검토 초안의 구조 처리 성공이며 임상/최종 승인이 아닙니다.
+
+| 경로 | 계약 |
+| --- | --- |
+| POST /consultations/:id/ai-jobs | {idempotencyKey, version, mode?: SUMMARY_ONLY, retryOf?, acknowledgeDuplicate?}. 새 작업202·동일 요청200 {created,job}. 서버 입력/출처/프롬프트/발도장 참조 자기 선언과 CARE_SUPPORT는400 |
+| GET /consultations/:id/ai-jobs | {version,canRequest,mockEligible,jobs}. 최근20건과 조회 시점 CURRENT/STALE, 검증된 draft/검증 이유/실행 이력 |
+| GET /consultations/:id/ai-jobs/:jobId | 동일 형태의 jobs 한 건. 타기관/다른 상담 작업404 |
+| POST /internal/ai-jobs/run | AI 전용 HMAC 시각/nonce/서명, 최대5개 순차 실행, {processed}만 반환. Origin/직원/익명/잘못된 서명/재사용403 |
+
+현재 직원/기관과 관리자·담당 권한, 종결/삭제, version/idempotency/retryOf 정책은 T10A와 같습니다. 키 내용 충돌409 REQUEST_KEY_REUSED, 최신 version 불일치409 VERSION_CONFLICT, 진행 작업 중 새 요청이나 실패/UNKNOWN 뒤 확인 없는 새 요청409 INVALID_STATE입니다. 세부 입력·근거·검증 정책은 [AI 문서](12_AI_ANALYSIS.md#t13-로컬-구현-계약-2026-10-15-p55p58)를 따릅니다. 직원 DTO에는 입력 원문·원시 응답·임대 토큰이 없습니다. 안전 거부는 FAILED/SAFETY_REFUSAL, 잘못된 출력은 FAILED/PROVIDER_OUTPUT_INVALID, 결과 불명은 OUTCOME_UNKNOWN입니다. 원시 응답은 제한된 별도 표에 보존할 수 있으나 검증되지 않은 draft는 응답하지 않습니다.

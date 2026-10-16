@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
-import AdminPage from "./AdminPage.vue";
+import AdminPage from "./PreviewAdminPage.vue";
 import ConsultationWorkPage from "./ConsultationWorkPage.vue";
 import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
@@ -42,7 +42,7 @@ describe("T04A preview review fixes", () => {
     await wrapper.get('input[type="search"]').setValue("시술자 김");
     await wrapper.get("button.text-button").trigger("click");
     expect(wrapper.get('[role="dialog"]').text()).toContain("시술자 김 계정 관리");
-    await router.push("/admin/records/consultations");
+    await router.push("/preview/admin/records/consultations");
     await flushPromises();
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
     expect((wrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe("");
@@ -61,7 +61,7 @@ describe("T04A preview review fixes", () => {
     await wrapper.get("select").setValue("ADMIN");
     expect(wrapper.findAll("tbody tr")).toHaveLength(1);
     expect(wrapper.text()).toContain("관리자 박");
-    await router.push("/admin/records/consultations");
+    await router.push("/preview/admin/records/consultations");
     await flushPromises();
     expect(wrapper.findAll("tbody tr")).toHaveLength(9);
     await wrapper.get("select").setValue("DELETED");

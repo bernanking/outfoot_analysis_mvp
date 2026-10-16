@@ -665,3 +665,10 @@ export const consultationWorkPaths = {
 } as const;
 
 export * from "./media.ts";
+export * from "./footprints.ts";
+export * from "./footprintJobs.ts";
+export * from "./ai.ts";
+
+export * from "./finalReports.ts";
+
+export * from "./adminRecords.ts";

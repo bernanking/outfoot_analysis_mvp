@@ -1,5 +1,14 @@
 # 데이터베이스 설계 기준
 
+## T16 현재 연결 · 2026-10-16
+
+T16 consultation_delete_requests는 기관+키 유일, 요청자/대상/해시/최초 응답을 보존합니다. 상담 삭제 열은 최초 삭제 뒤 변경 불가, 감사는 추가 전용 권한 유지입니다. 실행 종결 감사 INTERNAL과 AI_JOB/FOOTPRINT_JOB 대상 유형을 추가했습니다. 논리삭제는 확정 report JSON·입력 원본·이력·회차를 제거하지 않습니다.
+
+D31 `auth_password_failures`는 Auth 사건 UUID PK, occurred_at/collected_at, auth_user_id와 수집 당시 organization_id/target_user_id(미매핑은 둘 다 null)를 별도로 저장합니다. 시도 행위자 ID는 만들지 않습니다. 동일 UUID·Auth ID·발생시각 재전달은1건, 다른 내용은 충돌이며 이후 계정 매핑으로 원본 기관을 바꾸지 않습니다. UPDATE 불변 트리거, RLS·최소 열/함수 권한과 직접 Data API 차단을 적용합니다. 원시 payload/아이디/비밀번호/토큰/IP/UA를 저장하지 않습니다. 마이그레이션20261016130000/131000으로 관리합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. 다음 작업은 대기하며 아래 과거 단계 기록은 당시 근거로 보존합니다.
+
+
+T15 구현 기준(2026-10-16): 기존 설계 후보를 실제 `final_report_drafts`(상담당 명시 저장 초안), `final_report_revisions`(불변 확정 개정), `final_report_requests`(저장/확정 재전송 응답)로 구체화했습니다. 입력 스냅샷·기준 해시·AI/발도장 출처·인쇄 identity/customer를 보존합니다. 가장 큰 개정 번호가 현재 확정본이며 새 초안은 이를 바꾸지 않습니다. `consultations.analysis_input_version`은 확정만의 version 증가와 실제 입력 변경을 구분합니다. 실제 마이그레이션·불변성·권한·정리 제한은 [T15 데이터 절차](22_FINAL_REPORTS_LOCAL.md)를 따릅니다. 감사에 고객 안내 전문을 복제하지 않습니다.
+
 모든 핵심 테이블은 `id`, `createdAt`, `updatedAt`을 가집니다(연결 테이블 `consultation_concern_types`는 예외, 아래 T02 구현 참고). 개인정보가 있는 데이터는 기관 경계를 가지며 Supabase PostgreSQL의 SQL 마이그레이션(`supabase/migrations`)과 본 문서를 함께 갱신합니다(D25, 2026-10-02. 이전 기준은 D1). 엔터티 이름은 개념명이며 실제 테이블·열 이름은 T02에서 snake_case로 정합니다.
 
 ## 핵심 엔터티
@@ -34,7 +43,8 @@
 - 관심유형: `NAIL`, `PAIN_INSOLE` 복수값.
 - 방향: `LEFT`, `RIGHT`; 발가락 번호 1~5. 여러 발은 행 또는 명시적 배열로 저장합니다.
 - 결론: `CARE_PLANNED`, `NEEDS_MORE_INFO`, `REFER_MEDICAL`, `ON_HOLD` 제안.
-- 외부작업: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `NOT_CONFIGURED`, `OUTCOME_UNKNOWN`(외부 호출 성공 여부 불명, 자동 재호출 안 함), `STALE`.
+- 외부작업: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `NOT_CONFIGURED`, `OUTCOME_UNKNOWN`(외부 호출 성공 여부 불명, 자동 재호출 안 함).
+- 현재성(T10/P49): `CURRENT`·`STALE`는 현재 입력 해시와의 비교 결과이며 원본 작업 상태를 덮어쓰지 않습니다. 예를 들어 성공한 과거 실행은 `SUCCEEDED`를 보존하면서 현재성은 `STALE`일 수 있습니다.
 - 측정값 상태: `MEASURED`, `ESTIMATED`, `NOT_PROVIDED`, `NOT_MEASURABLE`, `NOT_APPLICABLE`.
 
 DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때만 저장합니다.
@@ -195,3 +205,32 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 - 공개 사진의 submission_id는 같은 기관/상담/링크의 READY 사진을 제출 트랜잭션에서 한 번만 연결합니다. 질문지 원답과 연결은 불변이고 제출 뒤 공개 접근은 닫습니다. T07 제출 잠금은 상담 배타→링크 배타→파일 순서로 통일해 첨부 연결 중 잠금 승격을 피합니다.
 - outfoot_api는 필요한 열 SELECT/INSERT·media_assets 상태/완료/제출 연결 열 UPDATE만, 새 테이블 DELETE·기존 원답/방문 UPDATE 없음. anon/authenticated/service_role의 업무 Data API 권한 회수 유지. Storage는 private buckets, 브라우저 직접 RLS 정책 추가 없음. 서버 키는 Auth Admin·Storage REST에만 사용하며 업무 쿼리는 전용 DB 역할 그대로입니다.
 - 직원 상태 변경은 직원 공유 잠금과 직렬화합니다. 기관 행은 기존과 같이 잠그지 않아 이미 상태 확인을 통과한 진행 중 요청은 반영될 수 있습니다(T18B 운영 결정). 파일 완료·제거·교체·품질/슬롯은 상담 version을 올려 후속 분석 입력 오래됨에 연결하고 예약만으로는 올리지 않습니다.
+
+## T10 분석 데이터 계약 (2026-10-14, P49~P51 제안)
+
+T10 당시에는 DB 테이블·마이그레이션·RLS·GRANT를 추가하거나 변경하지 않았습니다. T10A 영구 저장은 다음 절에 기록합니다. 입력 스냅샷·정규화 결과·별도 시술자 보완은 TypeScript/Zod 계약과 메모리 값으로만 구현했습니다. 깊은 동결은 메모리 원본 보호이며 DB 불변 보존의 검증이 아닙니다.
+
+- 입력 해시는 상담 version, 불변 원답 ID/정의 버전, 방문 version/완성 상태/확인 유형과 좌우 파일·품질·슬롯 개정을 포함합니다. 발도장 계약은 질문지 답변·방문 메모 전체를 복제하지 않고 해당 불변 개정을 참조합니다. AI 입력 묶음은 T13에서 별도로 정의합니다.
+- 실제 이름·전화번호·서명 URL·요청 키·기록 시각/직원 표시명은 해시 입력에서 제외합니다. 품질/촬영 불가 사유는 입력에 포함하므로 자유텍스트의 개인정보를 자동 제거한다는 보장은 없으며 로그에 출력하지 않습니다.
+- READY인 현재 발도장만 포함하고 교체/제거/PENDING은 제외합니다. 실제 파일 상태·체크섬/참조·품질·슬롯·방문 변경은 새 입력 해시를 만들고 과거 결과의 CURRENT/STALE을 다시 계산합니다.
+- T10A에서 동일 트랜잭션의 현재 권한/기관/담당자·상담 상태 재확인, 입력 수집, 작업 ID/중복 키/스냅샷 불변 저장, 결과 원본 보존을 연결해야 합니다. 임의 본문 스냅샷과 dataOrigin으로 작업을 만들면 안 됩니다.
+- 시술자 보완은 원본 analysisId와 입력 해시를 참조하는 별도 개정입니다. 권한·개정 번호·감사·불변 영구 저장은 해당 보완 API 연결 작업, 오래된 결과 확정 차단은 T13·T15에서 구현합니다. 서명 URL은 영구 참조가 아닙니다.
+
+## T10A 영구 작업·실행 권한 (2026-10-14~15)
+
+| 실제 테이블 | 보존 내용·변경 경계 |
+| --- | --- |
+| footprint_jobs | 기관/상담/요청자, 상담별 idempotencyKey와 정규화 요청, 불변 입력 스냅샷/해시/공급자 출처, 실행 상태·attempt/maxAttempts·runAfter·lockToken/lockedUntil·dispatchState, 원본 결과/실패 코드, retryOf/확인 시각. 생성 입력과 종결 원본을 트리거로 보호 |
+| footprint_job_events | 작업/시도별 CREATED·CLAIMED·DISPATCHED·RECOVERED·RETRY_SCHEDULED·FINISHED, 오류 코드·서버 시각. UPDATE 불가, 업무 역할 DELETE 불가 |
+| footprint_synthetic_approvals | 운영자가 합성임을 확인한 기관/상담/version/fixture. 현재 개정과 일치해야 SYNTHETIC. 임상 승인 표가 아님 |
+| footprint_runner_calls | 내부 호출 nonce·발급/수락 시각. 성공 인증 때 일회 소비,1일 지난 행 정리. 키/서명 원문 없음 |
+
+마이그레이션 `20261014120000`·`20261014121000`·`20261014122000`으로 구조·함수·RLS·열별 GRANT와 cron 비활성 기본값을 관리합니다. outfoot_api는 필요한 조회/작업 생성/감사만 가능하고 lockToken/lockedUntil 조회·상태/원본 수정·합성 승인 수정은 불가합니다. outfoot_worker는 로그인/직접 테이블 접근 없이 선점·전송·완료·안전한 재시도·nonce 함수만 실행합니다. Data API 역할과 authenticator는 이 역할을 맡을 수 없습니다. 기관/현재 권한은 기존 서버 경계에서 검사합니다.
+
+작업 생성은 상담 version을 올리지 않습니다. 같은 키/같은 정규화 요청은 원본 작업을 반환하고 다른 내용은409, 진행 작업은 상담당 하나입니다. 조회는 최신 입력의 해시를 비교하며 원본 상태를 변경하지 않습니다. 보완 계약은 별도로 유지하며 이번에 보완 저장 테이블/편집 기능은 추가하지 않았습니다.
+
+## T13 AI 영구 저장 (2026-10-15)
+
+마이그레이션 `20261015120000_t13_ai_jobs.sql`, `121000_t13_ai_scheduler.sql`, `122000_t13_response_fence.sql`이 AI 전용 저장소를 추가합니다. ai_jobs는 입력 스냅샷/전체 해시/요청자/키/출처/시도/임대/dispatchState/결과/검증/retryOf/확인 시각을 보존하고 종결 후 불변입니다. ai_job_events는 추가 전용 실행 이력, ai_job_responses는 job당 최대1개의 원시 문자열·파싱값·검증 결과입니다. raw는64KiB 상한, outfoot_api/outfoot_worker SELECT 권한이 없습니다. 결과 CAS 성공 뒤 같은 트랜잭션에서 raw를 넣어 실패 시 함께 롤백합니다.
+
+ai_synthetic_approvals는 기관·상담·현재 version·fixture 승인으로 DB 운영자만 수정합니다. ai_runner_calls는90초 서명 nonce 일회 소비 표입니다. 업무 API는 필요한 열 조회/작업 생성만, outfoot_worker는 최소 security-definer 함수만 허용합니다. 직접 Data API 역할에 권한을 주지 않습니다. 감사 AI_JOB_REQUESTED/AI_JOB_RETRIED는 원문 없이 jobId/inputVersion/retryOf만 남깁니다. 개념 AiAnalysisRun은 이 AI 전용 표로 구현했으며 발도장 결과 표와 섞지 않습니다.

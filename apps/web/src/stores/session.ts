@@ -1,3 +1,6 @@
+import { useAdminDeleteRequestsStore } from "./adminDeleteRequests";
+import { useFinalReportRequestsStore } from "./finalReportRequests";
+import { useAiRequestsStore } from "./aiRequests";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import type { MeResponse } from "@outfoot/contracts";
@@ -13,6 +16,7 @@ import { usePreviewStore } from "./preview";
 import { useConsultationListStore } from "./consultationList";
 import { usePatientListStore } from "./patientList";
 import { useWorkDraftStore } from "./workDraft";
+import { useFootprintRequestsStore } from "./footprintRequests";
 
 // 직원 로그인 상태(실제 인증, T03). 화면의 현재 사용자·역할·관리자 메뉴는 이 스토어의 /me 결과(업무 DB 현재 값)만 근거로 합니다.
 // 업무 화면의 내용은 아직 합성 데이터 시안이며, 이 스토어는 업무 기능 권한(T05 이후 서버 검사)을 대신하지 않습니다.
@@ -103,6 +107,10 @@ export const useSessionStore = defineStore("session", () => {
     status.value = "anonymous";
     notice.value = reason;
     useWorkDraftStore().clearAll();
+    useFootprintRequestsStore().clearAll();
+    useAiRequestsStore().clearAll();
+    useFinalReportRequestsStore().clearAll();
+    useAdminDeleteRequestsStore().clearAll();
     usePreviewStore().resetPaths();
     usePatientListStore().reset();
     useConsultationListStore().reset();

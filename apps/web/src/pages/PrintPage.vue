@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FinalReportPrint from "../components/work/FinalReportPrint.vue";
 import { computed, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import UiNotice from "../components/ui/UiNotice.vue";
@@ -17,7 +18,8 @@ const paragraphs = (count: number) => Array.from({ length: count }, () => length
 </script>
 
 <template>
-  <div v-if="consultation" class="page-stack print-page">
+  <FinalReportPrint v-if="/^[0-9a-f-]{36}$/i.test(String(route.params.consultationId))" :consultation-id="String(route.params.consultationId)" />
+  <div v-else-if="consultation" class="page-stack print-page">
     <div class="page-heading print-controls"><div><UiBreadcrumb :items="[{ label: '상담 관리', to: '/consultations' }, { label: patientFor(consultation).name, to: `/patients/${consultation.patientId}` }, { label: '최종결과', to: `/consultations/${consultation.id}/result` }, { label: '고객 안내 인쇄' }]" /><h1>고객 안내 인쇄</h1><p class="muted">확정된 고객 안내만 인쇄합니다. AI 원본·내부 메모·확정되지 않은 분석 수치는 포함하지 않습니다.</p></div><RouterLink class="secondary-link" :to="`/consultations/${consultation.id}/result`">최종결과로 돌아가기</RouterLink></div>
     <UiNotice v-if="consultation.deleted" title="삭제된 상담 · 조회 전용" tone="danger">관리자 조회용 화면입니다. 인쇄할 수 없습니다.</UiNotice>
     <section v-if="!shown" class="surface-card form-stack" aria-labelledby="print-empty-title">

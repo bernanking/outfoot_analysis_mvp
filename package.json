@@ -33,7 +33,14 @@
     "visits:check-local": "node scripts/check-visits.mjs",
     "storage:prepare-local": "node scripts/local-storage-logging.mjs",
     "storage:check-logging": "node scripts/local-storage-logging.mjs --check",
-    "media:check-local": "node scripts/check-media.mjs"
+    "media:check-local": "node scripts/check-media.mjs",
+    "jobs:configure-local": "node scripts/configure-footprint-local.mjs",
+    "jobs:check-local": "node --experimental-transform-types --no-warnings scripts/check-footprint-jobs.mjs",
+    "ai:configure-local": "node scripts/configure-ai-local.mjs",
+    "records:check-local": "node --experimental-transform-types --no-warnings scripts/check-admin-records.mjs",
+    "reports:check-local": "node --experimental-transform-types --no-warnings scripts/check-final-reports.mjs",
+    "ai:check-local": "node --experimental-transform-types --no-warnings scripts/check-ai-jobs.mjs",
+    "auth:check-audit-local": "node --experimental-transform-types --no-warnings scripts/check-auth-audit.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -282,6 +282,12 @@ max_frequency = "5s"
 # Force log out if the user has been inactive longer than the specified duration.
 # inactivity_timeout = "8h"
 
+# D31/P66: account-resolved password mismatches only; errors retain Auth's fail-closed behavior.
+# Apply migrations first. Remote enablement/plan confirmation is a separate T18A step.
+[auth.hook.password_verification_attempt]
+enabled = true
+uri = "pg-functions://postgres/public/hook_password_verification_attempt"
+
 # This hook runs before a new user is created and allows developers to reject the request based on the incoming user object.
 # [auth.hook.before_user_created]
 # enabled = true

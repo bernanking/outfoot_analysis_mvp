@@ -1,3 +1,11 @@
+import { createAdminRecordsService } from "@outfoot/api-core";
+import { createPostgresAdminRecordsStore } from "./adminRecordsDatabase.ts";
+import { createFinalReportService } from "@outfoot/api-core";
+import { createPostgresFinalReportStore } from "./finalReportDatabase.ts";
+import { createAiJobService, createAiInternalAuth, aiWorkerProvider, runAiJob } from "@outfoot/api-core";
+import { createPostgresAiInvocationGuard, createPostgresAiJobStore, createPostgresAiWorkerStore } from "./aiDatabase.ts";
+import { createFootprintJobService, createFootprintInternalAuth, footprintWorkerProvider, runFootprintJob, type FootprintJobConfig } from "@outfoot/api-core";
+import { createPostgresFootprintInvocationGuard, createPostgresFootprintJobStore, createPostgresFootprintWorkerStore } from "./footprintDatabase.ts";
 import { createMediaService } from "@outfoot/api-core";
 import { createPostgresMediaStore } from "./mediaDatabase.ts";
 import { createSupabaseMediaStorage } from "./mediaStorage.ts";
@@ -137,7 +145,40 @@ function buildMediaService() {
   return createMediaService({ store: createPostgresMediaStore(sharedDatabase(dbUrl)), storage: createSupabaseMediaStorage({ supabaseUrl: url, publicStorageUrl: publicUrl, serviceRoleKey: key }) });
 }
 
+const footprintDbUrl = readEnv("SUPABASE_DB_URL")?.trim();
+const footprintEnv = readEnv("APP_ENV");
+const footprintConfig: FootprintJobConfig | null = footprintEnv === "local" || footprintEnv === "staging" || footprintEnv === "production"
+  ? { appEnv: footprintEnv, mockEnabled: readEnv("FOOTPRINT_MOCK_ENABLED") === "true" } : null;
+const footprintDb = footprintDbUrl && isPostgresUrl(footprintDbUrl) && footprintConfig ? sharedDatabase(footprintDbUrl) : null;
+const footprintWorker = footprintDb ? createPostgresFootprintWorkerStore(footprintDb) : null;
+
+const aiConfig = footprintConfig ? { appEnv: footprintConfig.appEnv, mockEnabled: readEnv("AI_MOCK_ENABLED") === "true" } : null;
+const aiWorker = footprintDb ? createPostgresAiWorkerStore(footprintDb) : null;
 const handler = createApiHandler({
+  adminRecordsService: footprintDb ? createAdminRecordsService(createPostgresAdminRecordsStore(footprintDb)) : undefined,
+  finalReportService: footprintDb && aiConfig ? createFinalReportService(createPostgresFinalReportStore(footprintDb), aiConfig) : undefined,
+  aiJobService: footprintDb && aiConfig ? createAiJobService(createPostgresAiJobStore(footprintDb), aiConfig) : undefined,
+  authenticateAiInternal: footprintDb ? createAiInternalAuth(readEnv("AI_RUNNER_KEY"), createPostgresAiInvocationGuard(footprintDb)) : undefined,
+  runAiJobs: aiWorker && aiConfig ? async () => {
+    let processed = 0;
+    for (let n = 0; n < 5; n++) {
+      const result = await runAiJob({ store: aiWorker, provider: job => aiWorkerProvider(aiConfig, job) });
+      if (!result.processed) break;
+      processed++;
+    }
+    return { processed };
+  } : undefined,
+  footprintJobService: footprintDb && footprintConfig ? createFootprintJobService(createPostgresFootprintJobStore(footprintDb), footprintConfig) : undefined,
+  authenticateInternal: footprintDb ? createFootprintInternalAuth(readEnv("FOOTPRINT_RUNNER_KEY"), createPostgresFootprintInvocationGuard(footprintDb)) : undefined,
+  runFootprintJobs: footprintWorker && footprintConfig ? async () => {
+    let processed = 0;
+    for (let n = 0; n < 5; n++) {
+      const result = await runFootprintJob({ store: footprintWorker, provider: job => footprintWorkerProvider(footprintConfig, job) });
+      if (!result.processed) break;
+      processed++;
+    }
+    return { processed };
+  } : undefined,
   runtime: "supabase-edge",
   readEnv,
   log,

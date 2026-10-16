@@ -34,3 +34,17 @@ export { createVisitService, type VisitService, type VisitServiceDeps } from "./
 
 export * from "./mediaPorts.ts";
 export { createMediaService, type MediaService } from "./modules/media/media.ts";
+export * from "./modules/footprints/index.ts";
+
+export * from "./modules/ai/input.ts";
+export * from "./modules/ai/providers.ts";
+export * from "./modules/ai/fixtures.ts";
+export * from "./modules/ai/jobPorts.ts";
+export * from "./modules/ai/jobs.ts";
+export * from "./modules/ai/worker.ts";
+
+export * from "./modules/finalReports/reports.ts";
+export * from "./modules/finalReports/ports.ts";
+
+export { createAdminRecordsService } from "./modules/adminRecords/records.ts";
+export type { AdminRecordsStore, AdminRecordsService, AdminOperation } from "./modules/adminRecords/records.ts";

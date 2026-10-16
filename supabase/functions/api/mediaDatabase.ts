@@ -26,9 +26,8 @@ const toMedia = (row: MediaRow): MediaRecord => {
 };
 const toSlot = (row: SlotRow): FootprintSlotRecord => ({ ...row, recordedAt: row.recordedAt.toISOString() });
 
-export function createPostgresMediaStore(sql: postgres.Sql): MediaStore {
+export function mediaOperations() {
   const { transactionFor: consultationTransactionFor } = consultationOperations();
-  const publicStore = createPostgresPublicQuestionnaireStore(sql);
   const columns = (tx: Transaction): Fragment => tx`
     m.id::text as "id", m.organization_id::text as "organizationId", m.consultation_id::text as "consultationId",
     m.source as "source", m.submission_id::text as "submissionId", m.questionnaire_link_id::text as "questionnaireLinkId",
@@ -145,6 +144,12 @@ export function createPostgresMediaStore(sql: postgres.Sql): MediaStore {
       },
     };
   };
+  return { read, transactionFor };
+}
+
+export function createPostgresMediaStore(sql: postgres.Sql): MediaStore {
+  const { read, transactionFor } = mediaOperations();
+  const publicStore = createPostgresPublicQuestionnaireStore(sql);
   return {
     async findMedia(org, id) { return (await withApiRole(sql, (tx) => read(tx, tx`m.organization_id = ${org}::uuid and m.id = ${id}::uuid`)))[0] ?? null; },
     findLinkByTokenHash: (hash) => publicStore.findLinkByTokenHash(hash),

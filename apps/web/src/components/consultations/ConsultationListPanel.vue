@@ -118,7 +118,7 @@ onMounted(() => {
       <div><UiBreadcrumb :items="[{ label: '상담 관리' }, { label: '상담 목록' }]" /><h1>상담 관리</h1><p class="muted">접수한 상담을 찾아 접수 상세에서 담당자와 질문지 링크를 관리합니다.</p></div>
       <RouterLink class="primary-link" to="/consultations/new">신규 상담 접수</RouterLink>
     </div>
-    <UiNotice title="상담 접수·목록은 실제 서버에 연결되어 있습니다">같은 기관 상담만 보이며 수정 가능 여부는 서버가 판단합니다. 상담 작업에서 제출 원답과 방문 기록을 확인합니다. 사진·분석·최종결과는 연결 예정입니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요.</UiNotice>
+    <UiNotice title="상담 접수·목록은 실제 서버에 연결되어 있습니다">같은 기관 상담만 보이며 수정 가능 여부는 서버가 판단합니다. 상담 작업에서 원답·방문·사진·분석 상태·최종결과를 확인합니다. 분석과 일반 결론 확정은 승인된 합성 자료와 mock으로 검증합니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요.</UiNotice>
     <section class="surface-card list-card" aria-labelledby="consultation-list-title">
       <div class="surface-heading"><h2 id="consultation-list-title">상담 목록</h2></div>
       <form class="filter-bar" role="search" @submit.prevent="submit">

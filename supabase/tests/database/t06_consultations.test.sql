@@ -29,7 +29,7 @@ select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.consultations'::regclass and a.attnum > 0 and not a.attisdropped
      and has_column_privilege('outfoot_api', 'public.consultations'::regclass, a.attnum, 'UPDATE')),
-  array['practitioner_id', 'status', 'version'], 'consultations 수정 열: 담당자·단계·버전뿐(기관·환자·회차·결론·삭제·최초 담당자·요청 키 제외)');
+  array['final_decision', 'practitioner_id', 'status', 'version'], 'consultations 수정 열: 담당자·단계·버전 및 T15 결론(확정 트리거 보호)');
 select is(
   (select array_agg(a.attname::text order by a.attname) from pg_attribute a
    where a.attrelid = 'public.questionnaire_links'::regclass and a.attnum > 0 and not a.attisdropped

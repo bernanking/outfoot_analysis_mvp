@@ -10,6 +10,8 @@ import {
   cancelAdminUserProvisioning, completeAdminUserProvisioning, createAdminUser, listAdminUsers, resetAdminUserPassword, updateAdminUser,
 } from "../../services/adminUsers";
 import { ApiError } from "../../services/http";
+import { listRecentLogins } from "../../services/adminRecords";
+import { formatDateTime } from "../patients/patientFormat";
 import { ADMIN_REVALIDATE_MAX_AGE_MS, useSessionStore } from "../../stores/session";
 
 // 사용자 관리(T03 후속, 실제 API 연결). 현재 사용자·기관·관리자 여부는 세션의 /me와 서버 응답으로만 판단하고,
@@ -23,6 +25,8 @@ type Confirming = "deactivate" | "reactivate" | "role" | "reset" | "resume" | "c
 const session = useSessionStore();
 const router = useRouter();
 const users = ref<AdminUser[]>([]);
+const recentLogins = ref<Record<string,string|null>>({});
+const recentLoginError = ref(false);
 const loadState = ref<"loading" | "ready" | "error">("loading");
 const refreshing = ref(false);
 const loadError = ref("");
@@ -91,6 +95,8 @@ async function load(): Promise<boolean> {
     const result = await listAdminUsers();
     if (disposed || sequence !== loadSequence) return false;
     users.value = result.users;
+    recentLogins.value={}; recentLoginError.value=false;
+    void listRecentLogins().then(result=>{if(!disposed&&sequence===loadSequence&&session.isAdmin)recentLogins.value=Object.fromEntries(result.users.map(u=>[u.id,u.lastLoginAt]));}).catch(()=>{if(!disposed&&sequence===loadSequence)recentLoginError.value=true;});
     uncertainIds.value = new Set();
     listNotice.value = null;
     loadState.value = "ready";
@@ -374,7 +380,7 @@ onUnmounted(() => {
     <div v-else-if="visibleUsers.length === 0" class="empty-panel"><strong>조건에 맞는 사용자가 없습니다</strong></div>
     <div v-else class="table-scroll">
       <table class="data-table" :aria-busy="refreshing">
-        <thead><tr><th>이름</th><th>로그인 아이디</th><th>역할</th><th>상태</th><th>등록일</th><th><span class="sr-only">행동</span></th></tr></thead>
+        <thead><tr><th>이름</th><th>로그인 아이디</th><th>역할</th><th>상태</th><th>등록일</th><th>최근 로그인</th><th><span class="sr-only">행동</span></th></tr></thead>
         <tbody>
           <tr v-for="user in visibleUsers" :key="user.id">
             <td>{{ user.displayName }}<small v-if="isSelf(user)">본인</small></td>
@@ -389,6 +395,7 @@ onUnmounted(() => {
               </span>
             </td>
             <td class="nowrap">{{ formatDate(user.createdAt) }}</td>
+            <td>{{ recentLoginError ? "조회 실패" : recentLogins[user.id] ? formatDateTime(recentLogins[user.id]!) : "미확인" }}</td>
             <td class="nowrap"><button class="text-button" type="button" :aria-label="`${user.displayName} 계정 관리`" @click="selectedId = user.id">계정 관리</button></td>
           </tr>
         </tbody>
