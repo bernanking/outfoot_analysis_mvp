@@ -1,4 +1,5 @@
 import { z } from "zod";
+export * from './nodeAuth.ts';
 
 export const concernTypeSchema = z.enum(["NAIL", "PAIN_INSOLE"]);
 export type ConcernType = z.infer<typeof concernTypeSchema>;
@@ -18,13 +19,27 @@ export type ConsultationStatus = z.infer<typeof consultationStatusSchema>;
 export const integrationStateSchema = z.enum(["NOT_CONNECTED", "CONFIGURED"]);
 export const aiModeSchema = z.enum(["mock", "disabled"]);
 export type AiMode = z.infer<typeof aiModeSchema>;
-export const apiRuntimeSchema = z.enum(["supabase-edge", "test"]);
+export const apiRuntimeSchema = z.enum(["supabase-edge", "node", "test"]);
 export type ApiRuntime = z.infer<typeof apiRuntimeSchema>;
+
+// Optional live observations preserve the legacy configuration-only health contract.
+export const runtimeChecksSchema = z.object({
+  database: z.object({
+    state: z.enum(["NOT_CONFIGURED", "CONFIG_INVALID", "CONNECTED", "UNAVAILABLE", "TIMEOUT", "PERMISSION_DENIED", "SCHEMA_MISSING", "TARGET_MISMATCH"]),
+    checkedAt: z.string().datetime().nullable(),
+  }).strict(),
+  auth: integrationStateSchema,
+  storage: integrationStateSchema,
+  businessReady: z.boolean(),
+}).strict().refine(v => v.database.state !== "CONNECTED" || v.database.checkedAt !== null)
+  .refine(v => !v.businessReady || (v.database.state === "CONNECTED" && v.auth === "CONFIGURED" && v.storage === "CONFIGURED"));
+export type RuntimeChecks = z.infer<typeof runtimeChecksSchema>;
 
 export const healthResponseSchema = z.object({
   ok: z.literal(true),
   service: z.literal("outfoot-api"),
   runtime: apiRuntimeSchema,
+  runtimeChecks: runtimeChecksSchema.optional(),
   integrations: z.object({
     database: integrationStateSchema,
     auth: integrationStateSchema,
@@ -195,12 +210,15 @@ export type AdminPasswordResetRequest = z.input<typeof adminPasswordResetRequest
  */
 export const authSyncResultSchema = z.enum(["APPLIED", "FAILED", "NOT_REQUIRED"]);
 export type AuthSyncResult = z.infer<typeof authSyncResultSchema>;
-export const adminUserMutationResponseSchema = z.object({ user: adminUserSchema, changed: z.boolean(), authSync: authSyncResultSchema });
+export const adminUserMutationResponseSchema = z.object({ user: adminUserSchema, changed: z.boolean(), authSync: authSyncResultSchema, replayed: z.boolean().optional() });
 export type AdminUserMutationResponse = z.infer<typeof adminUserMutationResponseSchema>;
 
 /** 임시 비밀번호 전달 응답(생성·초기화·생성 이어서 하기). 다시 조회할 수 없으며 서버는 저장·기록하지 않습니다. */
 export const temporaryPasswordSchema = z.string().min(10).max(64);
-export const adminUserCredentialResponseSchema = z.object({ user: adminUserSchema, temporaryPassword: temporaryPasswordSchema });
+export const adminUserCredentialResponseSchema = z.union([
+  z.strictObject({ user: adminUserSchema, temporaryPassword: temporaryPasswordSchema }),
+  z.strictObject({ user: adminUserSchema, temporaryPassword: z.null(), credentialDelivery: z.literal("NOT_REDELIVERABLE") }),
+]);
 export type AdminUserCredentialResponse = z.infer<typeof adminUserCredentialResponseSchema>;
 
 export const adminProvisioningCancelResponseSchema = z.object({ id: z.uuid(), cancelled: z.literal(true) });
@@ -672,3 +690,7 @@ export * from "./ai.ts";
 export * from "./finalReports.ts";
 
 export * from "./adminRecords.ts";
+
+export * from './authArchive.ts';
+
+export { mediaTransferRequestSchema, mediaTransferMaxBodyBytes } from "./media.ts";

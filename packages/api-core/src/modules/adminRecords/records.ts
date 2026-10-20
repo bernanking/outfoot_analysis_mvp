@@ -38,7 +38,7 @@ export function projectAudit(raw:Record<string,unknown>):AuditRecord {
    metadata.status==="SUCCEEDED"?"SUCCEEDED":metadata.status==="OUTCOME_UNKNOWN"?"OUTCOME_UNKNOWN":"FAILED":"SUCCEEDED";
  const {id,occurredAt,actorType,actorId,actorName,entityId,consultationId,requestId,source}=raw;
  const entityType=["APP_USER","PATIENT","CONSULTATION","QUESTIONNAIRE_LINK","QUESTIONNAIRE_SUBMISSION","MEDIA_ASSET","FOOTPRINT_JOB","AI_JOB"].includes(String(raw.entityType))?raw.entityType:"UNKNOWN";
- return auditRecordSchema.parse({id,occurredAt,actorType,actorId,actorName,action,entityType,entityId,consultationId,requestId,source,result,summary});
+ return auditRecordSchema.parse({id,occurredAt,actorType,actorId,actorName,action,entityType,entityId,consultationId,requestId,source,result,summary,...(source==="AUTH_ARCHIVE"?{archive:raw.archive}:{})});
 }
 function parse<T extends z.ZodType>(schema:T,body:unknown):z.output<T>{const r=schema.safeParse(body);if(!r.success)throw new RouteError(400,"VALIDATION_ERROR");return r.data;}
 export function createAdminRecordsService(store:AdminRecordsStore) {

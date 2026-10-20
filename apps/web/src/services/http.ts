@@ -1,7 +1,7 @@
 import { apiErrorResponseSchema, dataEnvelope, type ApiErrorCode, type PatientSummary } from "@outfoot/contracts";
 import { z } from "zod";
 import { staffAuth, StaffAuthUnavailableError } from "./auth";
-import { readWebConfig, type WebConfig } from "./config";
+import { isNodeWeb, readWebConfig, type WebConfig } from "./config";
 
 // 업무 API(Supabase Edge Function api) 호출의 공통 경로입니다. 기능별 서비스 모듈만 이 함수를 쓰고,
 // 페이지·컴포넌트는 fetch나 Supabase SDK를 직접 쓰지 않습니다. 응답은 공용 계약(Zod)으로 검증합니다.
@@ -38,6 +38,8 @@ export function onAuthFailure(listener: AuthFailureListener): () => void {
 }
 
 export interface RequestOptions {
+  signal?: AbortSignal;
+  idempotencyKey?: string;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
   config?: WebConfig;
@@ -58,7 +60,14 @@ export async function requestData<T extends z.ZodType>(path: string, schema: T, 
     if (options.notifyAuthFailure !== false) authFailureListeners.forEach((listener) => listener(code, usedToken));
   };
   const headers: Record<string, string> = { accept: "application/json", ...(options.body === undefined ? {} : { "content-type": "application/json" }) };
+  if(options.idempotencyKey)headers["idempotency-key"]=options.idempotencyKey;
   if ((options.auth ?? "staff") === "staff") {
+    if(isNodeWeb()) {
+      const ref=await staffAuth().getSessionUser();
+      if(!ref){notify("AUTH_INVALID");throw new ApiError(401,"AUTH_INVALID");}
+      usedToken=`cookie:${ref.authUserId}:${ref.sessionId}`;
+      headers['x-outfoot-session']=ref.sessionId!;
+    } else {
     let token: string | null;
     try {
       token = await (options.tokenProvider ?? (() => staffAuth().getAccessToken()))();
@@ -73,11 +82,14 @@ export async function requestData<T extends z.ZodType>(path: string, schema: T, 
     }
     usedToken = token;
     headers.authorization = `Bearer ${token}`;
+    }
   }
   let response: Response;
   try {
     response = await fetcher(`${config.apiBaseUrl}${path}`, {
       method: options.method ?? "GET",
+      ...(options.signal ? {signal:options.signal} : {}),
+      ...(isNodeWeb()?{credentials:"same-origin" as const,cache:"no-store" as const}:{}),
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
     });

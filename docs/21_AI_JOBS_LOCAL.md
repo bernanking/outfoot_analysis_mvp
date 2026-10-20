@@ -1,5 +1,9 @@
 # T13 AI 로컬 실행·검증
 
+## Railway M05와 기존 Supabase 절차 구분
+
+새 Node Worker의 AI 실행은 [M05 문서](33_NODE_WORKER_LOCAL.md)를 따른다. 아래는 기존 Edge/HMAC/nonce/Vault/cron 절차이며 M05에서 실행·설정 변경하지 않는다. 별도 Node 프로세스는 DB polling으로 SUMMARY_ONLY mock을 처리하고 SENDING 이후 UNKNOWN은 자동 재호출하지 않는다. 새 발도장 결과에 따른 AI STALE·최종확정 차단과 원본 보존은 유지한다. 실제 OpenAI·운영 승인·원격 주기 검증은 아니다.
+
 T15 보완(2026-10-16): 전체 입력 구성 함수를 최종확정 트랜잭션에서도 재사용합니다. `analysis_input_version`은 확정만의 업무 version 변화로 AI가 즉시 STALE이 되지 않게 하며 실제 입력·프롬프트/지식/새 발도장 종결 변화는 계속 해시를 바꿉니다. AI worker claim/recovery/finish/retry는 상담→작업 잠금 순서로 통일했고 dispatch/서명/nonce/Vault/임대/전송 경계는 유지합니다. 실제 API/임상 승인 범위는 바꾸지 않았습니다. [T15 저장·확정·검증](22_FINAL_REPORTS_LOCAL.md), [최신 실행 수치](15_TASKS.md).
 
 2026-10-15. SUMMARY_ONLY 합성 mock과 실제 로컬 업무 API·DB를 검증합니다. 실제 AI/이미지 분석·임상 평가·원격 배포를 하지 않습니다. [T10A 로컬 절차](20_FOOTPRINT_JOBS_LOCAL.md)의 DB 보존·파일 로그 보호·순차 검사 원칙을 유지합니다.

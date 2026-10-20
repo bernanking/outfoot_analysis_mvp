@@ -75,17 +75,17 @@ const toAccount = (row: AccountRow): AccountRecord => ({ ...row, createdAt: row.
  * 관리자 계정관리(T03 후속)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단은 @outfoot/api-core가 합니다.
  * 열 목록은 마이그레이션에서 outfoot_api에 연 열과 같아야 합니다(인증 사용자 ID는 서버 안에서만 쓰고 응답에 담지 않음).
  */
-export function createPostgresAccountStore(sql: Sql): AccountStore {
-  const columns = (tx: Transaction) => tx`
+
+export const accountColumns = (tx: Transaction) => tx`
     id::text as "id", organization_id::text as "organizationId", auth_user_id::text as "authUserId", login_id as "loginId",
     display_name as "displayName", role as "role", status as "status", password_change_required as "passwordChangeRequired",
     auth_sync_required as "authSyncRequired", version as "version", created_at as "createdAt"`;
 
-  const transactionFor = (tx: Transaction): AccountTransaction => ({
+export const accountTransactionFor = (tx: Transaction): AccountTransaction => ({
     async lockAccounts(organizationId, ids) {
       // 한 문장에서 ID 순서로 잠급니다(서로를 대상으로 한 동시 요청의 교착 방지). 다른 기관 행은 조건에서 빠집니다.
       const rows = await tx<AccountRow[]>`
-        select ${columns(tx)} from public.app_users
+        select ${accountColumns(tx)} from public.app_users
         where organization_id = ${organizationId}::uuid and id = any(${ids as string[]}::uuid[])
         order by id for update`;
       return rows.map(toAccount);
@@ -100,11 +100,11 @@ export function createPostgresAccountStore(sql: Sql): AccountStore {
         insert into public.app_users (organization_id, auth_user_id, login_id, display_name, role, status, password_change_required)
         values (${input.organizationId}::uuid, ${input.authUserId}::uuid, ${input.loginId}, ${input.displayName}, ${input.role}, 'PENDING', true)
         on conflict (login_id) do nothing
-        returning ${columns(tx)}`;
+        returning ${accountColumns(tx)}`;
       return rows.length === 1 ? toAccount(rows[0]) : null;
     },
     async findByLoginId(loginId) {
-      const [row] = await tx<AccountRow[]>`select ${columns(tx)} from public.app_users where login_id = ${loginId}`;
+      const [row] = await tx<AccountRow[]>`select ${accountColumns(tx)} from public.app_users where login_id = ${loginId}`;
       return row ? toAccount(row) : null;
     },
     async update(id, changes, options) {
@@ -116,7 +116,7 @@ export function createPostgresAccountStore(sql: Sql): AccountStore {
           auth_sync_required = coalesce(${changes.authSyncRequired ?? null}::boolean, auth_sync_required),
           version = version + ${options.bumpVersion ? 1 : 0}
         where id = ${id}::uuid
-        returning ${columns(tx)}`;
+        returning ${accountColumns(tx)}`;
       if (!row) throw new Error("잠근 업무 사용자 행을 바꾸지 못했습니다.");
       return toAccount(row);
     },
@@ -132,14 +132,18 @@ export function createPostgresAccountStore(sql: Sql): AccountStore {
     },
   });
 
+export async function listAccountsInTransaction(tx: Transaction, organizationId: string): Promise<AccountRecord[]> {
+  const rows = await tx<AccountRow[]>`select ${accountColumns(tx)} from public.app_users where organization_id=${organizationId}::uuid order by created_at, login_id`;
+  return rows.map(toAccount);
+}
+
+export function createPostgresAccountStore(sql: Sql): AccountStore {
   return {
     async listByOrganization(organizationId) {
-      const rows = await withApiRole(sql, (tx) => tx<AccountRow[]>`
-        select ${columns(tx)} from public.app_users where organization_id = ${organizationId}::uuid order by created_at, login_id`);
-      return rows.map(toAccount);
+      return withApiRole(sql, tx => listAccountsInTransaction(tx, organizationId));
     },
     transaction(work) {
-      return withApiRole(sql, (tx) => work(transactionFor(tx)));
+      return withApiRole(sql, (tx) => work(accountTransactionFor(tx)));
     },
   };
 }

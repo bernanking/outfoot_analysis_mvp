@@ -1,3 +1,5 @@
+import { readBoundedJson } from "./modules/shared/boundedJson.ts";
+import { runtimeChecksSchema, type RuntimeChecks } from "@outfoot/contracts";
 import { adminRecordRoutes } from "./modules/adminRecords/routes.ts";
 import type { AdminRecordsService } from "./modules/adminRecords/records.ts";
 import { finalReportRoutes } from "./modules/finalReports/routes.ts";
@@ -39,6 +41,8 @@ export interface ApiLogEntry {
 }
 
 export interface ApiDeps {
+  /** Optional bounded live check supplied by the runtime; no platform imports in core. */
+  checkHealth?: () => Promise<RuntimeChecks>;
   adminRecordsService?: AdminRecordsService;
   runtime: ApiRuntime;
   readEnv: EnvReader;
@@ -143,6 +147,9 @@ export interface RouteServices {
   runFootprintJobs?: () => Promise<{ processed: number }>;
 }
 export interface RouteContext {
+  signal?: AbortSignal;
+  idempotencyKey?: string;
+  checkHealth?: () => Promise<RuntimeChecks>;
   config: ServerConfig;
   runtime: ApiRuntime;
   staffAuthConfigured: boolean;
@@ -178,7 +185,8 @@ export const apiRoutes: readonly ApiRoute[] = [
     access: "public",
     // 실제 연결 점검은 하지 않습니다(공개 경로에서 DB·인증 서버를 호출하지 않음). 직원 인증 구현이 주입되면 CONFIGURED,
     // 없으면 NOT_CONNECTED입니다. 파일은 T09 전까지 NOT_CONNECTED입니다.
-    handle: ({ config, runtime, staffAuthConfigured, mediaConfigured }) => {
+    handle: async ({ config, runtime, staffAuthConfigured, mediaConfigured, checkHealth }) => {
+      const runtimeChecks = checkHealth ? runtimeChecksSchema.parse(await checkHealth()) : undefined;
       const connected = staffAuthConfigured ? "CONFIGURED" : "NOT_CONNECTED";
       const data: HealthResponse = {
         ok: true,
@@ -186,6 +194,10 @@ export const apiRoutes: readonly ApiRoute[] = [
         runtime,
         integrations: { database: connected, auth: connected, storage: mediaConfigured ? "CONFIGURED" : "NOT_CONNECTED", ai: config.aiMode },
       };
+      if (runtimeChecks) {
+        data.runtimeChecks = runtimeChecks;
+        data.integrations.database = ["NOT_CONFIGURED", "CONFIG_INVALID"].includes(runtimeChecks.database.state) ? "NOT_CONNECTED" : "CONFIGURED";
+      }
       return { status: 200, body: { data } };
     },
   },
@@ -228,19 +240,7 @@ export function matchRoutePath(pattern: string, path: string): Record<string, st
   return params;
 }
 
-async function readJsonBody(request: Request, limit = maxBodyBytes): Promise<unknown> {
-  const invalid = (detail: string, message: string) => new RouteError(400, "VALIDATION_ERROR", { fieldErrors: { _body: message }, detail });
-  if (!/^application\/json(\s*;|$)/i.test(request.headers.get("content-type") ?? "")) throw invalid("body:content_type", "JSON 형식으로 보내야 합니다.");
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > limit) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > limit) throw invalid("body:too_large", "요청 본문이 너무 큽니다.");
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw invalid("body:invalid_json", "JSON 형식이 올바르지 않습니다.");
-  }
-}
+const readJsonBody = (request: Request, limit = maxBodyBytes) => readBoundedJson(request, limit);
 
 export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<Response> {
   const log = deps.log ?? (() => undefined);
@@ -304,7 +304,9 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
       return respond(405, errorBody("METHOD_NOT_ALLOWED", requestId), { ...cors, allow }, "METHOD_NOT_ALLOWED");
     }
     const context: RouteContext = {
-      config, runtime: deps.runtime, staffAuthConfigured: deps.staffAuthenticator !== undefined, mediaConfigured: deps.mediaService !== undefined, requestId, params: matched.params,
+      signal: request.signal,
+        idempotencyKey: request.headers.get("idempotency-key") ?? undefined,
+      config, runtime: deps.runtime, checkHealth: deps.checkHealth, staffAuthConfigured: deps.staffAuthenticator !== undefined, mediaConfigured: deps.mediaService !== undefined, requestId, params: matched.params,
       readJson: () => readJsonBody(request, route.access !== "public" ? route.maxBodyBytes : undefined), services,
     };
     try {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {isNodeWeb} from "../services/config";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 
@@ -7,6 +8,7 @@ import { useSessionStore } from "../stores/session";
 import { installStickyFocusGuard } from "../app/stickyFocus";
 import { consultationFor } from "../data/preview";
 
+const nodeWeb=isNodeWeb();
 const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
@@ -110,7 +112,8 @@ onUnmounted(() => {
       <div class="sidebar-foot">
         <button class="sidebar-logout" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
         <p>로그인: 실제 인증 연결</p>
-        <p>실제 연결: 환자·상담·질문지·방문·사진·분석 작업·최종결과·인쇄{{ isAdmin ? ' · 사용자·기록 관리' : '' }}</p>
+        <p v-if="nodeWeb">전환 검증: 직원 로그인·현재 권한·관리자 계정관리·감사 조회 연결. 파일·분석 실행은 후속 연결 대상입니다.</p>
+        <p v-else>실제 연결: 환자·상담·질문지·방문·사진·분석 작업·최종결과·인쇄{{ isAdmin ? ' · 사용자·기록 관리' : '' }}</p>
         <p>합성 시안: 예시 상담 작업(사진·분석·결과 포함){{ isAdmin ? '·기록 예시' : '' }} 화면</p>
       </div>
     </aside>
@@ -122,7 +125,7 @@ onUnmounted(() => {
         <div class="topbar-organization">
           <span class="organization-name">{{ session.me?.organization.name }}</span><span class="organization-short">OUTFOOT</span>
           <template v-if="connectedScreen">
-            <UiStatusBadge class="desktop-preview-badge" label="실제 서버 연결 화면" tone="success" />
+            <UiStatusBadge class="desktop-preview-badge" :label="nodeWeb ? 'Node 전환 검증' : '실제 서버 연결 화면'" tone="success" />
             <UiStatusBadge class="mobile-preview-badge" label="실제" tone="success" />
           </template>
           <template v-else>

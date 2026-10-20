@@ -10,10 +10,14 @@ import tseslint from "typescript-eslint";
 const nodeBuiltins = [...new Set(builtinModules.filter((name) => !name.startsWith("_")).map((name) => name.replace(/^node:/, "")))];
 const escape = (value) => value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const nodeBuiltinRegex = `^(node:.+|${nodeBuiltins.map(escape).join("|")})$`;
-const platformRegex = "^(@supabase/|npm:|jsr:|https?:)";
-const serverCodeRegex = "(^@outfoot/api-core($|/))|((^|/)packages/api-core($|/))|((^|/)api-core/src($|/))|((^|/)supabase/functions($|/))";
-// 코어가 실행환경 진입점(supabase/functions)을 직접 가져오지 못하게 합니다. 코어 내부 상대경로(./config.ts 등)는 허용합니다.
-const runtimeEntryRegex = "(^|/)supabase/functions($|/)";
+const storageRegex = "(^@aws-sdk/)|(^@smithy/)|(^@outfoot/storage-local($|/))|((^|/)tools/(storage-local|container-local)($|/))";
+const platformRegex = "^(@supabase/|npm:|jsr:|https?:)|" + storageRegex;
+// M03A candidates are deliberately isolated until a later, explicitly authorized integration.
+const authExperimentRegex = "(^@outfoot/auth-poc($|/))|((^|/)tools/auth-poc($|/))|(^better-auth($|/))|(^@better-auth/)|(^pg($|/))|(^bcryptjs($|/))|(^@outfoot/storage-local($|/))|((^|/)tools/(storage-local|container-local)($|/))";
+const nodeEntryRegex = `(^@outfoot/worker($|/))|((^|/)apps/worker($|/))|(^@outfoot/server-adapters($|/))|((^|/)server-adapters($|/))|(^postgres($|/))|(^@outfoot/api($|/))|((^|/)apps/api($|/))|((^|/)api/(src|dist)($|/))|(^@hono/node-server($|/))|${authExperimentRegex}`;
+const serverCodeRegex = `(^@outfoot/api-core($|/))|((^|/)packages/api-core($|/))|((^|/)api-core/src($|/))|((^|/)supabase/functions($|/))|${nodeEntryRegex}|${storageRegex}`;
+// 코어가 실행환경 진입점(supabase/functions·apps/api)을 직접 가져오지 못하게 합니다. 코어 내부 상대경로(./config.ts 등)는 허용합니다.
+const runtimeEntryRegex = `((^|/)supabase/functions($|/))|${nodeEntryRegex}`;
 const supabaseRegex = "^@supabase/";
 // 플랫폼·Node 전용 전역입니다. Request·Response·Headers·URL·fetch·crypto 같은 웹 표준 API는 넣지 않습니다.
 const platformGlobals = ["Deno", "EdgeRuntime", "Bun", "process", "global", "Buffer", "require", "module", "exports", "__dirname", "__filename", "setImmediate", "clearImmediate"];
@@ -74,8 +78,8 @@ const localPlugin = {
   },
 };
 
-const serverMessage = "서버 코드(api-core·supabase/functions)는 웹 번들에 넣지 않습니다.";
-const platformMessage = "플랫폼 연동(Supabase SDK·Deno·Node 전용 API)은 실행환경 진입점(supabase/functions/*)에 둡니다.";
+const serverMessage = "서버 코드(api-core·apps/api·supabase/functions)는 웹 번들에 넣지 않습니다.";
+const platformMessage = "플랫폼 연동(Supabase SDK·Deno·Node 전용 API)은 실행환경 진입점(apps/api·supabase/functions/*)에 둡니다.";
 
 // 런타임 중립 코드(api-core, contracts)의 공통 제한입니다.
 const neutralRules = (extraImports = []) => ({
@@ -154,4 +158,16 @@ export default tseslint.config(
       "no-restricted-syntax": ["error", ...dynamicImport(serverCodeRegex, serverMessage)],
     },
   },
+  {
+    files: ["apps/api/src/**/*.ts", "apps/worker/src/**/*.ts", "packages/server-adapters/src/**/*.ts", "supabase/functions/**/*.ts"],
+    ignores: ["packages/server-adapters/src/auth/**"],
+    rules: {
+      "no-restricted-imports": restrictImports([[authExperimentRegex, "M03A 실험은 production에 연결하지 않습니다."]]),
+      "no-restricted-syntax": ["error", ...dynamicImport(authExperimentRegex, "M03A 실험은 production에 연결하지 않습니다.")],
+    },
+  },
+  {files:["packages/server-adapters/src/auth/**/*.ts"],rules:{
+    "no-restricted-imports":restrictImports([["(^@outfoot/(auth-poc|storage-local)($|/))|((^|/)tools/(auth-poc|storage-local|container-local)($|/))|(^bcryptjs($|/))","Local harness/legacy verifier stays isolated"]]),
+    "no-restricted-syntax":["error",...dynamicImport("(^@outfoot/(auth-poc|storage-local)($|/))|((^|/)tools/(auth-poc|storage-local|container-local)($|/))|(^bcryptjs($|/))","Local harness stays isolated")],
+  }},
 );

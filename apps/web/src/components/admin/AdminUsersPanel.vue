@@ -9,6 +9,7 @@ import TemporaryPasswordDialog from "./TemporaryPasswordDialog.vue";
 import {
   cancelAdminUserProvisioning, completeAdminUserProvisioning, createAdminUser, listAdminUsers, resetAdminUserPassword, updateAdminUser,
 } from "../../services/adminUsers";
+import { isNodeWeb } from "../../services/config";
 import { ApiError } from "../../services/http";
 import { listRecentLogins } from "../../services/adminRecords";
 import { formatDateTime } from "../patients/patientFormat";
@@ -23,6 +24,7 @@ type Message = { tone: Tone; title: string; body: string };
 type Confirming = "deactivate" | "reactivate" | "role" | "reset" | "resume" | "cancel" | null;
 
 const session = useSessionStore();
+const nodeMode = isNodeWeb();
 const router = useRouter();
 const users = ref<AdminUser[]>([]);
 const recentLogins = ref<Record<string,string|null>>({});
@@ -74,8 +76,9 @@ const selected = computed(() => users.value.find((user) => user.id === selectedI
 const shownDialogMessage = computed(() => (dialogMessage.value && selected.value && dialogMessage.value.userId === selected.value.id ? dialogMessage.value.message : null));
 const normalizedLoginId = computed(() => normalizeLoginId(form.loginId));
 
-watch(selectedId, () => {
+watch(selectedId, (next) => {
   confirming.value = null;
+  if(next!==null)credential.value = null;
   dialogMessage.value = null;
   if (selected.value) roleDraft.value = selected.value.role;
 });
@@ -132,6 +135,9 @@ function errorText(error: unknown): string {
 }
 
 function showCredential(result: AdminUserCredentialResponse, reason: "CREATED" | "RESET" | "RESUMED"): void {
+  if(disposed || !session.isAdmin)return;
+  if(reason!=="CREATED"&&selectedId.value!==result.user.id){notify(result.user,{tone:"warning",title:"요청 처리가 완료되었습니다",body:"대상이 바뀌어 임시 비밀번호를 표시하지 않았습니다. 필요한 경우 해당 계정을 다시 확인해 명시적으로 초기화해 주세요."});return;}
+  if(result.temporaryPassword===null){notify(result.user,{tone:"info",title:"이미 완료된 요청입니다",body:"비밀번호를 다시 변경하지 않았습니다. 임시 비밀번호는 저장하지 않아 재전달할 수 없습니다. 필요한 경우 새 초기화를 명시적으로 요청해 주세요."});void load();return;}
   upsert(result.user);
   selectedId.value = null;
   credential.value = { ...result, reason };
@@ -162,6 +168,7 @@ async function submitCreate(): Promise<void> {
   busy.value = true;
   try {
     const result = await createAdminUser({ loginId: form.loginId, displayName: name, role: form.role });
+    if(disposed || !session.isAdmin)return;
     createOpen.value = false;
     showCredential(result, "CREATED");
   } catch (error) {
@@ -290,6 +297,7 @@ async function explainFailedSync(target: TargetRef, requested: "ACTIVE" | "INACT
 function changeStatus(user: AdminUser, status: "ACTIVE" | "INACTIVE"): Promise<void> {
   return run(user, async () => {
     const result = await updateAdminUser(user.id, { version: user.version, status });
+    if(result.replayed){await load();notify(user,{tone:"info",title:"이미 완료된 상태 변경입니다",body:"이전 요청을 재확인했습니다. 현재 상태는 다시 불러온 목록을 확인해 주세요."});return;}
     if (result.authSync === "FAILED") {
       await explainFailedSync(user, status, result.changed);
       return;
@@ -308,7 +316,7 @@ function changeStatus(user: AdminUser, status: "ACTIVE" | "INACTIVE"): Promise<v
     } else {
       notify(user, current === "INACTIVE"
         ? { tone: "success", title: "계정을 사용 중지했습니다", body: "업무 화면 사용, 새 로그인, 로그인 유지(토큰 갱신)가 모두 막혔습니다." }
-        : { tone: "success", title: "계정을 다시 사용하도록 바꿨습니다", body: "기존 아이디·비밀번호로 로그인할 수 있습니다. 사용 중지 전의 로그인 세션도 다시 이어질 수 있으니, 분실·유출 때문에 중지했다면 비밀번호를 초기화해 이전 세션을 끝내 주세요." });
+        : { tone: "success", title: "계정을 다시 사용하도록 바꿨습니다", body: nodeMode ? "기존 아이디·비밀번호로 새 로그인해야 합니다. 사용 중지 전 세션은 복원되지 않습니다." : "기존 아이디·비밀번호로 로그인할 수 있습니다. 사용 중지 전의 로그인 세션도 다시 이어질 수 있으니, 분실·유출 때문에 중지했다면 비밀번호를 초기화해 이전 세션을 끝내 주세요." });
     }
   });
 }
@@ -316,6 +324,7 @@ function changeStatus(user: AdminUser, status: "ACTIVE" | "INACTIVE"): Promise<v
 function changeRole(user: AdminUser): Promise<void> {
   return run(user, async () => {
     const result = await updateAdminUser(user.id, { version: user.version, role: roleDraft.value });
+    if(result.replayed){await load();notify(user,{tone:"info",title:"이미 완료된 역할 변경입니다",body:"이전 요청을 재확인했습니다. 현재 역할은 다시 불러온 목록을 확인해 주세요."});return;}
     upsert(result.user);
     notify(user, result.changed
       ? { tone: "success", title: `역할을 ${roleLabel(result.user.role)}로 바꿨습니다`, body: "다음 요청부터 바뀐 권한이 적용됩니다. 로그인은 유지됩니다." }
@@ -349,6 +358,10 @@ function cancelProvisioning(user: AdminUser): Promise<void> {
   });
 }
 
+watch([() => session.userId,() => session.isAdmin,() => session.status], () => {
+  credential.value=null;
+  if(!session.isAdmin){loadSequence++;users.value=[];recentLogins.value={};selectedId.value=null;createOpen.value=false;}
+});
 onMounted(load);
 onUnmounted(() => {
   disposed = true;
@@ -460,7 +473,7 @@ onUnmounted(() => {
         <section class="dialog-section">
           <h3>{{ selected.status === "ACTIVE" ? "계정 사용 중지" : "계정 다시 사용" }}</h3>
           <p v-if="selected.status === 'ACTIVE'" class="muted">사용 중지하면 업무 화면 사용이 즉시 막히고, 인증 서버에서 새 로그인과 로그인 유지(토큰 갱신)도 차단합니다.</p>
-          <p v-else class="muted">다시 사용하면 기존 아이디·비밀번호로 로그인할 수 있습니다. 사용 중지 전의 로그인 세션도 다시 이어질 수 있습니다.</p>
+          <p v-else class="muted">다시 사용하면 기존 아이디·비밀번호로 로그인할 수 있습니다. <template v-if="nodeMode">새 로그인이 필요하며 이전 세션은 복원되지 않습니다.</template><template v-else>사용 중지 전의 로그인 세션도 다시 이어질 수 있습니다.</template></p>
           <button v-if="confirming !== 'deactivate' && confirming !== 'reactivate'" :class="selected.status === 'ACTIVE' ? 'danger-button' : 'secondary-button'" type="button" :disabled="busy || isSelf(selected)" @click="startStatusChange(selected)">{{ selected.status === "ACTIVE" ? "계정 사용 중지" : "계정 다시 사용" }}</button>
           <div v-else class="action-row">
             <span>{{ selected.loginId }} 계정을 {{ confirming === "deactivate" ? "사용 중지" : "다시 사용" }}합니다.</span>
@@ -482,7 +495,7 @@ onUnmounted(() => {
         </section>
         <section class="dialog-section">
           <h3>비밀번호 초기화</h3>
-          <p class="muted">새 임시 비밀번호를 만들어 한 번만 보여 줍니다(메일 발송 없음). 이 사용자의 기존 로그인 세션은 끝납니다. 이미 받은 접근 토큰은 만료(최대 1시간)까지 남을 수 있으니, 즉시 막아야 하면 사용 중지를 함께 하세요.</p>
+          <p class="muted">새 임시 비밀번호를 만들어 한 번만 보여 줍니다(메일 발송 없음). 이 사용자의 기존 로그인 세션은 끝납니다. <template v-if="nodeMode">이전 세션과 초기화 전에 시작된 로그인은 다시 사용할 수 없습니다.</template><template v-else>이미 받은 접근 토큰은 만료(최대 1시간)까지 남을 수 있으니, 즉시 막아야 하면 사용 중지를 함께 하세요.</template></p>
           <button v-if="confirming !== 'reset'" class="secondary-button" type="button" :disabled="busy || isSelf(selected)" @click="confirming = 'reset'">비밀번호 초기화</button>
           <div v-else class="action-row">
             <span>{{ selected.loginId }}의 비밀번호를 초기화합니다.</span>
@@ -494,6 +507,6 @@ onUnmounted(() => {
       <div class="action-bar"><button class="secondary-button" type="button" :disabled="busy" @click="selectedId = null">닫기</button></div>
     </UiDialog>
 
-    <TemporaryPasswordDialog v-if="credential" :login-id="credential.user.loginId" :display-name="credential.user.displayName" :password="credential.temporaryPassword" :reason="credential.reason" @close="closeCredential" />
+    <TemporaryPasswordDialog v-if="credential?.temporaryPassword" :login-id="credential.user.loginId" :display-name="credential.user.displayName" :password="credential.temporaryPassword" :reason="credential.reason" @close="closeCredential" />
   </section>
 </template>

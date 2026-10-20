@@ -32,3 +32,10 @@ describe("T16 서비스",()=>{
  });
  it("현재 DB 권한 거부를 무시하지 않는다",async()=>{const service=createAdminRecordsService({execute:vi.fn().mockRejectedValue({code:"FORBIDDEN"})});await expect(service.search(principal,{})).rejects.toMatchObject({code:"FORBIDDEN"});});
 });
+
+it("과거 출처는 명시적인 허용 DTO만 통과하며 생략/원문 추가는 거부",()=>{
+ const archive={sourceSystem:'SUPABASE',sourceInstance:id,stream:'PASSWORD_HOOK',originalEventId:id,importedAt:'2026-10-17T00:00:00Z',coverage:'CONFIRMED_PASSWORD_MISMATCH',dataOrigin:'SYNTHETIC',affiliationEvidence:'AT_EVENT'};
+ const input={...row,action:'LOGIN_FAILED',source:'AUTH_ARCHIVE',actorType:'UNVERIFIED',actorId:null,actorName:null,entityType:'APP_USER',consultationId:null,archive,metadata:{payload:'PRIVATE'}};
+ expect(projectAudit(input).archive).toEqual(archive);expect(projectAudit(input).summary).toEqual([]);
+ expect(()=>projectAudit({...input,archive:undefined})).toThrow();expect(()=>projectAudit({...input,archive:{...archive,payload:'PRIVATE'}})).toThrow();
+});

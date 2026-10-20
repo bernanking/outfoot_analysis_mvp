@@ -11,7 +11,7 @@ export {
   AccessTokenVerificationUnavailable, accessTokenAlgorithms, createJwtAccessTokenVerifier, readBearerToken, remoteJwks,
   type JwtAccessTokenVerifierOptions,
 } from "./modules/auth/accessToken.ts";
-export { StaffRecordInvalid, createStaffAuthenticator, toMeResponse } from "./modules/auth/staffAuthenticator.ts";
+export { StaffRecordInvalid, authenticateStaffRecord, createStaffAuthenticator, toMeResponse } from "./modules/auth/staffAuthenticator.ts";
 export { createPatientService, type PatientService, type PatientServiceDeps } from "./modules/patients/patients.ts";
 export { createConsultationService, type ConsultationService, type ConsultationServiceDeps } from "./modules/consultations/consultations.ts";
 export { canEditConsultation, linkIssuableStatuses, questionnaireLinkState } from "./modules/consultations/access.ts";
@@ -48,3 +48,5 @@ export * from "./modules/finalReports/ports.ts";
 
 export { createAdminRecordsService } from "./modules/adminRecords/records.ts";
 export type { AdminRecordsStore, AdminRecordsService, AdminOperation } from "./modules/adminRecords/records.ts";
+
+export { mediaTransferRoutes } from "./modules/media/routes.ts";

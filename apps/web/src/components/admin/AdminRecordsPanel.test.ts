@@ -25,3 +25,10 @@ describe("T16 실제 API 관리자 화면",()=>{
  it("늦은 조회는 감사 화면에 섞이지 않는다",async()=>{let resolve!:(v:unknown)=>void;api.search.mockImplementationOnce(()=>new Promise(r=>resolve=r));const{w}=await open();await w.setProps({mode:'audit'});await flushPromises();resolve({records:[record],nextCursor:null});await flushPromises();expect(w.text()).not.toContain('T16 합성 고객');w.unmount();});
  it("로그아웃 시 문서와 선택 삭제",async()=>{const{w,session}=await open();expect(w.text()).toContain('T16 합성 고객');await session.logout();await flushPromises();expect(w.text()).not.toContain('T16 합성 고객');w.unmount();});
 });
+
+it("과거 합성 감사는 원본 출처·발생/수입 시각을 구분한다",async()=>{
+ api.audit.mockResolvedValue({records:[{id,occurredAt:record.createdAt,actorType:'UNVERIFIED',actorId:null,actorName:null,action:'LOGIN_FAILED',entityType:'APP_USER',entityId:id,consultationId:null,result:'FAILED',requestId:null,source:'AUTH_ARCHIVE',summary:[],archive:{sourceSystem:'SUPABASE',sourceInstance:id,stream:'PASSWORD_HOOK',originalEventId:id,importedAt:'2026-10-17T00:00:00Z',coverage:'CONFIRMED_PASSWORD_MISMATCH',dataOrigin:'SYNTHETIC',affiliationEvidence:'AT_EVENT'}}],nextCursor:null,authenticationCoverage:'PASSWORD_FAILURES',passwordFailureCollection:{runtimeStatus:'UNVERIFIED',lastCollectedAt:null}});
+ const{w,session}=await open();await w.setProps({mode:'audit'});await flushPromises();expect(w.text()).toContain('과거 합성 기록');expect(w.text()).toContain('SUPABASE');
+ await w.get('tbody button').trigger('click');expect(w.text()).toContain('수입시각');expect(w.text()).toContain('최근 로그인에 반영하지 않습니다');
+ await session.logout();await flushPromises();expect(w.text()).not.toContain('과거 합성 기록');w.unmount();
+});

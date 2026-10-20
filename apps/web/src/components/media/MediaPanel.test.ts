@@ -11,7 +11,7 @@ import { ApiError } from "../../services/http";
 import { signInForTest } from "../../test/session";
 import { useSessionStore } from "../../stores/session";
 
-vi.mock("../../services/media", () => ({ listMedia: vi.fn(), requestMediaUpload: vi.fn(), completeMediaUpload: vi.fn(), prepareMediaUpload: vi.fn(), putMediaFile: vi.fn(), removeMedia: vi.fn(), assessMedia: vi.fn(), saveMediaSlot: vi.fn(), fetchMediaBlob: vi.fn() }));
+vi.mock("../../services/media", () => ({ listMedia: vi.fn(), requestMediaUpload: vi.fn(), completeMediaUpload: vi.fn(), prepareMediaUpload: vi.fn(), putMediaFile: vi.fn(), transferMediaFile: vi.fn(), removeMedia: vi.fn(), assessMedia: vi.fn(), saveMediaSlot: vi.fn(), fetchMediaBlob: vi.fn() }));
 const api = vi.mocked(media);
 const mounted: VueWrapper[] = [];
 const access = { kind: "staff" as const, consultationId: syntheticMediaConsultationId };
@@ -40,6 +40,15 @@ async function choose(wrapper: VueWrapper) {
 async function upload(wrapper: VueWrapper) { const file = await choose(wrapper); await button(wrapper, "파일 올리기").trigger("click"); await flushPromises(); return file; }
 
 describe("T09 파일 화면 · 가짜 업무 API", () => {
+  it("Node 전송을 직접 저장소 PUT과 구분하고 상담 전환 시 취소한다", async () => {
+    const gate=deferred<void>();api.transferMediaFile.mockReturnValue(gate.promise);
+    api.requestMediaUpload.mockResolvedValue({asset:syntheticMediaAsset({status:"PENDING"}),uploadUrl:"http://localhost/api/v1/media/transfer",expiresAt:"2026-10-17T01:00:00.000Z",transport:"NODE_JSON"});
+    const {wrapper,selected}=await open();await upload(wrapper);
+    expect(api.putMediaFile).not.toHaveBeenCalled();expect(api.transferMediaFile).toHaveBeenCalledOnce();
+    const signal=api.transferMediaFile.mock.calls[0]![3]!;expect(signal.aborted).toBe(false);
+    selected.value={access:{kind:"staff",consultationId:"00000000-0000-4000-8000-000000000099"}};await flushPromises();
+    expect(signal.aborted).toBe(true);gate.resolve();await flushPromises();expect(api.completeMediaUpload).not.toHaveBeenCalled();
+  });
   it("separates file status, quality, missing and capture-unavailable and honors readonly permissions", async () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()], false));
     const { wrapper } = await open({ footprintRequired: true });
@@ -51,7 +60,7 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     const finished = deferred<MediaAsset>(); api.completeMediaUpload.mockReturnValue(finished.promise);
     const { wrapper, panel } = await open(); const file = await upload(wrapper);
     expect(api.requestMediaUpload).toHaveBeenCalledWith(access, syntheticUploadBody());
-    expect(api.putMediaFile).toHaveBeenCalledWith("https://storage.example.test/synthetic", file);
+    expect(api.putMediaFile).toHaveBeenCalledWith("https://storage.example.test/synthetic", file, expect.any(AbortSignal));
     expect(JSON.stringify(api.requestMediaUpload.mock.calls)).not.toContain(file.name);
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ busy: true, unresolved: true, readyIds: [] });
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()])); finished.resolve(syntheticMediaAsset()); await flushPromises();
@@ -64,7 +73,7 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     expect(wrapper.text()).toContain("파일 처리 결과 확인 필요"); expect(wrapper.get("fieldset.media-upload").attributes("disabled")).toBeDefined();
     await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
     expect(api.requestMediaUpload.mock.calls[0]![1]).toEqual(api.requestMediaUpload.mock.calls[1]![1]); expect(api.prepareMediaUpload).toHaveBeenCalledOnce();
-    expect(api.putMediaFile).toHaveBeenCalledWith(expect.any(String), file);
+    expect(api.putMediaFile).toHaveBeenCalledWith(expect.any(String), file, expect.any(AbortSignal));
   });
   it("checks completion after an unknown PUT without uploading the object again", async () => {
     api.putMediaFile.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
@@ -93,7 +102,7 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     const freshList = deferred<MediaListResponse>(); api.listMedia.mockReturnValueOnce(freshList.promise);
     await button(wrapper, stage === "put" ? "같은 파일 다시 전송" : "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
     expect(api.requestMediaUpload.mock.calls[1]![1]).toEqual(api.requestMediaUpload.mock.calls[0]![1]);
-    expect(api.prepareMediaUpload).toHaveBeenCalledOnce(); expect(api.putMediaFile).toHaveBeenLastCalledWith(expect.any(String), file);
+    expect(api.prepareMediaUpload).toHaveBeenCalledOnce(); expect(api.putMediaFile).toHaveBeenLastCalledWith(expect.any(String), file, expect.any(AbortSignal));
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [syntheticMediaAsset().id], busy: true, unresolved: true });
     freshList.resolve(syntheticMediaList([syntheticMediaAsset()])); await flushPromises();
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [syntheticMediaAsset().id], busy: false, unresolved: false });
@@ -176,6 +185,15 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     expect(api.assessMedia).not.toHaveBeenCalled(); await button(wrapper, "닫기").trigger("click"); expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:synthetic-preview");
     await button(wrapper, "사진 보기").trigger("click"); await flushPromises(); useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken); await flushPromises();
     expect(wrapper.find(".media-panel").exists()).toBe(false); expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  });
+  it('aborts an outstanding image download when the session ends and ignores its late bytes',async()=>{
+    api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()]));
+    const slow=deferred<Blob>();api.fetchMediaBlob.mockReturnValue(slow.promise);
+    const {wrapper,pinia,auth}=await open();await button(wrapper,'사진 보기').trigger('click');await flushPromises();
+    const signal=(api.fetchMediaBlob.mock.calls[0] as unknown as [unknown,unknown,AbortSignal])[2];
+    expect(signal).toBeInstanceOf(AbortSignal);
+    useSessionStore(pinia).expire('ACCOUNT_DISABLED',auth.stored()!.accessToken);await flushPromises();expect(signal.aborted).toBe(true);
+    slow.resolve(new Blob(['synthetic']));await flushPromises();expect(wrapper.find('.media-viewer').exists()).toBe(false);
   });
   it("ignores late upload results after approved busy navigation and clears private state on forced session end", async () => {
     const completed = deferred<MediaAsset>(); api.completeMediaUpload.mockReturnValue(completed.promise);

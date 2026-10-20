@@ -59,7 +59,7 @@ describe("T09 공개 질문지 사진 첨부 · 가짜 API", () => {
     await click(wrapper, "같은 파일 요청 다시 확인"); await click(wrapper, "다음");
     expect(media.requestMediaUpload).toHaveBeenCalledTimes(2);
     expect(vi.mocked(media.requestMediaUpload).mock.calls[1]![1]).toEqual(vi.mocked(media.requestMediaUpload).mock.calls[0]![1]);
-    expect(media.putMediaFile).toHaveBeenCalledWith(expect.any(String), file);
+    expect(media.putMediaFile).toHaveBeenCalledWith(expect.any(String), file, expect.any(AbortSignal));
     expect(wrapper.text()).toContain("제출할 사진 1장");
     expect(button(wrapper, "제출하기").attributes("disabled")).toBeDefined();
     rejectFresh(new ApiError(0, "NETWORK_ERROR")); await flushPromises();

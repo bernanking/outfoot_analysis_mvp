@@ -1,0 +1,18 @@
+import {describe,it,expect} from 'vitest';
+import {archiveBatchSchema,migrationManifestSchema,validateMigrationMapping} from './authArchive.ts';
+const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+const event={eventId:id(1),occurredAt:'2025-01-01T00:00:00Z',kind:'PASSWORD_MISMATCH',coverage:'CONFIRMED_PASSWORD_MISMATCH',actorUserId:null,targetAuthId:id(2),targetUserId:id(3),organizationId:id(4),affiliationEvidence:'AT_EVENT'};
+const batch={schemaVersion:1,transformVersion:'synthetic-v1',batchId:id(5),fixtureId:id(6),sourceSystem:'SUPABASE',sourceInstance:id(7),stream:'PASSWORD_HOOK',dataOrigin:'SYNTHETIC',events:[event]};
+describe('historical authentication minimum contract',()=>{
+ it('keeps unverified actor separate and rejects new sensitive fields',()=>{expect(archiveBatchSchema.safeParse(batch).success).toBe(true);for(const field of ['password','token','email','ip','userAgent','payload'])expect(archiveBatchSchema.safeParse({...batch,events:[{...event,[field]:'secret'}]}).success).toBe(false);expect(archiveBatchSchema.safeParse({...batch,events:[{...event,actorUserId:id(3)}]}).success).toBe(false);});
+ it('does not infer missing historical affiliation',()=>{expect(archiveBatchSchema.safeParse({...batch,events:[{...event,organizationId:null,targetUserId:null,affiliationEvidence:'UNKNOWN'}]}).success).toBe(true);expect(archiveBatchSchema.safeParse({...batch,events:[{...event,affiliationEvidence:'UNKNOWN'}]}).success).toBe(false);});
+ it('validates source, time, unknown type, size and duplicate source event',()=>{for(const change of [{sourceInstance:'prod url'},{dataOrigin:'REAL'},{events:Array(101).fill(event)},{events:[event,event]},{events:[{...event,occurredAt:'yesterday'}]},{events:[{...event,kind:'arbitrary raw type'}]}])expect(archiveBatchSchema.safeParse({...batch,...change}).success).toBe(false);expect(archiveBatchSchema.safeParse({...batch,stream:'AUTH_LOG',events:[{...event,kind:'UNKNOWN',coverage:'UNKNOWN',actorUserId:null}]}).success).toBe(true);});
+});
+describe('migration mapping is explicit evidence, never login-name adoption',()=>{
+ const row={userId:id(3),organizationId:id(4),oldAuthId:id(2),newAuthId:id(8),evidenceId:id(9)};
+ const manifest={schemaVersion:1,sourceInstance:id(7),targetInstance:id(10),manifestId:id(11),dataOrigin:'SYNTHETIC',mappings:[row]};
+ const source=[{userId:id(3),organizationId:id(4),authId:id(2),loginId:'synthetic.user'}],target=[{...source[0]!,authId:id(8)}];
+ it('permits explicit same or changed auth IDs with matching owned inventories',()=>{expect(validateMigrationMapping(manifest,source,target)).toBe(true);expect(validateMigrationMapping({...manifest,mappings:[{...row,newAuthId:id(2)}]},source,source)).toBe(true);});
+ it('rejects missing, cross-institution, login mismatch and occupied target',()=>{expect(validateMigrationMapping(manifest,[],target)).toBe(false);expect(validateMigrationMapping(manifest,[{...source[0]!,loginId:undefined}],[{...target[0]!,loginId:undefined}])).toBe(false);expect(validateMigrationMapping(manifest,source,[{...target[0]!,organizationId:id(20)}])).toBe(false);expect(validateMigrationMapping(manifest,source,[{...target[0]!,loginId:'other'}])).toBe(false);expect(validateMigrationMapping(manifest,source,[...target,{...target[0]!,userId:id(21)}])).toBe(false);});
+ it('rejects duplicate/many-to-one and raw credentials in manifests',()=>{expect(migrationManifestSchema.safeParse({...manifest,mappings:[row,{...row,userId:id(21)}]}).success).toBe(false);expect(migrationManifestSchema.safeParse({...manifest,passwordHash:'secret'}).success).toBe(false);});
+});

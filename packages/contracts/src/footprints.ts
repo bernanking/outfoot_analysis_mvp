@@ -11,11 +11,14 @@ const objectPath = z.string().regex(/^[a-f0-9-]{36}(\/[a-f0-9-]{36}){3}$/)
   .refine(value => value.split("/").every(part => z.uuid().safeParse(part).success));
 
 /** URL과 quarantine 객체를 분석 입력으로 받지 않습니다. 현재 T09 final 객체 경로만 지원합니다. */
-export const footprintObjectRefSchema = z.strictObject({
+const legacyObjectRefSchema = z.strictObject({
   provider: z.literal("SUPABASE_STORAGE"),
   bucket: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/).refine(value => value !== "outfoot-quarantine"),
   objectPath,
 });
+export const footprintObjectRefSchema = z.union([legacyObjectRefSchema, z.strictObject({
+  provider: z.literal("S3"), refVersion: z.literal("media-ref-v2"), bucket: z.literal("outfoot-media-v2"), objectPath,
+})]);
 const assessmentSchema = z.strictObject({ version: z.int().nonnegative(), quality: mediaQualitySchema, reason: reason.nullable() })
   .superRefine((value, ctx) => {
     if (value.quality === "UNUSABLE" && value.reason === null) ctx.addIssue({ code: "custom", path: ["reason"], message: "사용 불가 사유가 필요합니다." });
@@ -35,7 +38,7 @@ const inputFootSchema = z.strictObject({
   if (value.state === "CAPTURE_UNAVAILABLE" && (value.reason === null || value.slotRevision === 0)) ctx.addIssue({ code: "custom", path: ["reason"], message: "촬영 불가 개정과 사유가 필요합니다." });
 });
 export const footprintInputSnapshotSchema = z.strictObject({
-  schemaVersion: z.literal("footprint-input-v1"),
+  schemaVersion: z.enum(["footprint-input-v1", "footprint-input-v2"]),
   /** 서버가 검증 자료의 출처로 결정합니다. 브라우저가 SYNTHETIC으로 자기 선언할 수 있는 API는 제공하지 않습니다. */
   dataOrigin: z.enum(["SYNTHETIC", "UNVERIFIED"]),
   organizationId: uuid, consultationId: uuid, consultationVersion: revision,
@@ -52,6 +55,7 @@ export const footprintInputSnapshotSchema = z.strictObject({
   for (const laterality of ["LEFT", "RIGHT"] as const) {
     const media = value.feet[laterality].media;
     if (!media) continue;
+    if (value.schemaVersion === "footprint-input-v1" && media.object.provider !== "SUPABASE_STORAGE") ctx.addIssue({ code: "custom", path: ["schemaVersion"], message: "새 논리 참조는 v2 입력을 사용해야 합니다." });
     if (media.laterality !== laterality) ctx.addIssue({ code: "custom", path: ["feet", laterality], message: "좌우 파일이 다릅니다." });
     if (!media.object.objectPath.startsWith(`${value.organizationId}/${value.consultationId}/${media.id}/`)) {
       ctx.addIssue({ code: "custom", path: ["feet", laterality, "media", "object"], message: "기관·상담·파일 참조가 다릅니다." });

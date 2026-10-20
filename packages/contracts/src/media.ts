@@ -19,6 +19,11 @@ export const mediaUploadRequestSchema = z.object({
   if (v.mediaType === "FOOTPRINT" && (v.laterality === "UNSPECIFIED" || v.toeNumber !== null)) ctx.addIssue({ code: "custom", path: ["laterality"], message: "발도장의 좌우를 지정해 주세요." });
   if (v.toeNumber !== null && (v.mediaType !== "NAIL_PHOTO" || v.laterality === "UNSPECIFIED")) ctx.addIssue({ code: "custom", path: ["toeNumber"], message: "발톱 번호에는 좌우와 발톱 사진 유형이 필요합니다." });
 });
+/** Base64 wire overhead is bounded independently from the decoded 10MiB file. */
+export const mediaTransferMaxBodyBytes = 14 * 1024 * 1024;
+export const mediaTransferRequestSchema = z.strictObject({ mediaId: uuid,
+  base64: z.string().min(4).max(4 * Math.ceil(mediaLimits.maxBytes / 3)).refine(v => v.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(v) && v.length / 4 * 3 - (v.endsWith("==") ? 2 : v.endsWith("=") ? 1 : 0) <= mediaLimits.maxBytes),
+});
 export const mediaCompleteRequestSchema = z.object({ mediaId: uuid }).strict();
 export const mediaRemoveRequestSchema = z.object({ version: z.number().int().positive() }).strict();
 export const mediaAssessmentRequestSchema = z.object({ version: z.number().int().nonnegative(), quality: mediaQualitySchema, reason }).strict().superRefine((v, ctx) => {
@@ -38,7 +43,7 @@ export const mediaAssetSchema = z.object({
 });
 export const mediaSlotSchema = z.object({ laterality: z.enum(["LEFT", "RIGHT"]), state: z.enum(["FILE", "NOT_PROVIDED", "CAPTURE_UNAVAILABLE"]), mediaId: uuid.nullable(), version: z.number().int().nonnegative(), reason: z.string().nullable() });
 export const mediaListResponseSchema = z.object({ assets: z.array(mediaAssetSchema), slots: z.array(mediaSlotSchema), canEdit: z.boolean() });
-export const mediaUploadResponseSchema = z.object({ asset: mediaAssetSchema, uploadUrl: z.url().nullable(), expiresAt: z.iso.datetime().nullable() });
+export const mediaUploadResponseSchema = z.object({ asset: mediaAssetSchema, uploadUrl: z.url().nullable(), expiresAt: z.iso.datetime().nullable(), transport: z.literal("NODE_JSON").optional() });
 export const mediaDownloadResponseSchema = z.object({ url: z.url(), expiresAt: z.iso.datetime() });
 export type MediaType = z.infer<typeof mediaTypeSchema>;
 export type MediaLaterality = z.infer<typeof mediaLateralitySchema>;

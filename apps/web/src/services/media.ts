@@ -4,6 +4,7 @@ import {
   type MediaSlotRequest, type MediaUploadRequest,
 } from "@outfoot/contracts";
 import { ApiError, requestData } from "./http";
+import { isNodeWeb } from './config';
 
 export type MediaAccess = { kind: "staff"; consultationId: string } | { kind: "public"; token: string };
 const consultationPath = (id: string) => `/consultations/${encodeURIComponent(id)}/media`;
@@ -13,9 +14,13 @@ const publicOptions = (token: string, body = {}) => ({ method: "POST" as const, 
 export const listMedia = (access: MediaAccess) => access.kind === "staff"
   ? requestData(consultationPath(access.consultationId), mediaListResponseSchema)
   : requestData("/public/questionnaire/media/list", mediaListResponseSchema, publicOptions(access.token));
-export const requestMediaUpload = (access: MediaAccess, body: MediaUploadRequest) => access.kind === "staff"
-  ? requestData(`${consultationPath(access.consultationId)}/upload-request`, mediaUploadResponseSchema, { method: "POST", body })
-  : requestData("/public/questionnaire/media/upload-request", mediaUploadResponseSchema, publicOptions(access.token, body));
+export async function requestMediaUpload(access: MediaAccess, body: MediaUploadRequest) {
+  const result = await (access.kind === 'staff'
+    ? requestData(`${consultationPath(access.consultationId)}/upload-request`, mediaUploadResponseSchema, {method:'POST',body})
+    : requestData('/public/questionnaire/media/upload-request', mediaUploadResponseSchema, publicOptions(access.token,body)));
+  if (isNodeWeb() && result.uploadUrl && result.transport !== 'NODE_JSON') throw new ApiError(0,'INVALID_RESPONSE');
+  return result;
+}
 export const completeMediaUpload = (access: MediaAccess, mediaId: string) => access.kind === "staff"
   ? requestData(`${consultationPath(access.consultationId)}/complete`, mediaAssetSchema, { method: "POST", body: { mediaId } })
   : requestData("/public/questionnaire/media/complete", mediaAssetSchema, publicOptions(access.token, { mediaId }));
@@ -24,10 +29,19 @@ export const removeMedia = (access: MediaAccess, asset: Pick<MediaAsset, "id" | 
   : requestData("/public/questionnaire/media/remove", mediaAssetSchema, publicOptions(access.token, { mediaId: asset.id, version: asset.version }));
 export const assessMedia = (mediaId: string, body: MediaAssessmentRequest) => requestData(`${assetPath(mediaId)}/assessment`, mediaAssetSchema, { method: "PATCH", body });
 export const saveMediaSlot = (consultationId: string, side: "LEFT" | "RIGHT", body: MediaSlotRequest) => requestData(`${consultationPath(consultationId)}/slots/${side}`, mediaSlotSchema, { method: "PUT", body });
-export const getMediaDownload = (access: MediaAccess, mediaId: string) => access.kind === "staff"
-  ? requestData(`${assetPath(mediaId)}/download`, mediaDownloadResponseSchema)
-  : requestData("/public/questionnaire/media/download", mediaDownloadResponseSchema, publicOptions(access.token, { mediaId }));
+export const getMediaDownload = (access: MediaAccess, mediaId: string, signal?:AbortSignal) => access.kind === "staff"
+  ? requestData(`${assetPath(mediaId)}/download`, mediaDownloadResponseSchema, {signal})
+  : requestData("/public/questionnaire/media/download", mediaDownloadResponseSchema, {...publicOptions(access.token, { mediaId }),signal});
 
+export async function transferMediaFile(access: MediaAccess, mediaId: string, file: File, signal?: AbortSignal): Promise<void> {
+  if(!file.size||file.size>mediaLimits.maxBytes)throw new ApiError(400,"MEDIA_INVALID_FILE");
+  const bytes=new Uint8Array(await file.arrayBuffer());let raw='';
+  for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));
+  if(signal?.aborted)throw new ApiError(0,'NETWORK_ERROR');
+  const body={mediaId,base64:btoa(raw)};
+  if(access.kind==='staff')await requestData(`${consultationPath(access.consultationId)}/transfer`,mediaAssetSchema,{method:'POST',body,signal});
+  else await requestData('/public/questionnaire/media/transfer',mediaAssetSchema,{...publicOptions(access.token,body),signal});
+}
 export type MediaSelection = Pick<MediaUploadRequest, "mediaType" | "laterality" | "toeNumber" | "replaceAssetId">;
 export async function prepareMediaUpload(file: File, selection: MediaSelection): Promise<MediaUploadRequest> {
   const mime = mediaMimeSchema.safeParse(file.type);
@@ -48,11 +62,11 @@ async function storageFetch(url: string, options: RequestInit): Promise<Response
   if (!result.ok) throw new ApiError(result.status, "INVALID_RESPONSE");
   return result;
 }
-export async function putMediaFile(url: string, file: File): Promise<void> {
-  await storageFetch(url, { method: "PUT", headers: { "content-type": file.type }, body: file });
+export async function putMediaFile(url: string, file: File, signal?: AbortSignal): Promise<void> {
+  await storageFetch(url, { method: "PUT", headers: { "content-type": file.type }, body: file, signal });
 }
-export async function fetchMediaBlob(access: MediaAccess, mediaId: string): Promise<Blob> {
-  const signed = await getMediaDownload(access, mediaId);
-  const result = await storageFetch(signed.url, { method: "GET" });
+export async function fetchMediaBlob(access: MediaAccess, mediaId: string,signal?:AbortSignal): Promise<Blob> {
+  const signed = await getMediaDownload(access, mediaId,signal);
+  const result = await storageFetch(signed.url, { method: "GET",signal });
   return result.blob();
 }

@@ -13,7 +13,10 @@ export class WebConfigError extends Error {
   }
 }
 
+export function isNodeWeb(env: Partial<ImportMetaEnv> = import.meta.env): boolean { return env.VITE_PLATFORM === "node"; }
+
 export function readWebConfig(env: Partial<ImportMetaEnv> = import.meta.env): WebConfig {
+  if (isNodeWeb(env)) return { apiBaseUrl: "/api/v1" };
   const raw = env.VITE_API_BASE_URL?.trim();
   if (!raw) throw new WebConfigError("VITE_API_BASE_URL");
   try {
@@ -45,6 +48,7 @@ function looksLikeServerKey(key: string): boolean {
 }
 
 export function readAuthConfig(env: Partial<ImportMetaEnv> = import.meta.env): AuthConfig {
+  if (isNodeWeb(env)) throw new WebConfigError("NODE_AUTH_NOT_CONNECTED");
   const supabaseUrl = env.VITE_SUPABASE_URL?.trim();
   try {
     if (!supabaseUrl) throw new Error("missing");

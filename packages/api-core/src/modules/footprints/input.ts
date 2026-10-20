@@ -46,7 +46,7 @@ export function buildFootprintSnapshot(source: FootprintSnapshotSource): Footpri
     return [laterality, { state: row ? "FILE" : slot?.state ?? "NOT_PROVIDED", slotRevision: slot?.version ?? 0, reason: row ? null : slot?.reason ?? null, media }];
   }));
   return parseSnapshot({
-    schemaVersion: "footprint-input-v1", dataOrigin: source.dataOrigin, organizationId: source.organizationId,
+    schemaVersion: source.media.some(row => row.state === "READY" && row.mediaType === "FOOTPRINT" && row.object.refVersion === "media-ref-v2") ? "footprint-input-v2" : "footprint-input-v1", dataOrigin: source.dataOrigin, organizationId: source.organizationId,
     consultationId: source.consultationId, consultationVersion: source.consultationVersion, submission: source.submission, visit: source.visit, feet,
   });
 }

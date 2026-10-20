@@ -8,6 +8,8 @@ coverage/
 .env.*
 !.env.example
 uploads/
+# M02A 전용 로컬 DB 식별 상태·자격증명. 기존 .env와 분리합니다.
+.local/
 # Supabase CLI 임시 파일(supabase/.gitignore에도 있음)과 Deno 캐시 부산물
 supabase/.temp/
 deno.lock

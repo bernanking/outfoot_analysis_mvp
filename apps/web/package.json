@@ -10,7 +10,8 @@
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run --config vitest.config.ts",
     "cf:preview": "npm run build && wrangler dev --local -c wrangler.jsonc",
-    "cf:deploy": "npm run build && wrangler deploy -c wrangler.jsonc"
+    "cf:deploy": "npm run build && wrangler deploy -c wrangler.jsonc",
+    "build:node": "vue-tsc --noEmit && vite build --config vite.node.config.ts --mode node && node ../../scripts/check-web-bundle.mjs dist/node"
   },
   "dependencies": {
     "@outfoot/contracts": "*",

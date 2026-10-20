@@ -1,4 +1,30 @@
-# 플랫폼 이전 경계 (Supabase → AWS 후보)
+# 플랫폼 의존성과 전환 경계
+
+## M06C 로컬 복원 확인 · 2026-10-18
+
+DB/Auth/파일/registry/두 합성 보호 키를 독립 PG/S3 대상으로 복원했다. 접속 신원은 새로 만들고 업무 UUID/Auth ID·안정 참조·snapshot/hash·감사/확정 원본을 보존한다. 로컬 완료는 원격 데이터 존재/export 가능성·Railway 지원·운영 보호/O16·AWS 복원 보장을 뜻하지 않는다. [포함/제외·독립성·후속 승인](36_RESTORE_LOCAL.md).
+
+M05(2026-10-17): 독립 Node Worker가 기존 런타임 중립 실행기와 순수 SQL factory를 재사용한다. factory의 기존 Supabase 폴더 위치는 보존하지만 새 프로세스는 별도 제한 PostgreSQL 연결만 사용한다. 새 환경에 Edge/pg_cron/pg_net/Vault 의존을 복제하지 않는다. 파일 resolver·v1/v2 논리 참조와 hash는 보존하며 mock은 이미지 바이트를 읽지 않는다. [실행 경계·단일 실행 주체 전환·미완료 게이트](33_NODE_WORKER_LOCAL.md).
+
+## 현재 적용 기준 · D32
+
+2026-10-16부터 **Cloudflare/Supabase → Railway 전환이 현재 방향**입니다. 이 문서는 플랫폼 의존 기록을 유지하며 실행 기준은 [24 Railway 전환](24_RAILWAY_TRANSITION.md)과 [M01~M08 계획](plans/2026-10-16-railway-migration.md)으로 연결합니다. 아래 Supabase→AWS 표는 D26/D29 당시 참고 이력으로, Railway에 그대로 적용할 migration/설정 지침이 아닙니다.
+
+| 의존 | Railway 대체와 재검증 책임 |
+| --- | --- |
+| Deno Edge/import map | M01 Node Fetch 진입점·JS 빌드/HTTP/종료 완료(업무 미연결). M02A 독립 DB 기반 완료, M02B 같은 출처 웹/SQL 연결 로컬 완료(Auth 미연결) |
+| auth-js/JWKS/Auth Admin·audit·공식 훅 | 인증 라이브러리 후보+DB 세션·직원 관리·불변 감사 archive·D31 동등 실패 수집, M03. 어댑터 하나 교체로 화면/세션/감사가 모두 해결된다고 보지 않음 |
+| Supabase SQL 역할·auth/storage schema | M02A 표준 PG baseline/원본 mapping·최소 역할 검증 완료. M02B SQL 연결 완료, 인증/파일/실제 자료 import는 M03/M04 이후. 옛 표의 “같은 migration”은 현재 완성 스키마 전체에 성립하지 않음 |
+| Storage REST·SUPABASE_STORAGE 스냅샷 | S3 adapter+파일 위치 registry, 원본 참조/해시 유지, M04. bucket/key만 치환 금지 |
+| pg_cron·pg_net·Vault/HMAC/nonce | DB 작업을 쓰는 상시 Worker, M05. 기존 보호를 유지한 채 실행 주체를 전환 |
+| 환자 전화번호 두 키 | 같은 값·형식·ID/AAD와 안전한 비밀 주입·독립 복원, M06~M08 |
+| Cloudflare/Supabase 배포·검수 도구 | Railway Docker 서비스/환경·대표 흐름·권한/로그/복원, M06/M07(T18A). 과거 Data API 검증과 새 DB 역할 검증을 분리 |
+
+AWS는 Railway 운영 뒤 검토하는 후보입니다. ECS+Fargate 웹/Worker·RDS·S3·인증 구현/계정 유지의 [최소 준비·판단 기준·복귀 원칙](24_RAILWAY_TRANSITION.md#aws는-운영-이후의-판단-대상)만 다룹니다. AWS 전용 구현·IaC·이중 운영은 하지 않습니다. 아래 과거 기록의 “다음 작업 대기”와 “참고 자료”는 당시 상태이며 현재 전체 문서의 실행 상태가 아닙니다.
+
+M02A의 DB 기반은 [새 PostgreSQL 로컬 절차](25_POSTGRES_LOCAL.md)를 따릅니다. M02B SQL/정적 제공·driver 보완과 미연결 책임은 [Node 절차](26_NODE_POSTGRES_LOCAL.md)를 따릅니다. 기존 Supabase 이력/소스/자료는 보존합니다.
+
+## 과거 구현·검토 기록 (D25~D31)
 
 ## T16 현재 연결 · 2026-10-16
 
@@ -7,7 +33,7 @@ T16의 PostgreSQL 관리자 경계 함수·Auth audit 조회·업무/worker 트�
 
 T15 경계(2026-10-16): 최종본 정책/계약은 contracts·api-core에, PostgreSQL 잠금·역할·저장은 Edge adapter/마이그레이션에 둡니다. 고객 안내는 정적 웹 브라우저 인쇄이며 별도 PDF 서버·공유 링크·큐 서버를 추가하지 않았습니다. AWS 추가 구현/이전 준비 없이 D29 구조를 유지합니다. [T15 연결](22_FINAL_REPORTS_LOCAL.md).
 
-> **현재 상태(2026-10-06 D29): 참고 자료입니다.** OUTFOOT는 Cloudflare 정적 웹 + Supabase로 운영하며 AWS 이전 계획·일정은 없습니다. 사용자 증가나 기능 고도화로 필요해질 때 성능·비용·운영 측면에서 재검토합니다(O14, T19는 현재 계획 밖). 이 문서는 현재 실행 계획이 아니며 AWS 전용 구현·추가 이전 준비를 하지 않습니다. 계속 유지하는 것은 이미 둔 런타임 중립 경계(`packages/api-core`의 실행환경 분리, 웹 `services/` 경계, 그 경계 검사)와 아래 Supabase 전용 기능의 사용 기록입니다. 아래 본문은 D26 기준으로 작성했습니다.
+> **당시 상태(2026-10-06 D29, 플랫폼 부분은 D32로 대체): 참고 자료입니다.** OUTFOOT는 Cloudflare 정적 웹 + Supabase로 운영하며 AWS 이전 계획·일정은 없습니다. 사용자 증가나 기능 고도화로 필요해질 때 성능·비용·운영 측면에서 재검토합니다(O14, T19는 현재 계획 밖). 이 문서는 현재 실행 계획이 아니며 AWS 전용 구현·추가 이전 준비를 하지 않습니다. 계속 유지하는 것은 이미 둔 런타임 중립 경계(`packages/api-core`의 실행환경 분리, 웹 `services/` 경계, 그 경계 검사)와 아래 Supabase 전용 기능의 사용 기록입니다. 아래 본문은 D26 기준으로 작성했습니다.
 
 2026-10-02 사용자 결정 D26의 실행 기준입니다(2026-10-06 D29로 참고 자료로 바뀜). MVP는 Cloudflare 정적 웹 + Supabase로 출시하고, 서비스 지속이 확인되면 AWS(Vue + Node.js + PostgreSQL, EC2·RDS·S3)로 옮길 수 있게 준비합니다. **이전 일정·여부는 미정(O14)이며 지금 AWS 자원을 만들지 않습니다.** 이전 대비는 작은 경계와 기록으로만 하고, 아직 쓰지 않는 범용 계층이나 모든 공급자용 구현을 미리 만들지 않습니다.
 

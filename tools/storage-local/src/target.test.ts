@@ -1,0 +1,8 @@
+import {expect,it} from 'vitest';
+import {validateInspection,safeFailure} from './target.ts';
+const token='11111111-1111-4111-8111-111111111111';
+const state={token,containerId:'a'.repeat(64),imageId:'sha256:'+ 'b'.repeat(64),volume:'outfoot-m04a-11111111',port:12345,configHash:'c'.repeat(64)};
+const inspection={Id:state.containerId,Image:state.imageId,Config:{Labels:{'outfoot.task':'M04A','outfoot.token':token}},HostConfig:{NetworkMode:'bridge',PortBindings:{'8333/tcp':[{HostIp:'127.0.0.1',HostPort:''}]}},Mounts:[{Type:'volume',Name:state.volume,Destination:'/data'},{Type:'bind',Source:'CONFIG',Destination:'/run/outfoot',RW:false}],NetworkSettings:{Ports:{'8333/tcp':[{HostIp:'127.0.0.1',HostPort:'12345'}]}}};
+it('requires exact owned container/image/volume/token/config and loopback port',()=>{expect(()=>validateInspection(state,inspection,'CONFIG')).not.toThrow();for(const property of ['containerId','imageId','volume','token'])expect(()=>validateInspection({...state,[property]:'other'},inspection,'CONFIG')).toThrow();expect(()=>validateInspection(state,inspection,'OTHER')).toThrow();});
+it('rejects public or extra published ports',()=>{for(const ports of [{'8333/tcp':[{HostIp:'0.0.0.0',HostPort:'12345'}]},{...inspection.NetworkSettings.Ports,'8888/tcp':[{HostIp:'127.0.0.1',HostPort:'12346'}]}])expect(()=>validateInspection(state,{...inspection,NetworkSettings:{Ports:ports}},'CONFIG')).toThrow();});
+it('never exposes raw provider/URL/credential errors',()=>{expect(safeFailure(Error('https://private.example/?X-Amz-Signature=secret'))).toBe('LOCAL_S3_CHECK_FAILED');expect(safeFailure({message:'secret',stderr:'private key'})).toBe('LOCAL_S3_CHECK_FAILED');});

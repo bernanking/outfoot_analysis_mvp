@@ -1,0 +1,27 @@
+{
+  "name": "@outfoot/server-adapters",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1152.0",
+    "@aws-sdk/s3-request-presigner": "3.1152.0",
+    "@better-auth/kysely-adapter": "1.7.10",
+    "@outfoot/api-core": "*",
+    "@outfoot/contracts": "*",
+    "@outfoot/questionnaire-definitions": "*",
+    "better-auth": "1.7.10",
+    "pg": "8.23.1",
+    "postgres": "3.4.9",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.6",
+    "@types/pg": "8.23.1"
+  }
+}

@@ -1,6 +1,6 @@
 import {
   mediaAssessmentRequestSchema, mediaCompleteRequestSchema, mediaLimits, mediaRemoveRequestSchema, mediaSlotRequestSchema,
-  mediaUploadRequestSchema, questionnaireTokenPattern,
+  mediaUploadRequestSchema, mediaTransferRequestSchema, questionnaireTokenPattern,
   type MediaAsset, type MediaAssessmentRequest, type MediaDownloadResponse, type MediaListResponse, type MediaSlot, type MediaUploadRequest, type MediaUploadResponse,
 } from "@outfoot/contracts";
 import { z } from "zod";
@@ -13,6 +13,8 @@ import { publicQuestionnaireStateOf } from "../questionnaires/publicQuestionnair
 import { parseRequestBody } from "../shared/requestBody.ts";
 
 export interface MediaService {
+  transfer?(principal: StaffPrincipal, consultationId: string, body: unknown, signal?: AbortSignal): Promise<MediaAsset>;
+  publicTransfer?(body: unknown, signal?: AbortSignal): Promise<MediaAsset>;
   list(principal: StaffPrincipal, consultationId: string): Promise<MediaListResponse>;
   reserve(principal: StaffPrincipal, consultationId: string, body: unknown, requestId: string): Promise<MediaUploadResponse>;
   complete(principal: StaffPrincipal, consultationId: string, body: unknown, requestId: string): Promise<MediaAsset>;
@@ -26,7 +28,7 @@ export interface MediaService {
   publicRemove(body: unknown, requestId: string): Promise<MediaAsset>;
   publicDownload(body: unknown): Promise<MediaDownloadResponse>;
 }
-export interface MediaServiceDeps { store: MediaStore; storage: MediaObjectStorage; bucket?: string; quarantineBucket?: string; newId?: () => string }
+export interface MediaServiceDeps { store: MediaStore; storage: MediaObjectStorage; referenceVersion?: "media-ref-v2"; bucket?: string; quarantineBucket?: string; newId?: () => string }
 type Access = { kind: "STAFF"; principal: StaffPrincipal; consultationId: string } | { kind: "QUESTIONNAIRE"; link: PublicQuestionnaireLink };
 type Locked = { consultation: ConsultationRecord; actorId: string | null; linkId: string | null; canEdit: boolean };
 const messages = { requestKey: "업로드 요청 정보를 확인해 주세요.", checksum: "파일 확인 정보를 확인해 주세요.", sizeBytes: "파일은 10MiB 이하만 올릴 수 있습니다.", mimeType: "JPEG·PNG·WebP 사진을 선택해 주세요.", reason: "사유는 500자 이하로 입력해 주세요." };
@@ -38,6 +40,7 @@ const uuid = z.uuid().transform((id) => id.toLowerCase());
 const publicIdSchema = z.object({ token: z.string(), mediaId: uuid }).strict();
 const publicRemoveSchema = publicIdSchema.extend({ version: z.number().int().positive() }).strict();
 const publicListSchema = z.object({ token: z.string() }).strict();
+const publicTransferSchema = mediaTransferRequestSchema.extend({token: z.string()});
 const publicUploadSchema = mediaUploadRequestSchema.safeExtend({ token: z.string() });
 
 function assetOf(row: MediaRecord): MediaAsset {
@@ -143,8 +146,8 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       const base = `${context.consultation.organizationId}/${context.consultation.id}/${id}`;
       const inserted = await tx.insertMedia({ ...input, id, organizationId: context.consultation.organizationId, consultationId: context.consultation.id,
         source: access.kind, questionnaireLinkId: context.linkId, uploadedBy: context.actorId,
-        quarantine: { provider: "SUPABASE_STORAGE", bucket: deps.quarantineBucket ?? "outfoot-quarantine", objectPath: base },
-        object: { provider: "SUPABASE_STORAGE", bucket: deps.bucket ?? "outfoot-media", objectPath: `${base}/${newId().toLowerCase()}` } });
+        quarantine: { provider: deps.referenceVersion ? "S3" : "SUPABASE_STORAGE", bucket: deps.quarantineBucket ?? "outfoot-quarantine", objectPath: base },
+        object: { ...(deps.referenceVersion ? { refVersion: deps.referenceVersion } : {}), provider: deps.referenceVersion ? "S3" : "SUPABASE_STORAGE", bucket: deps.bucket ?? "outfoot-media", objectPath: `${base}/${newId().toLowerCase()}` } });
       await audit(tx, context, "MEDIA_RESERVED", inserted.id, requestId, { mediaType: inserted.mediaType, laterality: inserted.laterality });
       return inserted;
     });
@@ -157,8 +160,24 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       if (current.state !== "PENDING" || current.expired) return { asset: assetOf(current), uploadUrl: null, expiresAt: null };
       if (current.quarantine.provider !== row.quarantine.provider || current.quarantine.bucket !== row.quarantine.bucket || current.quarantine.objectPath !== row.quarantine.objectPath) throw invalid("upload_target_changed");
       await replacement(tx, context, current);
-      return { asset: assetOf(current), uploadUrl: grant.url, expiresAt: grant.expiresAt };
+      return { asset: assetOf(current), uploadUrl: grant.url, expiresAt: grant.expiresAt, ...(grant.transport ? {transport: grant.transport} : {}) };
     });
+  }
+  async function transfer(access: Access, input: {mediaId: string; base64: string}, signal?: AbortSignal): Promise<MediaAsset> {
+    if (!deps.storage.stageBytes) throw new RouteError(503, "CONFIG_INVALID", {detail:"media:ingress_unavailable"});
+    const check = async (tx: MediaTransaction) => {
+      const context = await lock(tx, access, true); const row = await owned(tx, context, input.mediaId);
+      mutableMedia(context,row);
+      if(row.state !== "PENDING" || row.expired) throw invalid("upload_closed");
+      await replacement(tx,context,row); return row;
+    };
+    const row=await deps.store.transaction(check);
+    const raw=atob(input.base64);
+    if(raw.length!==row.sizeBytes || raw.length>mediaLimits.maxBytes || btoa(raw)!==input.base64) throw new RouteError(400,"MEDIA_INVALID_FILE",{detail:"media:transfer_size"});
+    const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+    try {await deps.storage.stageBytes({signal,quarantine:row.quarantine,bytes,size:row.sizeBytes,mime:row.mimeType,sha256:row.checksum});}
+    catch(e){if(e instanceof MediaValidationError)throw new RouteError(400,"MEDIA_INVALID_FILE",{detail:"media:transfer_validation"});throw e;}
+    return assetOf(await deps.store.transaction(check));
   }
   async function complete(access: Access, id: string, requestId: string): Promise<MediaAsset> {
     const before = await deps.store.transaction(async (tx) => {
@@ -172,7 +191,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       return row;
     });
     if (before.state === "READY") return assetOf(before);
-    let dimensions: { width: number; height: number };
+    let dimensions: { width: number; height: number; storageReceipt?: string };
     try {
       dimensions = await deps.storage.inspectAndPromote({ quarantine: before.quarantine, object: before.object, size: before.sizeBytes, mime: before.mimeType, sha256: before.checksum });
     } catch (error) {
@@ -250,6 +269,8 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
     });
   }
   return {
+    transfer: async (principal, consultationId, body, signal) => transfer({kind:"STAFF",principal,consultationId},parseRequestBody(mediaTransferRequestSchema,body,messages),signal),
+    publicTransfer: async (body,signal) => {const access=await publicAccess(body);const input=parseRequestBody(publicTransferSchema,body,messages);return transfer(access,input,signal);},
     list: (principal, consultationId) => list({ kind: "STAFF", principal, consultationId }),
     reserve: async (principal, consultationId, body, requestId) => reserve({ kind: "STAFF", principal, consultationId }, parseRequestBody(mediaUploadRequestSchema, body, messages), requestId),
     complete: async (principal, consultationId, body, requestId) => complete({ kind: "STAFF", principal, consultationId }, parseRequestBody(mediaCompleteRequestSchema, body, messages).mediaId, requestId),

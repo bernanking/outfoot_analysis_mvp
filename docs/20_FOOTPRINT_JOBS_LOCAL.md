@@ -1,5 +1,9 @@
 # T10A 로컬 실행·검증 절차
 
+## Railway M05와 기존 Supabase 절차 구분
+
+새 Node Worker의 준비/실행/중단/검사는 [M05 문서](33_NODE_WORKER_LOCAL.md)를 따른다. 이 문서 아래 명령은 기존 Supabase 경로의 이력이며 M05에서 호출하거나 cron을 활성화하지 않는다. 새 DB dispatch만 업무0011로 기관 identity SHARE를 추가했고 core·120초 임대·상한·전송 사실은 재사용한다. 두 환경을 동시에 실행해도 된다는 승인이 아니며 M08 최종 동기화에서 단일 실행 주체를 정한다.
+
 T15 보완(2026-10-16): `20261015131000_t15_worker_lock_order.sql`에서 claim/recovery/finish/retry가 상담→작업 순서를 따르도록 변경했습니다. dispatch 직원→상담→작업, SENDING 커밋·임대/lockToken·재시도 상한·내부 HMAC/nonce는 유지합니다. 결과 저장과 최종확정 경합을 직렬화하며 확정 뒤 늦은 종결은 원본을 수정하지 않고 이후 조회를 STALE로 만듭니다. 확정만의 version 증가는 analysis_input_version을 유지합니다. T15 재실행 검사 수치는 [작업 기록](15_TASKS.md), [최종본 절차](22_FINAL_REPORTS_LOCAL.md)를 참고하세요.
 
 2026-10-15. 합성 자료와 mock 업무 흐름용입니다. 실제 분석·임상 승인·원격 배포 절차의 실행을 뜻하지 않습니다. 상세 정책은 P52~P54와 구조·API·보안 문서를 따릅니다.

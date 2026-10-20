@@ -1,15 +1,79 @@
 # 기술 아키텍처 기준
 
+## M06C 독립 복원 경계 · 2026-10-18
+
+소유 확인된 M06A 원본과 두 독립 복원 대상은 PG system identifier·S3·network·volume·private 신원을 공유하지 않는다. API/Worker를 중지한 일관성 구간의 DB/Auth/파일/키를 별도 민감 산출물로 복원했다. 앱 시작과 준비/복원을 분리하고 복원 API 허용과 Worker 명시 재개를 나눈다. 기존 production 업무/health 코드는 바꾸지 않았다. [절차·증거·M06 완료와 원격 잔여](36_RESTORE_LOCAL.md). 아래 M06A/B/C 미완료 설명은 당시 기록이다.
+
+## M06A Docker 실행 경계 · 2026-10-17
+
+[Docker 로컬 구성](34_DOCKER_LOCAL.md)은 같은 출처 Vue production+Node API와 별도 Worker 이미지를 실행한다. build에 기존 순수 SQL 모듈을 포함하되 runtime에는 bundle/필수 의존성만 둔다. `tools/container-local`의 Docker/fixture/인증서/DDL 준비는 production import 금지다. 기존 api-core의 플랫폼 중립과 업무 상태 머신은 바꾸지 않는다.
+
+호스트 bind 기본127.0.0.1을 유지하고 컨테이너에만 명시0.0.0.0을 사용한다. S3 internal HTTPS endpoint와 브라우저 publicEndpoint는 신뢰 서버 설정에서 각각 검증하고 서명 이전에 구분한다. DB는 verify-full과 전용 테스트 CA다. API는 별도 Worker 상태를 health에 추측해 넣지 않는다. M06B 전체 흐름·M06C 독립 복원·M07 실제 Railway는 미완료다. 아래 M05 이전의 Docker 미실행은 당시 기록이다.
+
+## M05 Node Worker 연결 · 2026-10-17
+
+새 환경은 같은 출처 웹/API와 별도 `apps/worker` 프로세스다. Worker는 제한 PostgreSQL 연결으로 기존 `runFootprintJob`/`runAiJob`과 순수 SQL store를 호출하며 HTTP 실행 경로·pg_cron/pg_net/Vault를 추가하지 않는다. 종류별 직렬 polling은 독립적으로 진행하며 공급자 호출은 DB 트랜잭션 밖이다. `.ts` exports는 production ESM 빌드에 포함한다. [주기·권한·종료·검증](33_NODE_WORKER_LOCAL.md).
+
+API는 요청/조회/수동 재시도와 명시적 mock 설정만 조립한다. 별도 Worker 생존·마지막 poll을 API가 추측하지 않으며 `/ready`의 businessReady=false는 유지한다. 현재 mock은 검증된 v1/v2 스냅샷만 사용하고 이미지 바이트를 읽지 않는다. 실제 공급자·Railway·전체 Docker/복원은 후속이다. 아래 이전 단계의 미연결 설명은 해당 시점 기록이다.
+
+## M04B Node Storage 조립 · 2026-10-17
+
+`apps/api`가 선택적 OUTFOOT_STORAGE_CONFIG를 읽어 정식 S3/registry 어댑터와 기존 media 서비스를 조립한다. core는 Web Request/AbortSignal·Uint8Array 포트만 사용하며 SDK/Node/DB 드라이버는 서버 경계에 있다. 제한 Node 수신과 S3 호출 동안 DB 잠금을 유지하지 않고, 별도 verifier pool의 증거를 이후 READY 트랜잭션에 연결한다. 최종 객체와 DB의 커밋은 별개다. [흐름·잠금·실패 복구·pool](32_NODE_MEDIA_LOCAL.md).
+
+Storage health는 등록 설정·제한 DB 역할·두 버킷 읽기 접근까지만 확인한다. readiness는 Worker 미연결로503/businessReady=false다. health-time 쓰기·DDL·bucket 생성·legacy fallback은 없다. 웹 CSP에는 신뢰 서버 설정의 S3 origin만 추가한다. 기존 Edge 진입점은 유지하며 아래 미연결 설명은 이전 단계 이력이다.
+
+## M04A 서버 전용 S3 경계 · 2026-10-17
+
+`packages/server-adapters/src/storage/s3.ts`만 SDK를 사용하고 기존 MediaObjectStorage/이미지 검증을 재사용한다. `tools/storage-local`이 별도 Docker 소유/대상·합성 fixture·Chrome harness를 관리하며 일반 어댑터에는 Docker 의존이 없다. core/웹의 SDK 및 production의 로컬 도구 import를 차단한다. `apps/api` 조립·Storage NOT_CONNECTED·businessReady=false는 유지한다. DB/Auth/pool·기존 Supabase 경로 변경 없음. 위치 registry와 안정 ref/schema/hash 연결은 M04B 설계만 작성했다. [구조·정확한 바이트·미연결 범위](31_S3_STORAGE_LOCAL.md).
+
+## M03D archive 경계 · 2026-10-17
+
+공용 계약·core 허용 DTO·기존 Node 관리자 조회만 확장했다. native 인증·세션/계정관리·D31 수집은 재사용한다. 별도 archive와 제한 수입 함수는 후속 migration0008/role0004이며 도구는 db/postgres/tools 전용이다. production에 파일 수입/PoC 경로를 넣지 않았다. [구조·전환 게이트](30_AUTH_ARCHIVE_LOCAL.md).
+
+## M03C 계정관리 조립 경계
+
+`api-core/modules/admin/transactionalAccounts.ts`는 기존 검증/잠금/정책과 런타임 중립 관리 포트를 사용한다. `server-adapters/src/auth/accounts.ts`가 공식 hashPassword를 잠금 밖에서 실행하고 같은 업무 postgres 연결의 제한 SQL 함수로 Auth/업무/감사를 원자 처리한다. `apps/api`가 이를 실제 Auth 구성 때만 주입한다. 기존 Supabase AccountStore는 공유 SQL helper 추출 외 동작을 유지한다. Auth pg/collector pool은 여전히 별개이며 SDK/Node/DB 모듈을 코어·웹에 넣지 않는다. [대응표·권한·검증](29_NODE_ACCOUNTS_LOCAL.md).
+
+## M03B Node 인증 연결 · 2026-10-17
+
+D33에 따라 `packages/server-adapters/src/auth`에 Better Auth1.7.10·pg Auth/collector pool을 두고 `apps/api/src/auth.ts`가 명시한 login/session/logout만 공개한다. `api-core`는 기존 StaffAuthenticator/StaffDirectory와 순수 현재 상태 검사를 재사용하며 SDK/Node를 포함하지 않는다. PoC·시험 헤더·가입/범용 관리자 경로는 production에 없다. 성공 감사는 DB session trigger, 제한 실패는 별도 collector다. 업무 API postgres pool과 Auth pg pool은 별도 트랜잭션이다. Node 웹은 같은 출처 쿠키를 사용하고 기존 Supabase 모드는 보존한다. Storage/Worker 미연결로 businessReady=false이며 Railway 배포를 뜻하지 않는다. [역할·pool·종료·검사](28_NODE_AUTH_LOCAL.md). 아래 M01~M03A 설명은 각 단계 당시 기록이다.
+
+## D32 전환 목표와 현재 구현
+
+2026-10-16: T16 로컬 완료 뒤 Railway 전환을 계획합니다. **기존 업무 실행은 Cloudflare 정적 설정·Supabase Edge/Auth/Storage/DB**이며 아래 구현 기록은 그 근거입니다. 목표는 Railway 웹(Vue 정적+Node API 같은 출처), 별도 상시 Worker, PostgreSQL, 비공개 S3 호환 Buckets입니다. 인증 구현은 Better Auth+DB 세션 후보를 M03에서 검증합니다. M01에서 업무 미연결 `apps/api` Node 진입점·production JS 빌드·HTTP/종료 검증만 추가했습니다. 이후 M02B에서 SQL/같은 출처 웹을 연결했고 Auth/파일/Worker는 미구현입니다.
+
+M03A는 `tools/auth-poc`의 별도 PG/Node/Vue 진입점에서 후보 인증만 검증합니다. 공용 코어·실제 API·웹·Supabase 진입점의 PoC/후보 import를 ESLint로 금지하고 기존 production 산출물에는 포함하지 않습니다. [스키마/역할/풀·실험 결과·미연결 범위](27_AUTH_POC_LOCAL.md). 실제 인증 도구/정책 채택은 O15/P29 결정 후입니다.
+
+`packages/api-core`의 Request/Response·업무 규칙·ports는 유지합니다. Node 전용 진입점은 `apps/api`/`apps/worker`, 공유하는 SQL/파일/인증 연결은 필요한 서버 어댑터에 두는 제안이며 웹에서 서버 모듈을 import하지 않습니다. 업무 DB 직접 브라우저 접근 금지, 현재 기관/직원/담당 권한 검사·불변 원본·동시성 조건을 유지합니다. M02A는 독립 PG17에 `db/postgres/migrations`와 원본 매핑·검증 도구를 추가했습니다. Node SQL 연결/정적 제공은 M02B 로컬 완료입니다([실행 구조](26_NODE_POSTGRES_LOCAL.md)).
+
+D25·D29의 배포 플랫폼 부분만 D32로 대체하며 D29의 mock 중간 검수 우선은 유효합니다. 기존 Cloudflare 배포·Supabase 원격 함수 import/호스팅 훅 검증은 새 배포의 필수 경로가 아닙니다. 대응하는 Node 빌드·동일 출처 보안·인증 감사·Worker·파일 검증으로 재배정합니다. 기존 경로를 유지하는 동안의 회귀 검사는 계속합니다.
+
+[목표 그림·실제 파일별 전환 영향](24_RAILWAY_TRANSITION.md#목표-구성과-필요한-경계), [작업 계획](plans/2026-10-16-railway-migration.md), [AWS 최소 준비/미정](24_RAILWAY_TRANSITION.md#aws는-운영-이후의-판단-대상)을 따릅니다. AWS 구현·배포는 범위 밖입니다.
+
+## M01 Node 실행 기반 · 2026-10-16
+
+M01 별도 실행 경로: `apps/api/src/index.ts`가 환경·시그널을 처리하고 `server.ts`가 Node HTTP를 Web 표준 Request/Response로 변환해 기존 코어를 호출합니다. 업무 서비스 주입은 없으며 공개 health도 업무 준비 상태를 보장하지 않습니다. Node 전용 코드/어댑터를 공용 패키지·웹으로 가져오는 경로를 ESLint로 차단합니다. Vite Node 빌드는 공용 `.ts` exports만 묶어 `apps/api/dist/index.js`를 생성하며 기존 웹 빌드·Deno 경로는 유지합니다. [실행 방법](../README.md#node-api-실행-m01)·[P71/검증](24_RAILWAY_TRANSITION.md#m01-node-진입점-구현검증--2026-10-16).
+
+## M02A DB 적용 기반 · 2026-10-16
+
+새 PG 인스턴스는 기존 Supabase와 컨테이너/볼륨/포트를 분리합니다. bootstrap/migrator/NOLOGIN owner와 API·Worker·Auth 권한을 분리하고 원본 SQL의 업무 구조·잠금/불변성은 유지합니다. Auth 감사·Storage·scheduler 의존은 후속으로 이관하며 가짜 schema를 만들지 않습니다. 새 추가 runtime 확장 없이 plpgsql 기본과 PG 내장 UUID/SHA만 사용합니다. M02A 종료 당시 M02 IN_PROGRESS였고 현재 M02B까지 DONE입니다. [실제 구현·검증·M02B 책임](25_POSTGRES_LOCAL.md).
+
+## M02B SQL·정적 제공
+
+`composition.ts`가 확인된 제한 pool과 기존 코어 서비스를 조립하고, `static.ts`가 Node용 Vue 산출물만 제공합니다. 직원/공개 질문지/파일/내부 실행 인증 경로는 열지 않습니다. `server-adapters/postgres/stores.ts`는 기존 SQL 파일을 재수출해 Node/Deno의 업무 의미를 하나로 유지합니다. 기존 경로는 아직 공통 SQL의 원본 위치입니다. SQL driver·서버 모듈의 웹/코어 import는 정적·동적 경계 검사로 막습니다.
+
+Node health의 DB 관측은 업무 readiness와 별도입니다. 무효/미확인 DB에는 서비스를 조립하지 않습니다. production은 실제 인증 없이 업무 성공을 만들지 않습니다. 역할/트랜잭션·보완 driver·정적 보안·남은 M03~M07 책임은 [실행 문서](26_NODE_POSTGRES_LOCAL.md)에 기록합니다. M01 아래 설명의 ‘서비스 미주입’은 당시 기록/현재 API 단독 모드 기준입니다.
+
 ## T16 현재 연결 · 2026-10-16
 
-T16 계약은 packages/contracts/adminRecords, 업무 검증/감사 투영은 api-core/modules/adminRecords, PostgreSQL 호출은 functions/api/adminRecordsDatabase로 나눕니다. D31의 공식 PostgreSQL 비밀번호 훅만 Auth 실행 경계에 추가하고 제한 NOLOGIN 역할이 소유합니다. 기존 Auth 직접 로그인과 성공 감사 조회를 유지하며 프록시·새 큐 서버를 추가하지 않았습니다. Cloudflare 정적 웹, api-core 런타임 중립 경계를 유지합니다. 로컬 검증 도구는 기존 설치 Auth 이미지의 임시 인스턴스만 쓰고 정리합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. 다음 작업은 대기하며 아래 과거 단계 기록은 당시 근거로 보존합니다.
+T16 계약은 packages/contracts/adminRecords, 업무 검증/감사 투영은 api-core/modules/adminRecords, PostgreSQL 호출은 functions/api/adminRecordsDatabase로 나눕니다. D31의 공식 PostgreSQL 비밀번호 훅만 Auth 실행 경계에 추가하고 제한 NOLOGIN 역할이 소유합니다. 기존 Auth 직접 로그인과 성공 감사 조회를 유지하며 프록시·새 큐 서버를 추가하지 않았습니다. Cloudflare 정적 웹, api-core 런타임 중립 경계를 유지합니다. 로컬 검증 도구는 기존 설치 Auth 이미지의 임시 인스턴스만 쓰고 정리합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. T16 종료 당시 다음 작업을 대기했으며, 현재 전환 M02 완료 뒤 M03은 대기합니다. 아래 과거 단계 기록은 당시 근거로 보존합니다.
 
 
 T15(2026-10-16): `contracts/finalReports` → 런타임 중립 `api-core/modules/finalReports` → Edge `finalReportDatabase`로 분리했습니다. 확정은 현재 권한·전체 입력 재계산·불변 개정·상태/version·감사·재전송 응답을 단일 DB 트랜잭션에서 처리하고 외부 호출을 하지 않습니다. 직원→기관/환자→상담, worker 상담→작업 순서와 분석 입력 개정 분리는 [상세 절차](22_FINAL_REPORTS_LOCAL.md)를 따릅니다. Cloudflare 정적 웹/Supabase 구조와 기존 내부 인증·임대 경계를 유지합니다.
 
-2026-10-02 사용자 결정 D25·D26으로 MVP 구성을 바꿨습니다. 2026-09-22의 Cloudflare Workers API·D1·R2 구성(D19 일부·D22·P10)은 아래 [이전 구성](#이전-구성-2026-09-22)에 기록으로 남깁니다. 라이브러리 버전은 호환성·라이선스를 확인해 루트 lockfile로 고정하고, PrimeVue·테마 버전은 [디자인 문서](07_DESIGN_SYSTEM.md)에 기록합니다. AWS 이전 경계는 [플랫폼 이전 문서](19_PLATFORM_MIGRATION.md)를 따릅니다. 2026-10-06 D29로 운영도 이 구성으로 하며 AWS 이전 계획·일정은 없습니다. 이전 문서는 런타임 중립 경계·플랫폼 의존 기록의 참고 자료이고, AWS 전용 구현·추가 이전 준비는 하지 않습니다.
+2026-10-02 사용자 결정 D25·D26으로 MVP 구성을 바꿨습니다. 2026-09-22의 Cloudflare Workers API·D1·R2 구성(D19 일부·D22·P10)은 아래 [이전 구성](#이전-구성-2026-09-22)에 기록으로 남깁니다. 라이브러리 버전은 호환성·라이선스를 확인해 루트 lockfile로 고정하고, PrimeVue·테마 버전은 [디자인 문서](07_DESIGN_SYSTEM.md)에 기록합니다. AWS 이전 경계는 [플랫폼 이전 문서](19_PLATFORM_MIGRATION.md)를 따릅니다. 2026-10-06 D29 당시 운영도 이 구성을 유지하고 AWS 구축은 하지 않기로 했습니다. 2026-10-16 D32가 플랫폼 방향을 Railway로 대체했으며 현재 전환 기준은 위 절을 따릅니다. 기존 런타임 중립 경계·플랫폼 의존 기록을 보존합니다.
 
-## MVP 구성 (2026-10-02~)
+## 현재 구현 구성 (D25·D29 당시 선택, 목표는 D32)
 
 | 영역 | 선택 | 상태 | 이유 |
 | --- | --- | --- | --- |
@@ -46,6 +110,7 @@ flowchart LR
 
 | 위치 | 담는 것 | 의존 가능 | 의존 금지 |
 | --- | --- | --- | --- |
+| `apps/api` | M01 Node HTTP 진입점·환경/로그/시그널·빌드, 업무 어댑터 미연결 | `@outfoot/api-core`, 계약, Node 내장 API, `@hono/node-server` | 업무 라우팅/규칙 복사, 웹에서 import, Supabase proxy/fallback, 임시 인증 |
 | `apps/web` | 화면·라우터·스토어, `services/`(설정·HTTP·기능별 서비스) | `@outfoot/contracts`, Vue·PrimeVue, Supabase SDK(`services/` 안에서만, T03) | `@outfoot/api-core`, 함수 코드(패키지명·상대경로, 정적·재수출·일반 문자열·표현식 없는 템플릿 동적 import), 서버 비밀값 |
 | `packages/contracts` | Zod 계약·enum, 응답 형식 | `zod` | 플랫폼 SDK |
 | `packages/api-core` | 라우팅(경로별 접근 방식), 설정 검증, 업무 규칙(상태 전이·입력 검증·확정 조건, 직원 인증 판단), 플랫폼 경계 타입(`ports.ts`) | `@outfoot/contracts`, `zod`, `jose`(T03, Web Crypto·fetch만 쓰는 런타임 중립 JWT 라이브러리), 웹 표준 API | Supabase SDK, Node 내장 모듈(접두사 유무 무관), `npm:`·`jsr:`·URL import, 실행환경 진입점(`supabase/functions`) 상대경로 import, 동적 import, `Deno`·`process`·`EdgeRuntime`·`Bun`·`Buffer`·`require`·`__dirname` 등 플랫폼·Node 전용 전역과 `globalThis`·`self`·`window`·`global` 경유 접근 (ESLint로 차단, 재수출 포함, `scripts/eslint-boundaries.test.mjs`로 허용·차단 사례 확인). 전역 객체 접근은 로컬 규칙 `outfoot/no-platform-global-access`가 확인합니다: 타입 단언을 두 겹까지 벗긴 식별자의 실제 값 참조를 파서의 참조 해석(`reference.resolved`)으로 확인해, 코드 안의 값 선언(지역 매개변수·변수·import·바깥 함수 값)으로 해석되지 않는 실제 전역일 때만 점 표기의 속성 이름과 대괄호 안 문자열 리터럴을 검사합니다. 매개변수 기본값은 함수 본문의 같은 이름 선언을 가리키지 않으므로 전역으로 검사하고, `type`·`interface` 같은 타입 전용 선언은 런타임 전역을 가리지 않습니다. 같은 이름의 지역 객체(예: 매개변수 `window`)와 일반 객체의 `process` 같은 속성은 허용합니다. 린트는 흔한 유입 경로를 막는 장치이며 별칭 변수, 계산된 속성명(`globalThis[name]`, 대괄호 안 템플릿 문자열 포함), 세 겹 이상 단언, 웹의 문자열 조합·표현식이 든 동적 import 경로까지 증명하지 않음 |
@@ -54,6 +119,7 @@ flowchart LR
 
 - 함수는 `deno.json` import map으로 `@outfoot/api-core`·`@outfoot/contracts`를 상대 경로로 읽고 `zod`(`npm:zod@4.6.5`), `jose`(`npm:jose@6.2.12`), `postgres`(`npm:postgres@3.4.9`)를 고정합니다. 루트 lockfile의 해석 버전과 같게 맞춥니다. Deno lockfile은 끕니다(루트 npm lockfile 하나 원칙, Edge Runtime의 Deno 버전 차이).
 - 공용 코드는 `zod`와 웹 표준 API만 씁니다. Node 전용·Deno 전용 패키지를 공용 코드에 넣지 않습니다. 새 의존성을 공용 코드에 넣을 때는 Node(Vitest)와 Deno(`npm run functions:check`) 양쪽에서 확인합니다.
+- M01 경계 확장: `apps/api`·`@outfoot/api`·`@hono/node-server`는 코어/계약·웹 services 포함 화면에서 정적 import·재수출·동적 import로 가져오지 못합니다. 기존 전역/동적 경로 분석의 한계는 유지합니다.
 - `supabase/functions` 밖 파일 import는 2026-10-02 로컬 Supabase(OrbStack)에서 `npm run functions:serve`로 실제 Edge Runtime 실행을 확인했습니다(AT-40 로컬). CLI는 함수의 import를 따라가 실제로 쓰는 `packages/api-core/src`의 4개 파일과 `packages/contracts/src/index.ts`만 컨테이너의 같은 경로에 연결했고, 실행 로그는 `supabase-edge-runtime-1.77.1 (compatible with Deno v2.1.4)`였습니다. 그 전에는 Deno 타입 검사·실행(2.9.6, 이후 2.1.4)으로만 확인했습니다. 고정된 Supabase CLI 2.119.0은 Edge Runtime `v1.77.1`(소스 기준 Deno 2.1.4)을 쓰므로 `npm run functions:check`도 Deno 2.1.4로 검사합니다. CLI를 올리면 Edge Runtime의 Deno 버전을 확인해 함께 맞춥니다. 원격 번들·배포(`functions deploy`)는 T18에서 따로 확인합니다. `_shared` 복사 구조는 쓰지 않습니다.
 - 함수 앞 게이트웨이의 CORS(2026-10-02 재측정·문서 정정). 환경마다 근거가 다르므로 나눠 기록합니다.
   - 로컬 Supabase CLI(Kong): CLI가 만든 설정의 `functions-v1` 경로에 `cors` 플러그인이 기본값으로 붙어, 함수가 정한 `Access-Control-Allow-Origin`을 `*`로 덮고 OPTIONS 사전 요청을 함수에 넘기지 않고 200으로 답합니다(실행 확인).

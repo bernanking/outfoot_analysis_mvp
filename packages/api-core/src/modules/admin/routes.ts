@@ -27,40 +27,40 @@ export const adminUserRoutes: readonly ApiRoute[] = [
   },
   {
     name: "admin.users.create", method: "POST", path: "/admin/users", access: "staff", roles: adminOnly,
-    handle: async ({ principal, services, readJson, requestId }) => {
+    handle: async ({ principal, services, readJson, requestId, idempotencyKey }) => {
       const admin = accountAdmin(services);
-      return { status: 201, body: { data: await admin.create(principal, await readJson(), requestId) } };
+      return { status: 201, body: { data: await admin.create(principal, await readJson(), requestId, idempotencyKey) } };
     },
   },
   {
     name: "admin.users.update", method: "PATCH", path: "/admin/users/:userId", access: "staff", roles: adminOnly,
-    handle: async ({ principal, services, params, readJson, requestId }) => {
+    handle: async ({ principal, services, params, readJson, requestId, idempotencyKey }) => {
       const admin = accountAdmin(services);
       const userId = userIdParam(params);
-      const { logDetail, ...data } = await admin.update(principal, userId, await readJson(), requestId);
+      const { logDetail, ...data } = await admin.update(principal, userId, await readJson(), requestId, idempotencyKey);
       return { status: 200, body: { data }, logDetail };
     },
   },
   {
     name: "admin.users.password-reset", method: "POST", path: "/admin/users/:userId/password-reset", access: "staff", roles: adminOnly,
-    handle: async ({ principal, services, params, readJson, requestId }) => {
+    handle: async ({ principal, services, params, readJson, requestId, idempotencyKey }) => {
       const admin = accountAdmin(services);
       const userId = userIdParam(params);
-      return { status: 200, body: { data: await admin.resetPassword(principal, userId, await readJson(), requestId) } };
+      return { status: 200, body: { data: await admin.resetPassword(principal, userId, await readJson(), requestId, idempotencyKey) } };
     },
   },
   {
     name: "admin.users.provisioning.complete", method: "POST", path: "/admin/users/:userId/provisioning", access: "staff", roles: adminOnly,
-    handle: async ({ principal, services, params, requestId }) => {
+    handle: async ({ principal, services, params, requestId, idempotencyKey }) => {
       const admin = accountAdmin(services);
-      return { status: 200, body: { data: await admin.completeProvisioning(principal, userIdParam(params), requestId) } };
+      return { status: 200, body: { data: await admin.completeProvisioning(principal, userIdParam(params), requestId, idempotencyKey) } };
     },
   },
   {
     name: "admin.users.provisioning.cancel", method: "DELETE", path: "/admin/users/:userId/provisioning", access: "staff", roles: adminOnly,
-    handle: async ({ principal, services, params, requestId }) => {
+    handle: async ({ principal, services, params, requestId, idempotencyKey }) => {
       const admin = accountAdmin(services);
-      return { status: 200, body: { data: await admin.cancelProvisioning(principal, userIdParam(params), requestId) } };
+      return { status: 200, body: { data: await admin.cancelProvisioning(principal, userIdParam(params), requestId, idempotencyKey) } };
     },
   },
 ];

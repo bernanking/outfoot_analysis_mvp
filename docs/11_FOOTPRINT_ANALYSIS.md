@@ -1,5 +1,9 @@
 # 발도장 분석 기술검증 계획
 
+M05 연결(2026-10-17): 별도 Node Worker가 기존 발도장 core/SQL을 주기 실행한다. 실제 업로드 v2와 합성 legacy v1의 mock 요청·결과를 검증하며 물리 위치만 바꿔도 기존 hash/CURRENT는 유지한다. 품질/방문 등 실제 입력 변화는 STALE이다. mock은 이미지 바이트를 읽거나 측정값을 산출하지 않으며 Worker에 S3 권한을 주지 않는다. [실제 OS 중단·주기·호출 수·제한](33_NODE_WORKER_LOCAL.md). 아래 M04B의 Worker 미연결 설명은 당시 기록이다.
+
+M04B 연결(2026-10-17): 기존 `footprint-input-v1`/SUPABASE_STORAGE 참조의 스냅샷과 정규화·hash는 유지한다. 신규 Node 파일은 `media-ref-v2` 논리 참조를 포함한 `footprint-input-v2`이며 실제 저장 위치는 registry resolver로 해석한다. 동일 내용의 물리 위치 변경은 hash/CURRENT에 영향을 주지 않고 품질·슬롯·내용 변경은 기존 STALE 판단에 반영된다. [실제 DB/S3 호환성 검사](32_NODE_MEDIA_LOCAL.md)는 합성 과거 이력이며 Worker 실행·공급자 분석 검증이 아니다. M05에서 두 버전의 작업 실행/결과 저장 경계를 연결한다.
+
 T15 연결(2026-10-16): 선택 발도장 종결 작업·입력 해시·좌우·품질/슬롯·출처는 AI 전체 입력과 불변 최종 근거에 유지됩니다. 같은 상담 version의 새 종결도 기존 AI/최종본을 STALE로 만들 수 있습니다. worker 결과 저장과 확정은 상담→작업 잠금으로 직렬화하며 늦은 종결은 확정 원본을 수정하지 않습니다. MOCK 표시는 고객 안내 인쇄 DTO까지 전달합니다. 실제 측정·임상 기준·시술자 보완 저장은 이번 범위가 아닙니다. [최종본 연결](22_FINAL_REPORTS_LOCAL.md).
 
 ## 현재 결정

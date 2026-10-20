@@ -41,7 +41,7 @@ export interface MediaTransaction {
   lockMedia(organizationId: string, consultationId: string, id: string): Promise<MediaRecord | null>;
   insertMedia(input: Omit<MediaRecord, "createdAt" | "expiresAt" | "expired" | "quotaActive" | "completedAt" | "width" | "height" | "state" | "version" | "uploadedByName" | "assessment" | "submissionId">): Promise<MediaRecord>;
   /** 현재 PENDING만 READY로 변경. completedAt은 DB now. 이전 객체는 수정하지 않음. */
-  completeMedia(id: string, dimensions: { width: number; height: number }): Promise<MediaRecord>;
+  completeMedia(id: string, dimensions: { width: number; height: number; storageReceipt?: string }): Promise<MediaRecord>;
   /** READY 교체/삭제 또는 PENDING 취소. 객체 물리 삭제 없음. */
   setMediaState(id: string, state: "REMOVED" | "REPLACED"): Promise<MediaRecord>;
   insertMediaAssessment(input: { mediaId: string; organizationId: string; consultationId: string; quality: FootprintQuality; reason: string | null; version: number; recordedBy: string }): Promise<MediaRecord>;
@@ -57,16 +57,18 @@ export interface MediaStore {
   findLinkByTokenHash(tokenHash: string): Promise<PublicQuestionnaireLink | null>;
   transaction<T>(work: (tx: MediaTransaction) => Promise<T>): Promise<T>;
 }
-export interface MediaUploadGrant { url: string; expiresAt: string }
+export interface MediaUploadGrant { url: string; expiresAt: string; transport?: "NODE_JSON" }
 export interface MediaObjectStorage {
-  /** quarantine에만 upsert=false 업로드. 파일 허용 MIME·크기는 bucket 설정에서도 제한. */
+  /** 격리 업로드만 허용. Supabase는 bucket 상한, Node는 NODE_JSON 수신 상한을 적용한다. 서명 PUT 자체가 최대 크기를 강제한다고 가정하지 않는다. */
   createUploadUrl(ref: StoredObjectRef): Promise<MediaUploadGrant>;
+  /** Only a bounded server ingress may supply bytes; never a client-selected storage location. */
+  stageBytes?(input: { signal?: AbortSignal; quarantine: StoredObjectRef; bytes: Uint8Array; size: number; mime: MediaMime; sha256: string }): Promise<void>;
   /**
    * 크기 상한을 스트림 읽기 중 적용하고 실제 구조·크기·MIME·sha256 검증 후 immutable final 경로로 promote.
    * 이미 final이 있으면 동일 내용임을 검증해 복사/DB 사이 실패의 같은 요청 재시도를 허용합니다.
    * final 객체를 덮어쓰거나 오류 때 삭제하지 않습니다. 반환 dimension은 실제 parser 결과.
    */
-  inspectAndPromote(input: { quarantine: StoredObjectRef; object: StoredObjectRef; size: number; mime: MediaMime; sha256: string }): Promise<{ width: number; height: number }>;
+  inspectAndPromote(input: { quarantine: StoredObjectRef; object: StoredObjectRef; size: number; mime: MediaMime; sha256: string }): Promise<{ width: number; height: number; storageReceipt?: string }>;
   createReadUrl(ref: StoredObjectRef, expiresInSeconds: number): Promise<{ url: string; expiresAt: string }>;
 }
 /** 보관소 장애와 사용자 파일 검증 실패를 분리하고 공급자 응답·경로를 오류에 싣지 않습니다. */

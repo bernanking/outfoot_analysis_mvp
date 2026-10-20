@@ -51,11 +51,11 @@ export interface AccountAdminDeps {
 
 export interface AccountAdmin {
   list(principal: StaffPrincipal): Promise<AdminUserListResponse>;
-  create(principal: StaffPrincipal, body: unknown, requestId: string): Promise<AdminUserCredentialResponse>;
-  update(principal: StaffPrincipal, userId: string, body: unknown, requestId: string): Promise<AdminUserMutationResponse & { logDetail?: string }>;
-  resetPassword(principal: StaffPrincipal, userId: string, body: unknown, requestId: string): Promise<AdminUserCredentialResponse>;
-  completeProvisioning(principal: StaffPrincipal, userId: string, requestId: string): Promise<AdminUserCredentialResponse>;
-  cancelProvisioning(principal: StaffPrincipal, userId: string, requestId: string): Promise<AdminProvisioningCancelResponse>;
+  create(principal: StaffPrincipal, body: unknown, requestId: string, idempotencyKey?: string): Promise<AdminUserCredentialResponse>;
+  update(principal: StaffPrincipal, userId: string, body: unknown, requestId: string, idempotencyKey?: string): Promise<AdminUserMutationResponse & { logDetail?: string }>;
+  resetPassword(principal: StaffPrincipal, userId: string, body: unknown, requestId: string, idempotencyKey?: string): Promise<AdminUserCredentialResponse>;
+  completeProvisioning(principal: StaffPrincipal, userId: string, requestId: string, idempotencyKey?: string): Promise<AdminUserCredentialResponse>;
+  cancelProvisioning(principal: StaffPrincipal, userId: string, requestId: string, idempotencyKey?: string): Promise<AdminProvisioningCancelResponse>;
 }
 
 const fieldMessages: Record<string, string> = {
@@ -67,7 +67,7 @@ const fieldMessages: Record<string, string> = {
 };
 
 /** 본문 검사. 항목별 안내만 돌려주고 입력값 원문은 담지 않습니다. 정의하지 않은 항목(기관 ID 등)은 받지 않습니다. */
-function parseBody<T extends z.ZodType>(schema: T, body: unknown): z.output<T> {
+export function parseAccountBody<T extends z.ZodType>(schema: T, body: unknown): z.output<T> {
   const parsed = schema.safeParse(body);
   if (parsed.success) return parsed.data;
   const fieldErrors: Record<string, string> = {};
@@ -109,16 +109,7 @@ function ownedByReservation(user: AuthAdminUser, target: AccountRecord, email: s
   return user.id === target.authUserId && user.email?.toLowerCase() === email && user.appMetadata[authAppMetadataKey] === target.id;
 }
 
-export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
-  const generatePassword = deps.generatePassword ?? generateTemporaryPassword;
-  const newAuthUserId = deps.newAuthUserId ?? (() => crypto.randomUUID());
-  const emailFor = (loginId: string) => loginIdToAuthEmail(loginId, deps.authEmailDomain);
-  const audit = (principal: StaffPrincipal, requestId: string, entry: Pick<AuditEntry, "action" | "entityId" | "metadata">): AuditEntry => ({
-    organizationId: principal.organizationId, actorUserId: principal.appUserId, entityType: "APP_USER", requestId, ...entry,
-  });
-
-  /** 트랜잭션 안의 권한 재확인. 요청자·대상 행을 잠근 뒤 요청자가 같은 기관의 사용 중 관리자이고 기관이 사용 중인지 봅니다. */
-  async function lockForAdmin(tx: AccountTransaction, principal: StaffPrincipal, targetId: string | null) {
+export async function lockForAccountAdmin(tx: AccountTransaction, principal: StaffPrincipal, targetId: string | null) {
     const ids = targetId === null ? [principal.appUserId] : [principal.appUserId, targetId];
     const rows = await tx.lockAccounts(principal.organizationId, ids);
     const actor = rows.find((row) => row.id === principal.appUserId);
@@ -128,6 +119,17 @@ export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
     const target = targetId === null ? null : rows.find((row) => row.id === targetId) ?? null;
     return { target };
   }
+
+
+export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
+  const generatePassword = deps.generatePassword ?? generateTemporaryPassword;
+  const newAuthUserId = deps.newAuthUserId ?? (() => crypto.randomUUID());
+  const emailFor = (loginId: string) => loginIdToAuthEmail(loginId, deps.authEmailDomain);
+  const audit = (principal: StaffPrincipal, requestId: string, entry: Pick<AuditEntry, "action" | "entityId" | "metadata">): AuditEntry => ({
+    organizationId: principal.organizationId, actorUserId: principal.appUserId, entityType: "APP_USER", requestId, ...entry,
+  });
+
+  /** 트랜잭션 안의 권한 재확인. 요청자·대상 행을 잠근 뒤 요청자가 같은 기관의 사용 중 관리자이고 기관이 사용 중인지 봅니다. */
 
   /**
    * 인증 서버 로그인 차단을 업무 DB 현재 상태에 맞춥니다. 행을 잠근 채 현재 상태를 읽어 반영하므로 사용 중지·다시 사용이 엇갈려도
@@ -160,7 +162,7 @@ export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
     let authAttempted = false;
     try {
       const outcome = await deps.store.transaction(async (tx) => {
-        const { target } = await lockForAdmin(tx, principal, userId);
+        const { target } = await lockForAccountAdmin(tx, principal, userId);
         if (!target) throw mode === "create" ? invalidState("provision:reservation_gone") : notFound();
         if (target.status !== "PENDING" || target.authUserId === null) throw invalidState("provision:not_pending");
         const email = emailFor(target.loginId);
@@ -207,10 +209,10 @@ export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
     },
 
     async create(principal, body, requestId) {
-      const input = parseBody(adminUserCreateRequestSchema, body);
+      const input = parseAccountBody(adminUserCreateRequestSchema, body);
       emailFor(input.loginId);
       const reservation = await deps.store.transaction(async (tx) => {
-        await lockForAdmin(tx, principal, null);
+        await lockForAccountAdmin(tx, principal, null);
         const inserted = await tx.insertPending({
           organizationId: principal.organizationId, authUserId: newAuthUserId(), loginId: input.loginId, displayName: input.displayName, role: input.role,
         });
@@ -225,10 +227,10 @@ export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
     },
 
     async update(principal, userId, body, requestId) {
-      const input = parseBody(adminUserUpdateRequestSchema, body);
+      const input = parseAccountBody(adminUserUpdateRequestSchema, body);
       if (userId === principal.appUserId) throw new RouteError(409, "SELF_CHANGE_NOT_ALLOWED");
       const outcome = await deps.store.transaction(async (tx) => {
-        const { target } = await lockForAdmin(tx, principal, userId);
+        const { target } = await lockForAccountAdmin(tx, principal, userId);
         if (!target) throw notFound();
         if (target.status === "PENDING") throw invalidState("update:pending");
         if (input.status !== undefined) {
@@ -256,12 +258,12 @@ export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
     },
 
     async resetPassword(principal, userId, body, requestId) {
-      const input = parseBody(adminPasswordResetRequestSchema, body);
+      const input = parseAccountBody(adminPasswordResetRequestSchema, body);
       if (userId === principal.appUserId) throw new RouteError(409, "SELF_CHANGE_NOT_ALLOWED");
       let authAttempted = false;
       try {
         return await deps.store.transaction(async (tx) => {
-          const { target } = await lockForAdmin(tx, principal, userId);
+          const { target } = await lockForAccountAdmin(tx, principal, userId);
           if (!target) throw notFound();
           if (target.status === "PENDING" || target.authUserId === null) throw invalidState("reset:not_provisioned");
           if (target.version !== input.version) throw versionConflict();
@@ -286,7 +288,7 @@ export function createAccountAdmin(deps: AccountAdminDeps): AccountAdmin {
       let authAttempted = false;
       try {
         await deps.store.transaction(async (tx) => {
-          const { target } = await lockForAdmin(tx, principal, userId);
+          const { target } = await lockForAccountAdmin(tx, principal, userId);
           if (!target) throw notFound();
           if (target.status !== "PENDING" || target.authUserId === null) throw invalidState("cancel:not_pending");
           authAttempted = true;

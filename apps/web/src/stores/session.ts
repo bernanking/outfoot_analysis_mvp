@@ -1,3 +1,4 @@
+import {clearAccountRequests} from '../services/adminUsers';
 import { useAdminDeleteRequestsStore } from "./adminDeleteRequests";
 import { useFinalReportRequestsStore } from "./finalReportRequests";
 import { useAiRequestsStore } from "./aiRequests";
@@ -94,6 +95,7 @@ export const useSessionStore = defineStore("session", () => {
     endedAs.set(generation, endedReason);
     if (endedAs.size > 20) endedAs.delete(endedAs.keys().next().value!);
     generation += 1;
+    clearAccountRequests();
   }
   const staleLogin = (gen: number): { ok: false; reason: LoginFailure } => ({ ok: false, reason: endedAs.get(gen) ?? "SUPERSEDED" });
 
@@ -336,7 +338,7 @@ export const useSessionStore = defineStore("session", () => {
       if (!stored) end("EXPIRED");
       return;
     }
-    const used = sessionRefFromAccessToken(usedAccessToken);
+    const used = session.transport === "cookie" ? (usedAccessToken === `cookie:${session.authUserId}:${session.sessionId}` ? session : null) : sessionRefFromAccessToken(usedAccessToken);
     if (!sameSession(used, session) || !sameSession(stored, session)) return;
     end(code === "ACCOUNT_DISABLED" ? "DISABLED" : "EXPIRED");
     void service.signOut({ only: session });

@@ -1,12 +1,91 @@
 # 보안과 운영 기준
 
+## M06C 백업/실행 안전 경계 · 2026-10-18
+
+소유 합성 자료만 백업하고 0700 디렉터리/0600·소유 UID·O_NOFOLLOW·상대 경로·서명 manifest/SHA-256로 대상과 산출물을 대조한다. dump의 Auth 해시/세션과 별도 합성 키도 민감 자료다. schema/owner/ACL·제한 역할을 재현하고 원본 접속 신원을 복제하지 않는다. 복원 대상 세션 폐기/새 로그인과 Worker 차단·명시 재개는 이번 검증 절차이며 운영 정책이 아니다. 서비스명 없는 Compose 시작도 Worker 차단을 적용한다.
+
+원본/두 복원 대상 자료·객체·실패 주입0과 각5서비스 exit0, 민감 백업/일회 키 정리를 확인했다. 재개 설정·각6볼륨은 보존한다. 이번 npm high4/moderate1, Docker Scout 부재로 OS 스캔 미실행이며 범위 밖 업그레이드는 하지 않았다. 원격/운영 백업·at-rest·리전/O16, 실제 session 전환·원격 보안 조치는 M07/M08 게이트다. [재현·정리·공식 출처·한계](36_RESTORE_LOCAL.md). 아래 과거 기록은 당시 증거다.
+
+## M06B 로컬 검증 경계 · 2026-10-18
+
+[전체 증거·중단/네트워크 주입·보안·정리](35_CONTAINER_E2E_LOCAL.md)를 따른다. 실제 제한 API/Worker 계정, 현재 기관/직원/담당, 실패 감사 행위자 미확인, 불변 원본과 로그/이미지 경계를 컨테이너에서 재검사했다. 계측 Worker·TLS COMMIT 프록시는 일회 검증 이미지/별도 프로세스이며 production 옵션/공개 경로가 아니다. 원문 SQL/프레임/비밀값은 기록하지 않는다. 합성 자료·계측 자원은 정리하고 기존 설정/볼륨을 보존했다.
+
+이번 온라인 npm audit high4/moderate1은 이전과 별도 조회이며 해당5패키지의 API runtime 미포함도 재확인했다. build 도구의 모든 도달 경로/OS CVE 스캔은 완료하지 않았다. Docker Scout 미설치·Node10월21일 예정 보안 릴리스는 M07 전 검사/조치/회귀 조건이다.30분/낮은 합성 부하·같은 볼륨 재시작은 운영 안정성/SLA·M06C 독립 복원 증거가 아니다.
+
+## M06A 로컬 컨테이너 보안 경계
+
+[구성·검증·보안 공지·정리](34_DOCKER_LOCAL.md)를 따른다. 새 전용 Compose target은 manifest/ID/image/volume/network/system identifier를 대조하며 기존 DB/S3를 재사용하지 않는다. API/Worker는 UID1000/read-only/capability 제거,0600 동일 UID secret volume, 명시적 별도 준비 절차를 사용한다. PG TLS verify-full·S3 전용 CA·브라우저 테스트 leaf SPKI 예외를 구분하고 전역 TLS 검증을 끄지 않는다. 시스템 신뢰 저장소는 변경하지 않는다.
+
+이미지/npm 보안 검사는 별도다. 기존 npm high4/moderate1의5건은 build 의존이며 해당 패키지는 runtime에서 제외했다. Node 기반은24.22.0으로 고정했으나10월21일 예정 보안 릴리스와 OS 전체 CVE 스캔은 M07 전 확인/조치 조건이다. process liveness200은 업무 준비/Worker 생존/임상 승인이 아니다. 기존 민감 로그 금지·기발급 URL TTL·O07/O13/O16은 유지한다. S3 exit0/같은볼륨재시작은 M06C 독립 복원을 대신하지 않는다.
+
+## M05 로컬 Worker 권한·종료 · 2026-10-17
+
+[Worker 절차](33_NODE_WORKER_LOCAL.md)는 소유 확인된 새 PG/S3만 사용하며 기존 Supabase DB/cron을 호출하지 않는다. 별도 Worker LOGIN→NOLOGIN 최소 역할, 대상/스키마/권한 검사,0600 private 재개 설정과 로그 허용 필드를 적용한다. Worker는 사용자/합성 승인/registry 증거를 생성하거나 Auth/API/owner 역할로 전환할 수 없다. 현재 mock은 이미지 바이트를 읽지 않으므로 저장소 자격증명이 없다.
+
+SIGINT/SIGTERM은 신규 선점을 멈추고10초 drain·pool2초 정리한다. deadline 초과는 실패 종료이며 전송 사실/임대를 되돌리지 않는다. 운영 TLS·장시간/복수 프로세스 부하·복원·Railway 종료 관측은 M06/M07이다. 같은 DB fencing은 다른 복제 DB나 외부 중복 과금을 막는 보장이 아니다. 기존 cron 활성 상태는 이번에 미확인이고 키/nonce/Vault와 소스는 보존한다.
+
+## M04B 로컬 파일 전환 보안·운영 · 2026-10-17
+
+[검증과 재현](32_NODE_MEDIA_LOCAL.md)은 소유 확인된 별도 PG/S3만 사용한다. API와 검증 DB 연결을 분리하고 RLS/GRANT/immutable/definer 경계를 적용한다. 업무 업로드에 직접 presigned PUT을 발급하지 않고 Node14MiB wire/10MiB 바이트 제한을 적용한다. 논리제거·계정 중지는 이미 발급된 signed GET 즉시 회수가 아니며 최대60초 잔여가 가능하다.
+
+Storage 설정은0600 private 파일에만 두고 웹/로그에 노출하지 않는다. CSP는 설정된 정확한 S3 origin, CORS는 허용 웹 origin GET만 운영자가 설정한다. health는 쓰기/내구성을 증명하지 않는다. 버퍼는 제한되지만 다중 프로세스/장시간 메모리·부하, HTTPS/프록시, 독립 DB/파일/키 복원은 M06/M07 게이트다. O16의 at-rest·리전·백업 승인이나 WORM 보장이 아니다. 이번 npm audit high4/moderate1 기존5건은 별도 관리하며 자동 업그레이드하지 않았다.
+
+## M04A 로컬 저장소 보안 범위
+
+별도 SeaweedFS4.48의 container/image/volume/token/실제 loopback 포트/config hash·소유 파일을 대조한 뒤에만 fixture를 쓴다. bootstrap/app 자격증명은 private0600/Git 제외이며 기존 .env·Supabase 키를 사용하지 않는다. 명시 SDK endpoint, 추가 retry/redirect 금지, bounded stream·timeout/close·고정 오류 분류를 적용했다. Docker 원문 요청 로그를 보관하지 않으며 manifest HMAC·개별 key 확인 후 자기 객체만 정리한다. [권한·서명·복구·검증 근거](31_S3_STORAGE_LOCAL.md).
+
+앱 키의 bucket read/write는 기관 권한이 아니다. 서명 URL은 제한된 bearer 권한이고 CORS는 브라우저 응답/전송 제약이며 인증/비브라우저 차단을 대신하지 않는다. app/관리자 자격증명 일반 쓰기까지 막는 WORM은 구현하지 않았다. 서명 PUT은 과대 격리 객체를 허용하며 완료 검사에서만10MiB 차단한다. production 연결 전 M04B/M07의 ingress/자원/정리, D30/삭제/공개 링크 경계가 필요하다. O16 at-rest/리전/독립 백업·실제 Railway 조건부 지원은 미정/미검증 그대로다.
+
+## M03D 합성 수입과 운영 게이트 · 2026-10-17
+
+수입은 소유 확인된 전용 PG·도구 내부 합성 입력·승인 내용 해시·제한 역할로만 실행한다. API/Auth/관리자 HTTP는 수입·승인/변조를 못 한다. 원시 로그·식별 아이디·IP/UA·비밀값은 제외한다. 이번 archive는 전체 원본 사본/실자료 이전/보안 보장이 아니다. D34에 따라 운영 설정·실제 inventory/A·B·전환/복귀 승인과 O13/O07을 별도로 유지한다. [권한·복구·누락/제외·정리](30_AUTH_ARCHIVE_LOCAL.md).
+
+## M03C 계정관리·감사 최소 권한
+
+관리자는 API를 통해서만 계정을 변경하며 SDK의 공개 관리 기능은 열지 않는다. 제한 SECURITY DEFINER 함수는 현재 관리자/기관/대상과 소유를 검사하고 outfoot_owner·pg_catalog search_path·PUBLIC EXECUTE 회수를 적용한다. API는 Auth 해시/세션/수집 원본에 직접 접근하지 못한다. 원자 계정 변경과 감사, 고정 요청 키·원문 없는 결과 원장으로 응답 유실을 처리한다. 비밀번호 일회 표시/화면·세션 전환 정리와 직접 수집 위조/불변성 검증은 [M03C](29_NODE_ACCOUNTS_LOCAL.md)를 따른다. 실계정/과거 감사 이전·운영 TTL/rate-limit·HTTPS/프록시·전체 복원과 기존 기관 상태 대 진행 업무 경합은 미완료다. 아래 M03B 관리 미연결 문장은 당시 이력이다.
+
+## M03B 승인과 구현 경계 · D33
+
+새 환경에 Better Auth1.7.10·서버 DB 세션·cookieCache 비활성, 중지/초기화 전체 폐기와 재활성 재로그인, 성공 원자 감사·독립 불일치 감사·필수 감사 장애 시 성공 거부를 채택했다. 이 부분만 O15/P29의 대기를 대체하며 이전 Supabase 동작과 O13/운영 시간·보존 정책은 바꾸지 않는다.
+
+Auth/collector/API 연결은 최소 역할로 분리한다. DB·Auth 설정의 대상 일치와 owner0600 파일을 검사하고 앱 시작 DDL은 없다. 고정 origin·HttpOnly/host-only/Path=/api/SameSite=Lax, HTTPS에서 Secure, 임의 Forwarded·교차 Origin 차단을 적용한다. 세션/비밀번호·SQL·환경 원문을 응답/로그에 남기지 않는다. IP/UA는 수집하지 않는다. 공유 DB 전역 admission은 로컬 보호 상한이며 운영 계정별 제한·프록시/TLS·다중 인스턴스 부하 정책은 배포 전 필수다. 새 감사의 관리자 조회·실계정 이전·기관 상태와 이미 진행 중 업무의 경합은 후속 책임이다. [수집 범위·장애·최소 권한·잔여](28_NODE_AUTH_LOCAL.md).
+
+## D32 전환 중 보안·운영 게이트
+
+기존 T16/D31 완료와 아래 보안 원칙은 유지합니다. 플랫폼 구현 설명은 현재 Supabase 기준이며 새 Railway 구현/검증은 M01~M08에 별도로 남깁니다. 새 환경에서는 Supabase service_role/JWKS/Auth 훅/Vault를 그대로 쓸 수 있다고 가정하지 않습니다.
+
+- 인증 세션과 업무 권한은 분리합니다. 사용 중지·기관·강등·담당 변경을 현재 DB로 검사하고 P29의 미정 세션 정책을 라이브러리 기본값으로 확정하지 않습니다. 로그인 성공/제한 실패/최근 로그인은 서버 사실·불변 감사로 유지합니다. 제외 실패의 범위와 수집 오류는 별도이며 원격 Supabase 훅 플랜 과제는 새 인증 동등성/로그 정책 확인(M03/M07/T17)으로 연결합니다.
+- API/Worker/Auth/migration DB 권한을 분리합니다. 공개 DB 접근·브라우저 DB 접속·서버 키 노출 금지, 쿠키/CSRF·Origin·프록시·로그 비수집과 현재 권한 검사를 실제 새 경로에서 확인합니다.
+- 기존 전화번호 암호화/조회 키를 같은 형식·ID/AAD로 보존합니다. Git/번들/로그/이미지 레이어에 값이 없도록 검증하고 키 백업과 데이터 백업의 접근 권한을 분리합니다. 전환과 키 회전을 임의로 합치지 않습니다.
+- 파일은 비공개·기관/링크 범위·정확한 검증 바이트 확정·덮어쓰기 방지·짧은 URL·논리제거 보존을 유지합니다. Railway Buckets의 versioning/Object Lock/S3 서버 측 암호화 기능·lifecycle 미지원은 O16의 보호/복원 확인 사항이며 구현으로 해결된 것이 아닙니다.
+- DB·파일·인증 데이터·키를 함께 복원하고 새 쓰기 후 복귀를 연습합니다. 플랫폼 백업 설정이나 DB dump만으로 복구 완료 처리하지 않습니다. 복구 목표·보존/파기(O07/O08)는 미정 그대로입니다.
+- Worker는 기존 전송/임대 사실과 삭제 경계를 보존합니다. 전환/복귀 시 서로 다른 DB의 Worker가 동시에 공급자를 호출하지 않도록 실행 권위를 하나로 고정합니다.
+
+공식 제약/추천/미확인은 [전환 문서](24_RAILWAY_TRANSITION.md), 검증은 [RM 검수표](14_ACCEPTANCE_TESTS.md#railway-전환-재검증--d32)를 따릅니다. M07의 합성 검증 환경 배포와 M08의 실제 자료 이전·운영은 별도 승인입니다. 현재 원격 자원/자료는 미확인입니다.
+
+M01 Node는 loopback에만 bind하고 기존 `.env`/Supabase 설정을 읽지 않습니다. 기본 설정이 있더라도 업무 어댑터/직원·내부 인증은 주입하지 않습니다. 로그는 생성 요청 ID/고정 경로명/허용 메서드/status/code이며 raw URL·헤더·본문·환경값·오류 원문을 기록하지 않습니다. health 200과 `businessReady:false` 시작 로그를 업무 준비로 해석하지 않습니다. 합성 canary와 실제 HTTP/종료를 검증했고 DB·직원 권한·운영 보안 검증은 후속입니다. [P71 범위/한계](24_RAILWAY_TRANSITION.md#m01-node-진입점-구현검증--2026-10-16).
+
+## M03A 인증 후보 실험의 보안 경계
+
+별도 합성 PG/전용 Node·Vue PoC만 후보 인증을 실행하며 production 인증 차단은 유지합니다. 현재 DB session·직원/기관/역할/ID 매핑 확인, 원시 payload 없는 불변 감사·미확인 행위자·기관 격리를 검사했습니다. cookieCache의 폐기 지연, ban/reset의 기존 정책 차이, 별도 성공 감사 저장의 중단 공백을 재현했습니다. 성공 세션+감사 원자 저장/실패 독립 commit과 수집 장애 시 인증 실패는 **실험 권장안**이며 O15/P29 미승인입니다. 실제 TLS·프록시·속도 제한/운영 세션 수명·업무 경합은 후속입니다. [공식 근거·제한 역할·장애/누락·결정안·의존성 감사](27_AUTH_POC_LOCAL.md)를 따릅니다. IP/UA·입력 아이디·내부 email·비밀번호/hash·token은 새 감사/로그에 넣지 않습니다. 기존 D31/계정/보존 정책을 변경하지 않았습니다.
+
+## M02B Node 연결 경계
+
+M02A의 NOLOGIN API 역할은 유지하고 별도 NOINHERIT 연결 계정만 필요한 역할 전환/대상 조회 권한으로 준비합니다. 비밀 JSON은 Git 제외0600/소유자/일반파일 제한이며 원문을 출력하지 않습니다. 새 pool은 명시 설정만 사용하고 기존 .env/PG*/Supabase로 fallback하지 않습니다. local-only TLS 예외는 로컬 loopback에 한정하고 원격 verify-full·실제 TLS 검증은 별도입니다.
+
+Auth가 없으므로 Node 업무 경로를 대역으로 열지 않습니다. 웹 env 자동 로딩 차단·same-origin API·Node Auth 미연결 guard, static path/symlink/MIME/cache/CSP 경계를 구현했습니다. driver 단절 보완은 고정 버전/체크섬 확인 후 build에 포함하고 uncaughtException을 무시하지 않습니다. [검증·비밀값·복구·남은 책임](26_NODE_POSTGRES_LOCAL.md)을 따릅니다. 현재 기관/담당 HTTP 인증·세션·CSRF·로그인 감사는 M03 검증 대상입니다.
+
+## M02A 독립 DB의 접근 경계
+
+M02A는 새 표식/볼륨/클러스터를 대조하는 도구로만 적용합니다. migration owner와 API/Worker/Auth를 분리하고 M02A 당시 runtime LOGIN·superuser·BYPASSRLS·DDL·owner 전환을 열지 않습니다. PUBLIC/default 실행 권한·SECURITY DEFINER 소유자/search_path·직접 원본/감사 변경을 실제 제한 역할로 검사했습니다. Auth와 기관/담당 HTTP 경계는 미연결이며 RLS 존재를 전체 기관 격리로 보고하지 않습니다. Auth 감사/logins는 명시 거부, 파일·scheduler는 M04/M05입니다. [자격증명 보호·복구·검증·정리](25_POSTGRES_LOCAL.md).
+
 ## T16 현재 연결 · 2026-10-16
 
 **DONE(로컬 구현·검증, D31 A안)**. 공식 비밀번호 검증 훅에서 Auth가 계정을 확인한 불일치만 추가하며 대상 계정과 미확인 행위자를 분리합니다. 미귀속 사건은 기관 관리자에게 공개하지 않고 같은 UUID/내용 재전달만 중복 제거합니다. 실제 HTTP 실패 종료 뒤 별도 DB 연결에서 영구 저장을 확인했습니다. 성공/최근 로그인은 기존 Auth login 원본 근거를 유지합니다.
 
 제한 NOLOGIN 소유자는 업무 매핑3열 조회와 실패 표 INSERT/SELECT만 가지며, supabase_auth_admin에만 훅 실행을 부여합니다. 일반 직원·관리자·API·worker의 위조/직접 접근, 감사 수정·삭제를 차단합니다. 원시 payload·비밀번호·토큰·입력 아이디·인증 이메일·IP/UA를 새 감사/DTO에 복제하지 않습니다. 저장 오류·2초 훅 시간 초과는 Auth 기본 동작대로 로그인 요청 실패로 전파됩니다. 장애 자체를 비밀번호 실패 기록으로 만들거나 성공 로그인으로 처리하지 않습니다.
 
-미등록·선행 차단·속도 제한·네트워크 불확실성은 제한 범위 밖입니다. PASSWORD_FAILURES와 runtimeStatus=UNVERIFIED/lastCollectedAt으로 현재 연속 수집을 보장하지 않음을 표시합니다. 기존 실행 중 Auth를 변경하지 않았고 config의 훅 설정은 다음 재기동에 적용됩니다. 원격 플랜/훅 지원·로그 정책·관측은 T18A/T17에 남기며 이번에는 다음 작업을 대기합니다. [범위·오류·검증·정리](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16).
+미등록·선행 차단·속도 제한·네트워크 불확실성은 제한 범위 밖입니다. PASSWORD_FAILURES와 runtimeStatus=UNVERIFIED/lastCollectedAt으로 현재 연속 수집을 보장하지 않음을 표시합니다. 기존 실행 중 Auth를 변경하지 않았고 config의 훅 설정은 다음 재기동에 적용됩니다. T16 종료 당시 원격 플랜/훅 지원·로그 정책·관측은 T18A/T17에 남기고 다음 작업을 대기했습니다. D32에서는 위와 같이 새 인증 경로의 동등 검증으로 연결합니다. [범위·오류·검증·정리](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16).
 
 기존 관리자 현재 권한·기관 경계, 삭제 후 일반 접근 차단, 불변 감사/개정을 유지합니다. 논리삭제는 개인정보 파기·서명 URL 즉시 회수·외부 실행 취소를 뜻하지 않습니다. 과거 단계 기록은 당시 결과로 보존합니다.
 
@@ -172,9 +251,9 @@ Supabase Auth는 이메일·전화 등으로 로그인하며 아이디(사용자
 
 ## 백업·복구
 
-운영 DB 자동백업, 이미지 객체 버전·수명 정책, 배포 전 DB 스냅샷, 마이그레이션 롤백 또는 forward-fix 절차를 제안합니다. 보관기간·복구 목표·비용은 O07·O08에서 확정합니다. 백업 존재 여부만 보지 않고 스테이징에 복구 시험을 수행합니다(2026-10-06 D29: T18B).
+운영 DB 자동백업, 이미지 객체의 별도 백업·복원(버전·수명 정책은 저장소 지원과 O07 확정에 따름), 배포 전 DB 스냅샷, 마이그레이션 롤백 또는 forward-fix 절차를 제안합니다. 보관기간·복구 목표·비용은 O07·O08에서 확정합니다. 백업 존재 여부만 보지 않고 스테이징에 복구 시험을 수행합니다(2026-10-06 D29: T18B).
 
-## 배포 기준
+## 기존 배포 기준 (D25·D29 구현 기록, D32 전환 대상)
 
 Vue 정적 자산은 Cloudflare Workers Static Assets(정적 전용), 업무 API는 Supabase Edge Functions, 업무 데이터는 Supabase PostgreSQL, 이미지는 Supabase Storage 비공개 버킷에 배포합니다(D25). 개발·스테이징·운영의 Supabase 프로젝트와 비밀값을 분리하고 로그·오류·비용 알림을 설정합니다. DB 변경은 `supabase/migrations`로만 반영합니다. GitHub 자동배포 자격증명은 대상 계정과 프로젝트로 권한을 최소화합니다.
 

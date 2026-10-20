@@ -430,6 +430,8 @@ export interface PatientPhoneProtector {
  * provider 값은 이전 시 기존 행을 구분하기 위한 것입니다.
  */
 export interface StoredObjectRef {
+  /** 신규 논리 참조. 물리 위치는 서버 registry에서 해석합니다. v1에는 추가하지 않습니다. */
+  refVersion?: "media-ref-v2";
   provider: "SUPABASE_STORAGE" | "S3";
   bucket: string;
   objectPath: string;

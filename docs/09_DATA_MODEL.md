@@ -1,10 +1,52 @@
 # 데이터베이스 설계 기준
 
+## M06C 원본/권한 복원 · 2026-10-18
+
+업무0001~0011·role0001~0007과 Supabase 원본/checksum을 변경하지 않았다. 39개 업무/Auth/감사/registry/migration 테이블의 ID/내용/관계, schema/ACL/owner/불변 trigger, 역할 원장을 독립 복원했다. 대상 신원은 새 `outfoot_control`에 두고 해당 schema를 원본 dump에서 제외한다. 복원 receipt와 role ledger만 대상에 명시 기록한다. 기존 논리 참조/hash는 치환하지 않으며 phone 암호화/조회 키·AAD를 각각 검증한다. 세션 원본 대조 후 대상에서만 폐기한 사실과 이후 새 로그인을 분리한다. [포함/제외·정합성·증거](36_RESTORE_LOCAL.md). 새 업무 migration이나 인증 정책은 추가하지 않았다.
+
+## M05 작업 SQL·실행 역할 · 2026-10-17
+
+후속 업무 `0011_worker_dispatch_identity.sql`과 role `0007_worker_connection.sql`을 추가한다. 기존 작업/시도/이벤트/원본 구조와120초 임대·3회 상한·runAfter·lockToken·NOT_SENT/SENDING/RESPONSE_STORED는 유지한다. dispatch는 직원→기관/환자 identity SHARE→상담→작업 잠금을 사용해 현재 기관 상태와 직렬화한다. claim/recovery/finish/retry의 상담→작업 순서와 최종확정의 전체 입력 재검사는 유지한다.
+
+Worker LOGIN은 NOINHERIT이며 outfoot_worker만 SET LOCAL ROLE 할 수 있다. 작업 함수8개와 대상/마이그레이션 확인에 필요한 권한만 사용한다. 직접 업무/승인/registry/인증/감사 쓰기는 허용하지 않는다. 기존0001~0010·role0001~0006 및 Supabase 이력은 변경하지 않는다. [권한·COMMIT 응답 단절·불변성 검사](33_NODE_WORKER_LOCAL.md).
+
+## M04B 위치 registry와 입력 버전 · 2026-10-17
+
+후속 PostgreSQL0009/0010, role0005/0006을 추가했다. `file_storage.configurations`는 설정 ID/provider/final bucket, `locations`는 파일·기관/상담·논리 참조·checksum/size/dimensions·검증된 물리 위치/evidence, `activations`는 location과 이전 개정 연결을 보존한다. 모두 불변이며 endpoint/키/서명 URL은 저장하지 않는다. API는 검증 사실/임의 위치를 쓰지 못하고 별도 verifier와 NOLOGIN relocator로 권한을 분리한다.
+
+기존 SUPABASE_STORAGE v1과 hash는 유지하고 신규 파일만 논리 outfoot-media-v2/media-ref-v2·footprint-input-v2를 사용한다. 위치 개정은 업무 version/hash에 넣지 않는다. READY·위치 활성화·교체·상담 version·감사는 같은 트랜잭션이며 S3 final/검증 증거는 별도 보존된다. [제약·역할·호환성 검사](32_NODE_MEDIA_LOCAL.md). 기존 migration checksum과 실제 자료는 변경하지 않았다.
+
+## M03D 불변 과거 사건 · 2026-10-17
+
+staff_auth_audit.archive_approvals/archive_batches/archive_events는 native 사건과 분리한다. 원본 system/instance/stream/eventId 유일·내용 충돌 거부, 내부 ID/발생/수입 시각·당시 귀속·SYNTHETIC를 보존한다. 원본/완료 원장 불변·RLS/제한 함수·원자 배치이며 현재 사용자 조인으로 과거를 수정하지 않는다. [열·제약·매핑](30_AUTH_ARCHIVE_LOCAL.md).
+
+## M03C 요청·소유 원장과 감사 조회
+
+새 PostgreSQL migration0006은 `staff_auth.account_requests`(기관/키/행위자/동작/정규화 fingerprint/대상/완료 결과)와 `account_ownership`을 추가한다. 완료 결과는 불변이고 credential 원문/해시는 저장하지 않는다. PENDING 예약 뒤 Auth·업무·감사·요청 완료를 같은 transaction으로 저장한다. migration0007은 native D31+업무 감사의 제한 조회와 성공 발생시각 기반 최근 로그인을 연결한다. 원본0001~0005·역할0001~0003/Supabase 이력은 불변이다. 사건 출처·원래 귀속·실패 UNVERIFIED와 source cursor를 유지하며 실제 과거 감사 archive는 미구현이다. [DDL·함수·이전 제한](29_NODE_ACCOUNTS_LOCAL.md#db최소-권한감사-출처).
+
+## M03B 정식 Auth 저장 · 2026-10-17
+
+후속 migration0003~0005는 `staff_auth`의 user/session/account/verification, `staff_auth_audit.events`, 제한 admission counter·수집/최근 로그인 함수와 폐기 trigger를 추가한다. app_users.auth_user_id의 unique UUID와 업무 UUID/기관/담당 관계는 보존하고 username까지 일치해야 인증한다. 인증 schema를 PoC와 공유하지 않는다. Auth 세션 생성과 LOGIN_SUCCEEDED는 같은 트랜잭션, PASSWORD_MISMATCH는 독립 커밋이다. source/event_id·발생/수집 시각·확인된 대상/기관·미확인 행위자를 보존하며 원문 payload는 저장하지 않는다. 상태·매핑·비밀번호 변경은 세션 삭제 및 authVersion으로 늦은 발급도 거부한다. API는 credential/session 전체 조회 권한이 없다. 과거 Auth 감사와 실제 계정은 이전하지 않았다. [DDL·권한·사건 의미](28_NODE_AUTH_LOCAL.md).
+
+## D32 데이터 전환 기준 · M02A DB 기반 완료
+
+현재 스키마는 아래 Supabase 구현 기록이며 변경하지 않았습니다. M02A에서 P68/P72의 별도 baseline/후속 migration·원본26파일/442문장 checksum 매핑·새 ledger를 구현했습니다. 독립 PostgreSQL17에서만 적용하며 Node SQL 어댑터는 M02B에서 같은 업무 SQL을 재사용했습니다. 기존 `supabase/migrations`는 보존하고 DB 초기화나 소스 제약 해제로 이전하지 않습니다. 기존 SQL·RLS·GRANT·최소 실행 역할·불변 트리거와 잠금 순서의 동등성을 M02/M06에서 검증합니다.
+
+업무 사용자/기관/환자/상담 UUID, 원답·방문/품질/슬롯 개정, 작업 입력/해시·원본, 최종 개정, 감사·회차·idempotency 기록을 보존합니다. 인증 계정/세션은 별도 전용 schema 후보이며 업무 `app_users`에 비밀번호를 추가하지 않습니다. Supabase `auth.audit_log_entries`와 훅 역할·Storage 메타·scheduler 확장은 분리 대상입니다. 최근 로그인/과거 감사 연결을 새 인증 구조에 맞게 별도 이식합니다.
+
+파일의 업무 ID/기존 안정 참조와 실제 저장 위치를 구분하는 P69 registry를 제안합니다. 기존 SUPABASE_STORAGE 스냅샷을 S3 값으로 치환하거나 해시를 재작성하지 않습니다. 전화번호 암호화·조회 키, AAD에 사용한 ID, 원본 형식을 보존합니다. 새 환경 조회가 기존 스냅샷/최종본을 바꾸면 전환 실패입니다.
+
+[객체·역할/이력 이전](24_RAILWAY_TRANSITION.md#postgresql-적용이력-보존), [파일 참조](24_RAILWAY_TRANSITION.md#파일과-분석-참조-보존), [M02~M06 검증](plans/2026-10-16-railway-migration.md). 아래 경로/인증 저장 방식은 현행 구현 설명이며 새 환경에서 이미 구현한 것으로 읽지 않습니다.
+
+새 역할/소유자·적용 원장·미연결 객체와 불변성·권한 검증은 [M02A 절차](25_POSTGRES_LOCAL.md)와 [객체별 매핑](../db/postgres/legacy-map.md)을 따릅니다. 전화번호 형식·기존 안정 참조는 보존하며 보호 키/실제 자료는 이전하지 않았습니다.
+
+M02B는 업무 표/원본 migration을 바꾸지 않고 bootstrap 소유 `outfoot_control.role_migrations`와 별도 제한 API 로그인 역할만 추가했습니다. 업무 원장0001/0002는 그대로이며 역할 DDL/checksum/비밀번호 주입은 [별도 절차](26_NODE_POSTGRES_LOCAL.md#sql-원본역할pool)입니다. API는 실제 계정 증명을 대체하지 않습니다. 파일 stable ref의 SUPABASE_STORAGE/provider/path와 과거 snapshot은 그대로 보존해 M04 resolver 책임으로 넘깁니다.
+
 ## T16 현재 연결 · 2026-10-16
 
 T16 consultation_delete_requests는 기관+키 유일, 요청자/대상/해시/최초 응답을 보존합니다. 상담 삭제 열은 최초 삭제 뒤 변경 불가, 감사는 추가 전용 권한 유지입니다. 실행 종결 감사 INTERNAL과 AI_JOB/FOOTPRINT_JOB 대상 유형을 추가했습니다. 논리삭제는 확정 report JSON·입력 원본·이력·회차를 제거하지 않습니다.
 
-D31 `auth_password_failures`는 Auth 사건 UUID PK, occurred_at/collected_at, auth_user_id와 수집 당시 organization_id/target_user_id(미매핑은 둘 다 null)를 별도로 저장합니다. 시도 행위자 ID는 만들지 않습니다. 동일 UUID·Auth ID·발생시각 재전달은1건, 다른 내용은 충돌이며 이후 계정 매핑으로 원본 기관을 바꾸지 않습니다. UPDATE 불변 트리거, RLS·최소 열/함수 권한과 직접 Data API 차단을 적용합니다. 원시 payload/아이디/비밀번호/토큰/IP/UA를 저장하지 않습니다. 마이그레이션20261016130000/131000으로 관리합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. 다음 작업은 대기하며 아래 과거 단계 기록은 당시 근거로 보존합니다.
+D31 `auth_password_failures`는 Auth 사건 UUID PK, occurred_at/collected_at, auth_user_id와 수집 당시 organization_id/target_user_id(미매핑은 둘 다 null)를 별도로 저장합니다. 시도 행위자 ID는 만들지 않습니다. 동일 UUID·Auth ID·발생시각 재전달은1건, 다른 내용은 충돌이며 이후 계정 매핑으로 원본 기관을 바꾸지 않습니다. UPDATE 불변 트리거, RLS·최소 열/함수 권한과 직접 Data API 차단을 적용합니다. 원시 payload/아이디/비밀번호/토큰/IP/UA를 저장하지 않습니다. 마이그레이션20261016130000/131000으로 관리합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. T16 종료 당시 다음 작업을 대기했으며, 현재 전환 M02 완료 뒤 M03은 대기합니다. 아래 과거 단계 기록은 당시 근거로 보존합니다.
 
 
 T15 구현 기준(2026-10-16): 기존 설계 후보를 실제 `final_report_drafts`(상담당 명시 저장 초안), `final_report_revisions`(불변 확정 개정), `final_report_requests`(저장/확정 재전송 응답)로 구체화했습니다. 입력 스냅샷·기준 해시·AI/발도장 출처·인쇄 identity/customer를 보존합니다. 가장 큰 개정 번호가 현재 확정본이며 새 초안은 이를 바꾸지 않습니다. `consultations.analysis_input_version`은 확정만의 version 증가와 실제 입력 변경을 구분합니다. 실제 마이그레이션·불변성·권한·정리 제한은 [T15 데이터 절차](22_FINAL_REPORTS_LOCAL.md)를 따릅니다. 감사에 고객 안내 전문을 복제하지 않습니다.
@@ -61,7 +103,7 @@ DB의 null만으로 상태를 추측하지 않습니다. 0은 실제 값일 때�
 
 ## PostgreSQL·Supabase 사용 원칙
 
-- 테이블·인덱스·제약·DB 함수·트리거·RLS 정책·GRANT는 모두 `supabase/migrations`의 SQL로 관리합니다. 대시보드에서만 바꾼 설정을 남기지 않습니다.
+- 현행 Supabase 테이블·인덱스·제약·DB 함수·트리거·RLS 정책·GRANT는 `supabase/migrations`의 SQL로 관리합니다. D32의 새 PG 경로는 위 P68을 따릅니다. 대시보드에서만 바꾼 설정을 남기지 않습니다.
 - 업무 테이블은 Data API에 자동 노출하지 않고(`auto_expose_new_tables = false`) RLS를 켠 상태로 만듭니다. 브라우저 접근이 필요한 객체가 생기면 해당 마이그레이션에서 GRANT와 최소 RLS 정책을 함께 추가하고 이유를 적습니다(P19).
 - 최종확정은 한 DB 트랜잭션(DB 함수)에서 권한 확인 결과, 최신 입력 버전과 분석 입력 버전 비교, 확정본 개정 생성, 상담 상태 변경, 감사 기록을 함께 처리합니다. 하나라도 실패하면 전체를 취소합니다. 입력 수정과의 동시 요청, 중복 확정 요청, 담당자·권한 변경과의 경합을 막는 방법(예: 상담 행 잠금, `version` 비교, 확정 요청 키·개정 번호 유일 제약, 트랜잭션 안에서 담당자·역할 재확인)은 T15에서 구현하고 [검수](14_ACCEPTANCE_TESTS.md) AT-34~37로 검증합니다. 이번 문서는 방식을 확정하지 않습니다.
 - 낙관적 잠금은 `version` 열 비교로 처리하고(`UPDATE ... WHERE id = ? AND version = ?`), 영향 행이 0이면 `VERSION_CONFLICT`입니다.

@@ -1,0 +1,29 @@
+{
+  "name": "@outfoot/auth-poc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test src/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "up": "node src/cli.ts up",
+    "prepare-db": "node src/cli.ts prepare",
+    "stop-db": "node src/cli.ts stop",
+    "check": "node --experimental-transform-types --no-warnings src/check.ts",
+    "browser": "npm run build-ui && node --experimental-transform-types --no-warnings src/browser-fixture.ts",
+    "build-ui": "vite build"
+  },
+  "devDependencies": {
+    "better-auth": "1.7.10",
+    "pg": "8.23.1",
+    "@types/pg": "8.23.1",
+    "bcryptjs": "3.0.3",
+    "@hono/node-server": "2.1.5",
+    "@outfoot/contracts": "*",
+    "@types/node": "24.13.6",
+    "vue": "^3.5.43",
+    "vite": "^8.3.0",
+    "postgres": "3.4.9",
+    "@better-auth/kysely-adapter": "1.7.10"
+  }
+}

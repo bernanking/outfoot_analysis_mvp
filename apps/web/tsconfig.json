@@ -15,6 +15,7 @@
     "src/**/*.ts",
     "src/**/*.vue",
     "vite.config.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "vite.node.config.ts"
   ]
 }

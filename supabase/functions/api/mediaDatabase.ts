@@ -19,8 +19,8 @@ const toMedia = (row: MediaRow): MediaRecord => {
   const { quarantineBucket, quarantinePath, objectBucket, objectPath, assessmentVersion, quality, reason, assessedAt, ...rest } = row;
   return {
     ...rest, createdAt: row.createdAt.toISOString(), expiresAt: row.expiresAt.toISOString(), completedAt: row.completedAt?.toISOString() ?? null,
-    quarantine: { provider: "SUPABASE_STORAGE", bucket: quarantineBucket, objectPath: quarantinePath },
-    object: { provider: "SUPABASE_STORAGE", bucket: objectBucket, objectPath },
+    quarantine: { provider: objectBucket === "outfoot-media-v2" ? "S3" : "SUPABASE_STORAGE", bucket: quarantineBucket, objectPath: quarantinePath },
+    object: objectBucket === "outfoot-media-v2" ? { provider: "S3", refVersion: "media-ref-v2", bucket: objectBucket, objectPath } : { provider: "SUPABASE_STORAGE", bucket: objectBucket, objectPath },
     assessment: { version: assessmentVersion, quality, reason, recordedAt: assessedAt?.toISOString() ?? null },
   };
 };
@@ -86,7 +86,7 @@ export function mediaOperations() {
         return (await read(tx, tx`m.organization_id = ${org}::uuid and m.consultation_id = ${consultation}::uuid and m.id = ${id}::uuid`, tx`for update of m`))[0] ?? null;
       },
       async insertMedia(input) {
-        if (input.object.provider !== "SUPABASE_STORAGE" || input.quarantine.provider !== "SUPABASE_STORAGE") throw new Error("파일 보관소 설정 오류");
+        if (!(input.object.provider === "SUPABASE_STORAGE" && input.quarantine.provider === "SUPABASE_STORAGE") && !(input.object.provider === "S3" && input.object.refVersion === "media-ref-v2" && input.object.bucket === "outfoot-media-v2" && input.quarantine.provider === "S3" && input.quarantine.bucket === "outfoot-quarantine-v2")) throw new Error("파일 보관소 설정 오류");
         await tx`insert into public.media_assets (
           id, organization_id, consultation_id, source, questionnaire_link_id, uploaded_by, request_key,
           media_type, laterality, toe_number, mime_type, size_bytes, checksum, replace_asset_id, quarantine_bucket, quarantine_path, object_bucket, object_path
@@ -97,6 +97,7 @@ export function mediaOperations() {
         return required(tx, input.id);
       },
       async completeMedia(id, dimensions) {
+        if (dimensions.storageReceipt) await tx`select file_storage.activate_pending(${id}::uuid, ${dimensions.storageReceipt}::uuid, ${dimensions.width}, ${dimensions.height})`;
         const rows = await tx`update public.media_assets set state = 'READY', version = version + 1, width = ${dimensions.width}, height = ${dimensions.height},
           completed_at = now() where id = ${id}::uuid and state = 'PENDING' and expires_at > clock_timestamp() returning id`;
         if (rows.length !== 1) throw new Error("파일 완료 기록 실패");

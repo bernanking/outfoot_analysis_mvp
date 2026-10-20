@@ -45,6 +45,15 @@ afterEach(() => {
 });
 
 describe("staff login page (real authentication)", () => {
+  it("shows Node login without reading or refreshing a legacy session", async () => {
+    vi.stubEnv("VITE_PLATFORM", "node");
+    const network = vi.fn(); vi.stubGlobal("fetch", network);
+    const { wrapper } = await openLogin();
+    expect(wrapper.text()).toContain("Node 환경 로그인");
+    expect(wrapper.find("form").exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("실제 서버에 연결되어 있습니다");
+    expect(network).not.toHaveBeenCalled();
+  });
   it("states which screens are connected after login without calling every screen real or every screen synthetic (T05·T06)", async () => {
     const { wrapper } = await openLogin();
     const note = wrapper.get(".auth-footnote").text();

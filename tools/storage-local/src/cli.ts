@@ -1,0 +1,3 @@
+import {up,stop,loadTarget,safeFailure} from './target.ts';
+import {recoverFixtures} from './fixture.ts';
+try{const command=process.argv[2];if(command==='up'){const s=await up();console.log('M04A local S3 ready; loopback port '+s.port);}else if(command==='stop'){await stop();console.log('M04A local S3 stopped; volume/private resume settings preserved');}else if(command==='status'){await loadTarget();console.log('M04A target identity verified');}else if(command==='cleanup'){await recoverFixtures();console.log('M04A signed own fixture manifests cleaned');}else throw Error('LOCAL_S3_COMMAND');}catch(e){console.error(safeFailure(e));process.exitCode=1;}

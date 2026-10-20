@@ -1,0 +1,3779 @@
+# 직원·환자 화면 흐름과 레이아웃 재설계 구현 계획
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 승인된 설계([재설계 문서](2026-10-16-ui-flow-layout-redesign.md))대로 직원 홈·상담 작업 공간(6단계)·목록·환자 질문지·관리자 화면을 재구성하고, 설계에 포함된 API 4개(단계 진행 요약, 작업함 건수, 관리 확인 필요 건수, QR 촬영 진입)를 추가한다.
+
+**Architecture:** 화면은 `apps/web`의 Vue 3 컴포넌트를 공통 부품(입력·선택·패널·확인 대화상자·상태 배지) 위에 다시 배치한다. 서버는 런타임 중립 `packages/api-core`에 경로·서비스를 추가하고 계약은 `packages/contracts`에 둔다. 단계 진행 요약·관리 확인 필요는 **기존 서비스를 조합**해 새 SQL 없이 만들고, 작업함 건수만 상담 저장소 포트에 집계 메서드를 추가해 Railway 전환 후 PostgreSQL 어댑터에 구현한다. 권한 판단은 모두 기존 서비스가 그대로 수행한다.
+
+**Tech Stack:** TypeScript 6, Vue 3.5 + Vue Router 5 + Pinia 4, PrimeVue 4.5.5 + OUTFOOT 토큰(`apps/web/src/styles/global.css`), Zod 4, Vitest 5 + @vue/test-utils 2.5, Node 24(로컬 검증 기준). QR 생성 라이브러리 1개 추가(Task 17에서 라이선스·버전 확인 후 결정).
+
+**Spec:** `docs/plans/2026-10-16-ui-flow-layout-redesign.md` (2026-10-16 사용자 승인. API 4항목 포함. 착수: D32 Railway 전환 완료 후)
+
+## Global Constraints
+
+- 착수 조건: D32 Railway 전환이 **로컬 통합(M06)까지 완료**된 뒤. 원격 검증 환경 배포(M07/T18A)와 그 뒤의 원격 업무 흐름·고객 중간 검수(T17·T04B) 전에 끝내는 것을 권장(새 화면으로 고객 검토). 2026-10-18 기준 M06 DONE·M07 TODO. 정확한 착수 시점은 사용자 확인.
+- 권한·원본 보존·버전 충돌(409)·결과 불명 시 입력 고정·최종확정 조건·D25~D32 결정을 바꾸지 않는다(설계 10절 목록).
+- 질문 문구·선택지·주의 후보 기준·동의 문구를 바꾸지 않는다(O03·O04·O05·O07). 관리자 최종확정 불가(O11), 자동 재배정 없음(P38).
+- 화면 문구에 결정·작업 코드(`O\d\d`, `P\d\d`, `T\d\d`), 시스템 용어(`업무 DB`, `API`, `Auth`, `SUMMARY_ONLY`, `CURRENT`, `STALE`)를 쓰지 않는다. 기술 정보는 `<details data-tech>` 접힘 영역의 본문 안에서만(summary 문구도 규칙 적용).
+- 상태 색: 회색=대기, 청록=진행, 초록=완료, 주황=사람이 확인할 것, 빨강=오류·위험, 점선 중립=판정 불가. 모든 상태에 글자를 함께 표시.
+- 조작 영역 44px 이상(환자 질문지 48px), `:focus-visible` 3px 청록 유지, 대표 버튼은 화면·패널마다 1개.
+- 모달(기존 `UiDialog`·`UiConfirmDialog`·`UiSidePanel`)은 모두 `#app` 밖의 공통 모달 층(`#modal-root`)에만 렌더하고, 맨 위 모달만 키보드·포인터로 조작합니다(Task 4·7, 최종 검토 R1). 표시 순서(z-index)·inert·키 처리·테스트의 최상위 판단은 DOM 순서가 아니라 모달 순서 하나를 기준으로 합니다(재검토 N1).
+- 반응형 경계: `>=1280px` 3열 작업 공간 / `1024~1279px` 가로 단계 막대 + 요약 패널 / `768~1023px` 같은 구조·표 압축 / `<=767px` 한 열·단계 선택 메뉴·카드 목록. 경계는 `(width >= Npx)` 범위 문법으로 한 경계만 사용.
+- 새 패키지는 공식 문서·라이선스·호환성 확인 후 루트 lockfile 1개에 반영(AGENTS.md). 커밋·푸시는 사용자 요청 시에만. 구현은 Claude, 검토는 Codex(동시 수정 금지).
+- 완료 확인: 화면마다 360·768·1024·1440 캡처를 설계와 비교, 1440·360 첫 화면에 첫 할 일, 방문상담 1440 높이 약 3,500px 이하, 가로 스크롤 없음.
+
+## Review Focus
+
+1. **작업별 권한(2026-10-18 Codex 지적 3)** — 화면은 작업마다 서버 권한값으로만 행동을 보이거나 감춥니다: 방문 저장 `work.permissions.canSave`, 파일 변경 `media.canEdit`, 분석 요청 `jobs.canRequest`, 최종결과 작성·확정 `finalReports.canEdit`. 관리자는 방문 저장·파일 변경이 허용되고(docs/03 권한표·D30) 최종결과 작성·확정만 불가(O11)이며, 담당 외 시술자는 모두 조회 전용입니다. → Task 10·13·15에 ‘관리자 방문 저장 가능’, ‘관리자 파일 변경 가능’, ‘관리자 최종확정 불가’, ‘담당 외 시술자 전부 조회 전용’ 사례를 각각 테스트로 고정.
+2. **원답 없는 상담·미지원 질문지 버전(최종 검토 R4)** — 목록·작업함·환자 회차 행은 건수(`safetyFlagCount`)만 받고, 현재 서버는 미제출과 미지원 버전 모두 `null`을 보내므로 사유를 붙이지 않고 중립 ‘판정 불가’로만 표시합니다. 사유는 서버가 보낸 제출 원답(`work.submission`)이 있는 상담 작업 공간(정보 줄·요약 패널)에서만 구분합니다: 제출 없음 ‘판정 불가 · 원답 없음’, 제출은 있으나 정의 버전 미지원 ‘판정 불가 · 지원하지 않는 질문지’(방문 입력 비활성 + 링크 관리 안내). → Task 2(목록 5사례 + 작업 공간 3사례)·Task 10·Task 19에 테스트.
+3. **저장하지 않은 변경이 있는 채 단계 목록·홈·로그아웃으로 이동** — 기존 이탈 확인 대화상자가 그대로 열려야 함(단계 이동도 라우터 이동). 작업 공간은 단계 경로마다 새로 마운트하므로, **다른 단계에서 방문상담으로 이동한 뒤** 편집·저장·이동하는 경우도 같은 보호를 받아야 합니다(최종 검토 R2). → Task 10에 테스트 추가.
+4. **1024/1280 경계 폭(1023.5px·1279.5px 등)** — 단계 목록과 가로 막대가 동시에 보이거나 둘 다 숨지 않아야 함. → Task 10에 테스트 추가(클래스 기준) + Task 23 캡처.
+5. **PC와 휴대폰(QR)에서 같은 상담의 파일을 동시에 바꿀 때** — PC 화면은 ‘목록 다시 확인’ 후 반영, 버전 충돌은 기존 409 안내로 표시하고 덮어쓰지 않음. → Task 13·17에 테스트 추가.
+
+---
+
+## 최종 검토 보완 기록 (R1~R7, 2026-10-19)
+
+Codex 최종 검토의 지적 7건을 보완했습니다. 이전 ‘재검토 F1~F11’과 구분하려고 R 번호를 씁니다. 모두 **아직 구현하지 않은 계획의 결함·누락**이며 현재 서비스에서 장애가 난 것은 아닙니다. 이 보완은 새 업무 정책 승인이나 구현 착수 승인이 아닙니다.
+
+| 번호 | 보완 내용 | 위치 |
+| --- | --- | --- |
+| R1 | 모든 모달을 `#app` 밖 공통 모달 층에 Teleport하고, 모달마다 층(`.modal-layer`)을 따로 둡니다. 배경 `#app`과 아래 층은 inert, 맨 위 층만 조작. 닫은 뒤 아래 층 inert 해제가 반영된 다음 초점 복귀. 기존 `UiDialog`도 같은 층으로 옮기고 `persistent` 의미 유지 | Task 4(공통 모달 층·`UiDialog`·`UiConfirmDialog`), Task 7(`UiSidePanel`), 테스트 하네스 5, Task 23 |
+| R2 | 작업 공간은 **단계 경로마다 재마운트**(현행 `ConsultationWorkPanel :key="route.path"`와 같음). 편집 상태·진행 요청·이동 보호는 그 경로 인스턴스가 소유하며, ‘한 번 만들어 재사용’ 방식은 쓰지 않습니다 | Task 10 ‘편집기의 수명과 이동 보호’ |
+| R3 | `ConfirmationItem`에 확인 메모 입력을 둡니다. 원답대로 확인·값 정정 모두 입력 가능, 주의 후보 항목을 확인할 때만 필수(현행 `validateVisitPayload`와 같은 기준). 정정 이유와 별개 | Task 12 |
+| R4 | 목록은 `null` 건수를 중립 ‘판정 불가’로만 표시, 사유는 작업 공간에서 `work.submission`으로만 구분 | Task 2·10·19, Review Focus 2 |
+| R5 | 입력 ID는 현행 접두사(`visit-`·`additional-`·`confirmed-`, 확인 칸 `confirm-reason-`·`confirm-note-`)를 유지하고 오류 요약은 오류 키별로 해당 영역의 ID로 연결 | Task 6(그룹 부품 `id`), Task 12 |
+| R6 | `UiScoreSelect`·단일 `UiChoiceGroup`에 `clearable`(‘선택 해제’)을 두어 현행 `select`의 ‘선택하지 않음’과 같은 해제 가능성을 유지. 0은 유효값, `undefined`가 미입력 | Task 6·12·20 |
+| R7 | Teleport되는 패널·확인 창·기존 `UiDialog`를 찾는 테스트는 모두 `bodyGet`·`bodyFind`·`bodyButton`으로, 기존 소비 테스트도 같은 규칙으로 옮김. Teleport를 끄거나 stub하지 않음 | 테스트 하네스 5, Task 4·7·10·13·15·17·22 |
+
+## 재검토 보완 기록 (N1~N3, 2026-10-19)
+
+R1~R7 보완분에 대한 Codex 재검토(판정 ‘수정 후 착수’, R2·R4·R5·R6 해소)에서 남은 3건입니다. R·F 기록과 구분하려고 N 번호를 씁니다. 모두 **아직 구현하지 않은 계획 코드의 결함**이며 현재 서비스의 장애가 아닙니다. 이 보완은 문서 보완이며 구현 착수 승인이나 최종 승인이 아닙니다(Codex 재검토 대기).
+
+| 번호 | 남은 문제(재검토) | 보완 | 위치 |
+| --- | --- | --- | --- |
+| N1 (R1·R7) | 모든 층이 같은 z-index라 ‘DOM의 마지막 층 = 마지막에 연 층’을 가정. 미리 마운트된 `UiSidePanel`은 닫혀 있어도 Teleport 위치가 먼저 정해져, 형제 패널을 B → A로 열면 논리 최상위(A)와 DOM 마지막(B, inert)이 어긋나고 `bodyButton`도 B를 고름 | `modalLayerAttrs(id)`가 층마다 `z-index = 50 + 모달 순서 깊이`·`data-modal-depth`·`inert`를 함께 줌. `bodyButton`은 깊이가 가장 큰 층(`topModalLayer()`)에서 고름. 표시·inert·키 처리·테스트 도우미가 같은 모달 순서를 기준으로 함. `restoreFocus`는 돌아갈 요소가 inert·분리 상태면 남은 최상위 층으로 | Task 4(`modalStack.ts`·층 CSS·`UiDialog`·`UiConfirmDialog`), Task 7(`UiSidePanel`·형제 패널 회귀 3건), 테스트 하네스 `dom.ts`, Task 23 ⑥ |
+| N2 (R3) | 필수 표시를 `draftCautions.includes(field.question)`으로 계산해 `C07_DETAIL`·`C10_DETAIL`까지 필수로 표시했으나 검증기는 확인 항목 ID(`flagIds.has(id)`)로 판단 | 필수 판정만 `draftCautions.includes(field.id)`로. 펼침·정렬·출처 표시는 `field.question` 그대로 | Task 12(인터페이스·`ConnectedVisitForm` 코드·회귀 2건), 설계 6절 ③ |
+| N3 (R1) | 처리 중(`busy`)에는 버튼이 모두 비활성이라 Tab 처리 후보가 0개일 때 기본 Tab 동작을 막지 않음 | 패널에 `tabindex="-1"`, 후보 0개면 Tab·Shift+Tab을 막고 패널에 초점. 초점이 있던 버튼이 비활성화되면 패널로, 처리가 끝나면 취소 버튼으로. 처리 중 Esc·취소로 닫지 않는 계약과 맨 위 층만 키 처리하는 규칙 유지 | Task 4(`UiConfirmDialog`·테스트 2건·아래 층 키 무시 1건), Task 23 ⑦ |
+
+## 재검토 보완 기록 (N4·N5, 2026-10-19) — 보완 완료, 재검토 대기
+
+N1~N3 보완분에 대한 Codex 재검토(판정 ‘수정 후 착수’: N2 해소, N3 원래 결함 해소, R1 부분 해소, R3·R7 해소, R2·R4·R5·R6 회귀 없음)에서 남은 2건과 Task 23⑥ 증거 구분입니다. N1~N3·R1~R7·F1~F11 기록은 그대로 두고 후속 보완으로 잇습니다. 모두 **아직 구현하지 않은 계획 코드·검증 절차의 결함**이며 현재 서비스의 장애가 아닙니다. Codex 승인이나 구현 착수 승인이 아닙니다.
+
+| 번호 | 남은 문제(재검토) | 보완 | 위치 |
+| --- | --- | --- | --- |
+| N4 (N1의 후속) | `closeModal`이 ‘순서에 없음’과 ‘뺐지만 돌아갈 곳 없음’을 모두 `null`로 돌려, `restoreFocus`가 무조건 남은 최상위로 초점을 옮김. 위 층 입력 중 아래 층을 닫거나, 처음부터 닫혀 있던 형제 패널이 언마운트될 때 입력 초점이 패널로 이동(입력 손실은 없음) | `closeModal`은 순서에 없으면 `null`, 뺐으면 `{ returnFocus }`. `restoreFocus`는 `null`이면 아무것도 안 하고, nextTick 뒤 ① 현재 초점이 조작 가능한 위치면 보존 ② 연 버튼이 조작 가능하면 복귀 ③ 아니면 모달 순서의 최상위 층(`data-modal-depth` 최대)으로. 세 소비처 호출 형태는 그대로 | Task 4(`modalStack.ts`·인터페이스·중복 정리 회귀 1건), Task 7(형제·중첩 회귀 3건), 설계 9절 |
+| N5 (N3의 후속) | Task 23⑦이 ‘보류 → 실패 → 같은 창에서 정상 Tab → 취소로 닫기’였으나, 현행 삭제 처리는 네트워크·5xx면 결과 불명 대기(취소 비활성·‘닫고 나중에 확인’), 4xx면 창이 닫힘 | ⑦을 ⑦-1 일반 Tab 순환 / ⑦-2(선택) 409로 창 닫힘 / ⑦-3 처리 중 초점 → 네트워크 실패 → 대기 유지·재확인·종료로 분리. 가로채기 설치 시점·미전송 증거·대기 상태 정리 방법 명시. Task 22에 현행 대기 조건(`AdminRecordsPanel.vue:81`) 이전 규칙과 회귀 2건, `UiConfirmDialog`에 `cancelDisabled`(기본 false) 추가 | Task 23 ‘모달 층 실제 브라우저 절차’, Task 22, Task 4(`UiConfirmDialog`·테스트 1건) |
+| ⑥ 증거 구분 | 형제 패널 역순은 부품 검사로 타당하나 ‘요약 패널 → 내부 QR’ 설명만으로 실제 역순이 보장되지 않음 | (가) 부품 검사·(나) 실제 화면 검사·(다) 저장소 밖 검증 전용 하네스로 구분. DOM 순서·깊이를 먼저 기록하고 역순이 성립할 때만 역순 화면 검사로 기록 | Task 23 ‘모달 층 실제 브라우저 절차’ ⑥, Task 7 주석 |
+
+**Task 23 실행 전 문서 정합성 보완(2026-10-19)** — 최종 검토(‘바로 착수’)의 P3 문서 충돌 2건입니다. 코드 결함이나 서비스 장애 수정이 아닙니다. ① Task 23 ‘모달 층(실제 브라우저)’ 표의 ‘취소로만 닫고’ 문장을 상세 ⑦ 절차와 맞춤(일반 검사 `취소`·Esc / ⑦-2 서버 미전송 409 오류 대역 / ⑦-3 `[닫고 나중에 확인]`). ② ⑦ 종료에서 차단 중 로그아웃을 빼고(Node 로그아웃은 `POST /api/v1/auth/logout`이라 변경 요청 차단 규칙과 충돌), ‘⑦ 종료 절차’ 7단계로 정리. 미전송 증거 문장도 409 `fulfillRequest`와 일치하게 고침.
+
+---
+
+## 파일 구조
+
+| 경로 | 책임 | 비고 |
+| --- | --- | --- |
+| `apps/web/src/styles/global.css` | 입력 기본 스타일 전역 적용, 레이아웃·단계·패널 클래스 | 수정 |
+| `apps/web/src/app/environment.ts` | 검수 환경 띠 표시 여부(공개 설정) | 신규 |
+| `apps/web/src/app/workSteps.ts` | 6단계 정의, 단계 경로, 상담 상태별 기본 단계, 단계 상태 글자 | 신규 |
+| `apps/web/src/app/workQueue.ts` → `packages/contracts/src/workQueue.ts` | 작업함 묶음 계산(서버·웹 공용) | 신규(contracts) |
+| `apps/web/src/components/ui/UiField.vue` | 라벨·도움말·오류 연결 | 신규 |
+| `apps/web/src/components/ui/UiChoiceGroup.vue` | 칩·카드·버튼형 단일/복수 선택 | 신규 |
+| `apps/web/src/components/ui/UiScoreSelect.vue` | 0~10 점수 버튼 | 신규 |
+| `apps/web/src/components/ui/UiToeSelect.vue` | 왼발/오른발 발가락 선택 | 신규 |
+| `apps/web/src/app/modalStack.ts` | 공통 모달 층(`#modal-root`)·열린 모달 순서·배경 inert·초점 복귀(R1) | 신규(Task 4) |
+| `apps/web/src/components/ui/UiDialog.vue` | 기존 대화상자를 공통 모달 층으로 이동(`persistent` 의미 유지) | 수정(Task 4) |
+| `apps/web/src/components/ui/UiConfirmDialog.vue` | 위험 행동 확인(alertdialog) | 신규 |
+| `apps/web/src/components/ui/UiSidePanel.vue` | 오른쪽 패널(Sheet) | 신규 |
+| `apps/web/src/test/dom.ts`·`files.ts`·`setup.ts` | Teleport 조회(`bodyGet`·`bodyFind`·`bodyButton`·`topModalLayer`)·앱 루트(`appRoot`)·파일 선택·모달 층 초기화 | 신규·수정(Task 4) |
+| `apps/web/src/components/workspace/useConsultationWork.ts` | 방문 편집 상태·저장·이동 보호(경로 인스턴스 소유, R2) | 신규(Task 10) |
+| `apps/web/src/components/ui/UiEmptyState.vue` | 빈 상태 + 다음 행동 | 신규 |
+| `apps/web/src/components/ui/UiEnvironmentBanner.vue` | 검수 환경 띠 | 신규 |
+| `apps/web/src/components/workspace/*` | ContextBar · StepRail · SummaryPanel · WorkActionBar · ConsultationWorkspace | 신규 |
+| `apps/web/src/components/work/*` | 단계 화면(사전답변·방문·촬영·분석·최종) 재배치 | 수정 |
+| `apps/web/src/components/media/MediaSlotCard.vue` | 좌우 발도장·사진 카드 | 신규 |
+| `apps/web/src/components/lists/FilterBar.vue`, `DataList.vue` | 목록 공통 | 신규 |
+| `apps/web/src/pages/HomePage.vue`, `CapturePage.vue` | 홈, 휴대폰 촬영 | 신규 |
+| `apps/web/src/layouts/StaffLayout.vue`, `router/index.ts` | 메뉴·경로 재구성 | 수정 |
+| `packages/contracts/src/workSteps.ts`, `workQueue.ts`, `adminAttention.ts` | 신규 응답 계약 | 신규 |
+| `packages/api-core/src/modules/workspace/*` | 단계 요약·작업함·관리 확인 경로 | 신규 |
+| 상담 저장소 PostgreSQL 어댑터(전환 후 위치) | `queueCounts` SQL | Task 0에서 실제 경로 확정 |
+
+---
+
+## 테스트 하네스 (모든 Task 공통, 2026-10-18 Codex 검토 반영)
+
+계획의 테스트 예제가 쓰는 도우미 함수는 **아직 코드에 없습니다**. 아래 규칙대로 각 Task의 Step 1 **전에** 정의합니다.
+
+1. 각 도우미는 해당 테스트 파일에 이미 있는 비동기 `open()` 계열 함수(Pinia + `signInForTest` + 메모리 라우터 + `flushPromises`)를 확장해 만들고 **async**로 둡니다. 계획 예제의 호출은 모두 `await`로 씁니다.
+2. 정의 직후, 그 파일의 기존 테스트를 실행해 그대로 통과하는지 확인합니다.
+3. 새 테스트의 **최초 실패가 `ReferenceError`·`TypeError`가 아닌 기대값 불일치**(요소 없음·호출 횟수·문구)인지 실패 메시지로 확인합니다. 하네스 오류면 하네스부터 고칩니다.
+4. 응답 fixture는 계약 스키마로 `parse`해서 만듭니다. 잘못된 fixture가 조용히 통과하지 않게 하기 위해서입니다.
+5. **모달은 모두 Teleport됩니다(최종 검토 R1·R7).** Task 4부터 기존 `UiDialog`(이탈 확인·임시 비밀번호·계정 관리·삭제 확인·사진 보기 등)와 `UiConfirmDialog`, Task 7부터 `UiSidePanel`이 `#app` 밖 `#modal-root`에 렌더되므로 `wrapper.find`·`wrapper.text()`·`wrapper.findAll("button")`으로는 찾을 수 없습니다. 규칙:
+   - 조회는 공용 `bodyGet`·`bodyFind`(선택자), `bodyButton(label)`(최상위 모달 층의 버튼 — 최상위는 DOM의 마지막 층이 아니라 모달 순서 깊이 `data-modal-depth`가 가장 큰 층, `topModalLayer()`, 재검토 N1)으로 합니다. **없음 확인도** `expect(bodyFind('[role="dialog"]')).toBeNull()`로 바꿉니다(`wrapper.find(...).exists()`는 Teleport 뒤 항상 거짓이라 검사가 비게 됨).
+   - 모달을 여는 테스트는 `attachTo: appRoot()`로 마운트합니다. `appRoot()`는 실제 화면처럼 `<div id="app">`을 body에 만들어 배경 inert를 관찰할 수 있게 합니다.
+   - 정리 순서: 각 테스트 파일의 afterEach에서 **래퍼를 먼저 unmount**(현행 `mounted` 배열 관례) → `document.body.innerHTML = ""`. 공통 `src/test/setup.ts`의 afterEach는 안전망으로 `resetModalStackForTest()`(순서·`#app` inert·`#modal-root` 제거)만 합니다. 언마운트 뒤 잔여가 없다는 검사는 안전망에 맡기지 않고 Task 4·7의 모달 테스트가 `openModalCount() === 0`·`#app` inert 없음으로 직접 고정합니다.
+   - 포커스·inert 검사를 통과시키려고 Teleport를 끄거나 `global.stubs: { teleport: true }`로 바꾸지 않습니다.
+   - **JSDOM 한계**: JSDOM 30은 `inert`의 포커스·포인터 차단을 구현하지 않습니다(2026-10-19 메모리 실행: inert 안 버튼에 `focus()`하면 그대로 초점이 감). 그래서 JSDOM 테스트는 DOM 구조(모달 층 위치, `inert` 속성과 조상, 초점 복귀 호출 순서, Esc 전파)만 검증하고, 실제 키보드 Tab·포인터 차단은 Task 23의 실제 브라우저 확인으로 검증합니다.
+6. **역할이 필요한 테스트**는 기존 `open()` 계열에 `role` 인자를 더해 `signInForTest(pinia, role)`로 넘기고, 테스트 안에서 `useSessionStore(pinia).isAdmin`으로 실제 역할을 확인합니다(현행 `open()`은 기본 시술자 로그인).
+7. **파일 선택**은 첫 파일 입력을 고르는 현행 `choose(wrapper)` 대신, 대상 카드의 입력을 받는 공용 `chooseFile(input)`을 씁니다(카드가 여러 개이므로).
+8. 서비스 mock은 실제 서비스 함수 이름 그대로 둡니다. 파일 조회는 `fetchMediaBlob`, 업로드는 `prepareMediaUpload`(로컬 검사만) → `requestMediaUpload` → `transferMediaFile` 또는 `putMediaFile` → `completeMediaUpload`를 씁니다.
+
+| 도우미 | 정의 위치 | 확장할 기존 함수 | 형태 |
+| --- | --- | --- | --- |
+| `reportsResponse`·`content`·`savedDraft`·`revision` | `apps/web/src/test/finalReportFixtures.ts`(신규) | contracts 스키마 | 아래 코드 |
+| `mountPanel(overrides)` | `components/work/FinalReportsPanel.test.ts` | 그 파일의 `open()` | `listFinalReports`를 `reportsResponse(overrides)`로 mock하고, Task 10 이후에는 `global.provide`로 `[workspaceKey]: workspaceFixture(workFixture({ patientName: "합성 환자 다", sequence: 1 }))`를 넣어 마운트(작업 응답 자체가 아니라 아래 `WorkspaceInfo` 객체). 확정·결론 전환 확인 창이 Teleport되므로 `attachTo: appRoot()`. `{ wrapper, pinia, auth, api }` 반환 |
+| `openWithFootprints(sides, canEdit?, role?)`·`assessUsable`·`versionConflict` | `components/media/MediaPanel.test.ts` | 그 파일의 `open()`·`button()` | 아래 코드 |
+| `mountCapture(options)`·`button` (`chooseFile`·`bodyGet`은 아래 공용 파일) | `pages/CapturePage.test.ts`(신규) | `MediaPanel.test.ts`의 mock 목록·`open()`·`choose()`·`button()`·`beforeEach`(URL stub 포함) | 아래 코드 |
+| `mountWorkspace(options)` | `components/workspace/workspaceTest.ts`(신규) | `ConsultationWorkPanel.test.ts`의 `fixture`·`withVisit`·`open` | 가짜 `getConsultationWork`·`getWorkSteps`, 앱 라우터(`createAppRouter(createMemoryHistory())`), `{ wrapper, router, api }` |
+| `mountAnswers()`·`mountVisitForm(options)`·`lastDraft(wrapper)`·`draftWith(options)`·`visitSubmission` | 각 컴포넌트 테스트 파일 | `ConsultationWorkPanel.test.ts`의 `fixture`·`withVisit` | 컴포넌트 단독 마운트. `mountVisitForm`은 `'onUpdate:draft': (draft) => wrapper.setProps({ draft })`로 v-model처럼 연결하고 `options`(`patientTypes`·`confirmedTypes`·`answers`(제출 원답에 덧붙일 값)·`fields`·`additionalAnswers`·`confirmations`·`errors`·`disabled`)로 초안·제출을 만듭니다. `visitSubmission`은 합성 제출(발톱+통증, `PublicQuestionnaire.test.ts`의 `fillAll`과 같은 고정 응답 — C03 등 필수 공통 문항 포함, C05 `["출혈", "고름"]`·C09 주의 후보), `visitSubmissionWith(answers)`는 같은 제출에 `answers`를 덧붙인 것(재검토 N2 사례용), `draftWith(options)`는 같은 규칙의 초안. `lastDraft`는 `wrapper.emitted("update:draft")!.at(-1)![0]` |
+| `mountAnalysisStep(options)` | `components/work/AnalysisStep.test.ts` | `AiJobsPanel.test.ts`의 `job`·`response`·`open` | 발도장·AI 응답과 단계 요약을 함께 mock |
+| `mountIntakeDetail`·`mountConsultationList`·`mountPatientDetail` | `ConsultationsPage.test.ts`·`PatientsPage.test.ts` | 각 파일의 `openApp`·`withSafetyCounts` | 경로 push 후 대기 |
+| `mountLayout(options)` | `layouts/StaffLayout.test.ts` | 그 파일의 `mountLayout`(이미 있음, 역할 옵션만 추가) | — |
+| `mountHome(options)`·`mountAdmin(path)`·`mountRecords()` | 각 신규·기존 테스트 파일 | `StaffLayout.test.ts`의 `mountLayout`, `AdminUsersPanel.test.ts`의 `openUsers`, `AdminRecordsPanel.test.ts`의 `open` | 서비스 mock은 실제 이름(`getWorkQueueSummary`·`searchConsultations`·`getAdminAttention`·`searchAdminRecords`·`searchAuditRecords`). 사용자 패널·삭제 확인·감사 상세가 Teleport되므로 모두 `attachTo: appRoot()`로 마운트하고 `{ wrapper, api, router }`를 반환 |
+| `openAtStep(title, options)`·`openWithState(state)`·`submitWithServerFieldError(id)` | `components/questionnaire/PublicQuestionnaire.test.ts` | 그 파일의 `open`·`fillStep`·`fillAll`·`click` | 단계 제목까지 `다음`을 눌러 이동 |
+| `fakeStore(overrides)` | `packages/api-core/src/modules/consultations/consultations.test.ts` | 그 파일의 `setup()`이 만드는 저장소 | `queueCounts`·`search`를 `vi.fn`으로 덮어쓰는 형태 |
+
+```ts
+// apps/web/src/test/finalReportFixtures.ts — 계약 스키마로 검증한 합성 fixture
+import { finalReportRevisionSchema, finalReportsResponseSchema, type FinalDecision, type FinalReportContent, type FinalReportsResponse } from "@outfoot/contracts";
+export const finalId = "00000000-0000-4000-8000-000000000015";
+const staffId = "00000000-0000-4000-8000-000000000031";
+const hash = "a".repeat(64);
+const configuration = { promptVersion: "synthetic-prompt-v1", knowledgeVersion: "synthetic-knowledge-v1", schemaVersion: "ai-draft-v1", promptContentHash: hash, knowledgeContentHash: hash, status: "SYNTHETIC_TEST_ONLY" } as const;
+// 분석 근거 없는 의료기관 우선·보류 종결용 basis(analysisOrigin NONE이면 ai·footprint null, sourceRunId null이어야 함)
+export const basisWithoutAnalysis = { inputHash: hash, consultationVersion: 3, analysisInputVersion: 3, visitVersion: 1, configuration, dataOrigin: "SYNTHETIC", analysisOrigin: "NONE", ai: null, footprint: null, practitionerSupplement: "NOT_STORED" } as const;
+export function content(decision: FinalDecision = "REFER_MEDICAL", overrides: Partial<FinalReportContent> = {}): FinalReportContent {
+  return { decision, internalConclusion: "합성 내부 메모", customer: { summary: "합성 고객 요약", direction: "", precautions: "합성 고객 주의 안내", followUpDate: null, followUpReason: "합성 추후 확인 사유" }, closureReason: "합성 종결 사유", revisionReason: "", sourceRunId: null, ...overrides };
+}
+export function savedDraft(decision: FinalDecision = "REFER_MEDICAL", overrides: Partial<FinalReportContent> = {}, meta: { version?: number; baseRevisionId?: string | null; consumedBy?: string | null } = {}) {
+  return { version: meta.version ?? 1, baseRevisionId: meta.baseRevisionId ?? null, content: content(decision, overrides), basis: basisWithoutAnalysis, savedBy: staffId, savedAt: "2026-10-15T00:30:00.000Z", consumedBy: meta.consumedBy ?? null };
+}
+const revisionId = (n: number) => `00000000-0000-4000-8000-0000000001${String(n).padStart(2, "0")}`;
+export function revision(n: number, body: FinalReportContent = content()) {
+  return finalReportRevisionSchema.parse({ id: revisionId(n), consultationId: finalId, revision: n, previousRevisionId: n === 1 ? null : revisionId(n - 1), content: body, basis: basisWithoutAnalysis,
+    identity: { organizationName: "합성 기관", patientName: "합성 환자 다", consultationAt: "2026-10-15T00:00:00.000Z", sequence: 1, concernTypes: ["PAIN_INSOLE"], finalizerName: "합성 시술자" },
+    finalizedBy: staffId, finalizedAt: "2026-10-15T01:00:00.000Z", contentHash: hash });
+}
+/** n개 확정 개정(최신이 현재). */
+export function withRevisions(n: number): Pick<FinalReportsResponse, "currentRevisionId" | "revisions"> {
+  const revisions = Array.from({ length: n }, (_, index) => revision(n - index));
+  return { currentRevisionId: revisions[0]?.id ?? null, revisions };
+}
+export function reportsResponse(overrides: Partial<FinalReportsResponse> = {}): FinalReportsResponse {
+  return finalReportsResponseSchema.parse({ consultationId: finalId, version: 3, canEdit: true, mockEligible: true, currentRevisionId: null, currentInputHash: hash, draft: null, blockingReasons: ["NO_DRAFT"], revisions: [], ...overrides });
+}
+```
+
+`parse`가 실패하면 그 시점의 실제 스키마를 보고 **값만** 고칩니다. 스키마는 바꾸지 않습니다.
+
+```ts
+// apps/web/src/test/dom.ts — Teleport로 #modal-root에 렌더되는 모달·패널·QR 조회용(재검토 F6, 최종 검토 R1·R7). Task 4에서 만듭니다.
+import { DOMWrapper } from "@vue/test-utils";
+export function bodyFind(selector: string): DOMWrapper<Element> | null {
+  const element = document.body.querySelector(selector);
+  return element ? new DOMWrapper(element) : null;
+}
+export function bodyGet(selector: string): DOMWrapper<Element> {
+  const found = bodyFind(selector);
+  if (!found) throw new Error(`body에서 찾지 못함: ${selector}`);
+  return found;
+}
+/** 실제 화면과 같은 앱 루트. 모달을 여는 테스트는 mount(..., { attachTo: appRoot() })로 씁니다. */
+export function appRoot(): HTMLElement {
+  const existing = document.getElementById("app");
+  if (existing) return existing;
+  const element = document.createElement("div");
+  element.id = "app";
+  document.body.append(element);
+  return element;
+}
+/** 실제 최상위 모달 층: 모달 순서 깊이(data-modal-depth)가 가장 큰 층. DOM의 마지막 층이 아닐 수 있습니다(재검토 N1). */
+export function topModalLayer(): HTMLElement | null {
+  const layers = [...document.querySelectorAll<HTMLElement>("#modal-root > .modal-layer")];
+  return layers.reduce<HTMLElement | null>((top, layer) => !top || Number(layer.dataset.modalDepth) > Number(top.dataset.modalDepth) ? layer : top, null);
+}
+/** 최상위 모달 층에서 글자가 같은 버튼. 아래 층의 같은 이름 버튼은 고르지 않습니다. */
+export function bodyButton(label: string): DOMWrapper<HTMLButtonElement> {
+  const top = topModalLayer();
+  const found = [...(top?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((button) => button.textContent?.trim() === label);
+  if (!found) throw new Error(`맨 위 모달에서 버튼을 찾지 못함: ${label}`);
+  return new DOMWrapper(found);
+}
+
+// apps/web/src/test/setup.ts에 추가(기존 afterEach에 한 줄) — 안전망. 잔여 검사는 Task 4·7 테스트가 직접 합니다.
+// import { resetModalStackForTest } from "../app/modalStack";
+// afterEach(() => { setStaffAuthForTest(null); window.localStorage.clear(); resetModalStackForTest(); });
+
+// apps/web/src/test/files.ts — 대상 입력을 지정하는 파일 선택(재검토 F6)
+import { flushPromises, type DOMWrapper } from "@vue/test-utils";
+export async function chooseFile(input: DOMWrapper<Element>, name = "synthetic.png"): Promise<File> {
+  const file = new File(["synthetic image"], name, { type: "image/png" });
+  Object.defineProperty(input.element, "files", { value: [file], configurable: true });
+  await input.trigger("change"); await flushPromises();
+  return file;
+}
+```
+
+```ts
+// MediaPanel.test.ts에 추가 — vi.mock 목록에 fetchMediaBlob: vi.fn(), getMediaDownload: vi.fn()이 없으면 추가
+const footprintIds = { LEFT: "00000000-0000-4000-8000-0000000000f1", RIGHT: "00000000-0000-4000-8000-0000000000f2" } as const;
+// 현행 open(props)에 role 인자를 더해 signInForTest(pinia, role)로 넘기도록 함께 수정합니다. Task 4부터 대화상자가 Teleport되므로 마운트는 attachTo: appRoot()입니다(R1·R7).
+async function openWithFootprints(sides: Array<"LEFT" | "RIGHT">, canEdit = true, role: StaffRole = "PRACTITIONER") {
+  const list = syntheticMediaList(sides.map((side) => syntheticMediaAsset({ id: footprintIds[side], mediaType: "FOOTPRINT", laterality: side, status: "READY" })), canEdit);
+  list.slots = list.slots.map((slot) => sides.includes(slot.laterality) ? { ...slot, state: "FILE", mediaId: footprintIds[slot.laterality], reason: null } : slot);
+  api.listMedia.mockResolvedValue(list);
+  return { ...(await open({}, role)), ids: footprintIds, api };   // api = 파일 범위의 vi.mocked(media)
+}
+const versionConflict = () => new ApiError(409, "VERSION_CONFLICT");
+async function assessUsable(wrapper: VueWrapper, side: "LEFT" | "RIGHT" = "LEFT") {
+  await wrapper.get(`[data-slot="FOOTPRINT-${side}"] input[value="USABLE"]`).setValue(true);
+  await button(wrapper, "품질 기록 저장").trigger("click"); await flushPromises();
+}
+```
+
+```ts
+// pages/CapturePage.test.ts — 서비스 mock은 MediaPanel.test.ts의 목록 + consultationWork
+vi.mock("../services/consultationWork", () => ({ getConsultationWork: vi.fn() }));
+export const captureId = syntheticMediaConsultationId;   // 모든 촬영 테스트·기대 경로에 이 값만 사용
+async function mountCapture({ canEdit = true, authenticated = true } = {}) {
+  const pinia = createPinia(); setActivePinia(pinia);
+  const auth = authenticated ? await signInForTest(pinia) : null;
+  vi.mocked(getConsultationWork).mockResolvedValue(workFixture({ patientName: "합성 환자 다", sequence: 1, createdAt: "2026-10-02T09:00:00.000Z" }));
+  api.listMedia.mockResolvedValue(syntheticMediaList([], canEdit));
+  const router = createAppRouter(createMemoryHistory());
+  await router.push(`/capture/${captureId}`); await router.isReady();
+  const wrapper = mount({ components: { RouterView }, template: "<RouterView />" }, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
+  await flushPromises();
+  return { wrapper, router, api, pinia, auth: auth! };
+}
+// chooseFile·bodyGet·bodyButton·appRoot는 apps/web/src/test/files.ts·dom.ts에서 import합니다.
+```
+
+`workFixture`는 `ConsultationWorkPanel.test.ts`의 `fixture`를 `apps/web/src/test/workFixtures.ts`로 옮겨 공용으로 씁니다. 이 이동은 Task 10 Step 1에서 하고, 원래 파일은 새 위치를 import하도록 바꿉니다. 같은 파일에 작업 공간 공통 정보 대역을 둡니다(타입은 Task 10의 `WorkspaceInfo`):
+
+```ts
+// apps/web/src/test/workFixtures.ts — 단계 컴포넌트 단독 테스트용(공통 정보만). 방문 편집기는 실제 useConsultationWork를 mountWorkspace로 사용
+export function workspaceFixture(work: ConsultationWorkResponse, overrides: Partial<WorkspaceInfo> = {}): WorkspaceInfo {
+  return {
+    work: ref(work), steps: ref(null),
+    definitionSupported: computed(() => !work.submission || !!definitionByVersion(work.submission.definitionVersion)),
+    reloadSteps: vi.fn(async () => undefined), ...overrides,
+  };
+}
+```
+
+---
+
+### Task 0: 착수 조건 확인과 기준선 캡처
+
+**Files:**
+- Modify: `docs/plans/2026-10-16-ui-flow-layout-redesign-plan.md` (이 절의 확인 결과 기록)
+
+**Interfaces:**
+- Produces: 상담 SQL 원본 경로(`CONSULTATION_SQL`, 2026-10-18 기준 `supabase/functions/api/database.ts`), 기준선 합성 상담 ID, 기준선 캡처 폴더
+
+- [ ] **Step 1: 전환 상태 확인**
+
+Run: `grep -n "M06" docs/15_TASKS.md docs/24_RAILWAY_TRANSITION.md | head`
+Expected: M06이 DONE(로컬 통합 완료). 아니면 중단하고 사용자에게 보고.
+
+- [ ] **Step 2: 어댑터 위치 확인**
+
+Run: `sed -n 1,12p packages/server-adapters/src/postgres/stores.ts && grep -n "order by l.created_at desc, l.id desc" supabase/functions/api/database.ts`
+Expected(2026-10-18 확인): Node 어댑터 `packages/server-adapters/src/postgres/stores.ts`는 SQL을 복제하지 않고 `supabase/functions/api/database.ts`의 `createPostgresConsultationStore`를 재수출합니다. **SQL 원본은 `supabase/functions/api/database.ts`** 하나이며 Node·Deno가 함께 씁니다. 이 구조가 바뀌었으면 실제 원본 경로를 이 절에 `CONSULTATION_SQL=<경로>`로 적고 Task 16에서 사용합니다(새 SQL 사본을 만들지 않음).
+
+- [ ] **Step 3: 기준선 테스트·빌드**
+
+Run: `npm run typecheck && npm run lint && npm test && npm run build`
+Expected: 모두 통과. 실패하면 이 계획 착수 전 원인을 따로 보고.
+
+- [ ] **Step 4: 기준선 캡처(조회만)**
+
+**기준선 합성 상담 준비(2026-10-18 Codex 지적 17, 재검토 F9)**: M06 검증 자료는 정리된 상태이므로 비교용 합성 상담 **두 건**을 **업무 API 흐름으로** 만듭니다(DB 직접 쓰기 금지, D29 더미 원칙). 이 준비 단계만 쓰기 요청을 허용하고, 캡처 단계는 쓰기를 차단합니다.
+- **A. 방문상담 기준선**: 합성 시술자로 로그인 → 합성 환자 등록 → 상담 접수 → 질문지 링크 발급 → 공개 질문지에서 `PublicQuestionnaire.test.ts`의 `fillAll`과 같은 고정 응답(발톱+통증·인솔)으로 **제출**. 방문 기록은 저장하지 않은 초기 상태로 둡니다. 직원 화면 캡처에 씁니다.
+- **B. 공개 질문지 기준선**: A와 같은 방식으로 상담을 접수하고 링크만 **발급**합니다(제출하지 않음 — 제출된 링크는 공개 질문지가 `SUBMITTED`로 답해 작성 화면을 볼 수 없음). 발급 직후 화면에만 보이는 링크로 공개 질문지 단계를 캡처하며, **토큰은 기록·보고·파일에 남기지 않습니다**. 링크가 만료(72시간)됐거나 원문을 다시 볼 수 없으면 접수 단계에서 재발급합니다(이전 링크는 폐기됨). 공개 질문지 열기(`POST /public/questionnaire/open`)는 조회 성격이므로 캡처 단계의 쓰기 차단 목록에서 이 경로만 허용하고, 제출·사진 업로드 경로는 차단합니다.
+- 두 상담의 환자·상담 ID와 응답 세트 이름을 이 절에 기록하고(토큰 제외), Task 23에서 같은 상담·같은 조건으로 다시 캡처합니다.
+
+합성 시술자·관리자 계정으로 아래 경로를 고정 화면 크기(1440×900, 1024×768, 768×1024, 360×800, 배율 1)에서 전체 페이지 캡처해 `$CLAUDE_JOB_DIR/tmp/baseline/`에 저장(저장소에 넣지 않음). 쓰기 요청은 브라우저 요청 가로채기로 차단.
+경로: `/consultations`, `/patients`, `/patients/:id`, `/consultations/:id/{intake,questionnaire,visit,media,analysis,result}`(상담 A), `/admin/users`, `/admin/records/consultations`, `/admin/records/audit`, `/q/preview-form`, 상담 B의 발급 링크(`/q#…`, 360·768).
+Expected: 방문상담 1440 높이 약 12,000px 기록(재설계 전 기준).
+
+---
+
+### Task 1: 입력 기본 스타일 전역 적용
+
+**Files:**
+- Modify: `apps/web/src/styles/global.css:151-157`
+- Test: `apps/web/src/styles/globalCss.test.ts` (신규)
+
+**Interfaces:**
+- Produces: 모든 `input`(체크·라디오 제외)·`select`·`textarea`가 클래스와 무관하게 44px·토큰 테두리를 가짐
+
+- [ ] **Step 1: 실패 테스트 작성**
+
+```ts
+// apps/web/src/styles/globalCss.test.ts
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const css = readFileSync(new URL("./global.css", import.meta.url), "utf8");
+
+describe("입력 기본 스타일", () => {
+  // 선택자 문자열 하나에 의존하지 않고, 범위 제한 없는 규칙이 실제 속성을 갖는지 검사합니다(2026-10-18 Codex 지적 15).
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ selector: selector.trim(), body }));
+  const unscoped = rules.filter((rule) => /^:where\(input:not\(\[type="checkbox"\]\)/.test(rule.selector) && !/^:where\(\./.test(rule.selector));
+  it("입력·선택·장문 기본 규칙이 특정 클래스 범위 밖에서도 실제 높이·테두리를 준다", () => {
+    expect(unscoped.length).toBeGreaterThan(0);
+    const base = unscoped.find((rule) => !rule.selector.includes(":hover"))!;
+    expect(base.selector).toMatch(/select/); expect(base.selector).toMatch(/textarea/);
+    expect(base.body).toMatch(/min-height:\s*var\(--control-height\)/);
+    expect(base.body).toMatch(/border:/);
+  });
+  it("예전의 클래스 범위 제한 규칙은 남아 있지 않다", () => {
+    expect(rules.some((rule) => /^:where\(\.field-grid, \.filter-bar/.test(rule.selector) && /input/.test(rule.selector))).toBe(false);
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/styles/globalCss.test.ts`
+Expected: FAIL (첫 정규식 불일치)
+
+- [ ] **Step 3: 규칙 범위 변경**
+
+`global.css` 151~156행의 선택자 `:where(.field-grid, .filter-bar, .stacked-label, .action-row, .preview-tools-field) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea)`를 아래로 바꾼다(속성 본문은 유지). hover 규칙도 같은 방식으로 바꾼다.
+
+```css
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
+  /* 기존 151행 본문 그대로: width·min-height: var(--control-height)·border·radius·padding·background·color */
+}
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):hover:not(:disabled) { border-color: var(--color-control-hover); }
+```
+
+- [ ] **Step 4: 통과·회귀 확인**
+
+Run: `npm run test --workspace @outfoot/web`
+Expected: PASS(기존 테스트 포함). 이어서 `npm run dev` 화면에서 최종결과·관리자 필터 선택 상자 높이 44px 확인(Task 23 캡처에 포함).
+
+- [ ] **Step 5: 검토 준비** — 변경 파일을 정리하고 커밋은 사용자 요청 시.
+
+---
+
+### Task 2: 원답 없는 상담을 ‘판정 불가’로 표시
+
+**Files:**
+- Modify: `apps/web/src/components/consultations/consultationFormat.ts:48-50`
+- Modify: `apps/web/src/components/consultations/consultationFormat.test.ts:33-35`
+- Modify: `apps/web/src/components/work/ConsultationWorkPanel.vue:221` (Task 10에서 정보 줄로 옮기기 전 임시 반영)
+
+**Interfaces:**
+- Produces:
+  - `safetyBadge(item): { label: string; tone: "warning" | "success" | "neutral" | "unavailable" }` — **건수만 있는 곳**(상담 목록·홈 작업함·환자 회차 행) 공용. `safetySummary`는 `safetyBadge(item).label`을 반환하도록 유지(기존 호출부 호환).
+  - `workSafetyBadge(work: Pick<ConsultationWorkResponse, "submission" | "safetyFlags">)` — **상담 작업 공간 전용**(정보 줄·요약 패널, 이 Task에서는 `ConsultationWorkPanel.vue:221`).
+
+**판정 불가의 근거(최종 검토 R4)**: 현재 `supabase/functions/api/database.ts:162`의 `withSafetyCounts`는 제출 원답이 없을 때와 제출 정의 버전을 지원하지 않을 때 **모두** 두 건수를 `null`로 보냅니다(`supported = safetySubmission !== null && definitionByVersion(...) !== undefined`). 그래서 건수만으로는 사유를 알 수 없고, 목록에서 ‘원답 없음’이라고 단정하면 미지원 버전 상담을 잘못 안내합니다. 목록 행의 링크 상태(`questionnaireLink.state`)·상담 상태로 사유를 추측하지도 않습니다(서버가 확인한 근거가 아니며, 환자 회차 행에는 링크 상태도 없음). 목록에서 사유까지 보여 주려면 목록 응답에 사유 필드를 더하는 계약 변경이 필요한데, 이는 승인된 API 4항목 밖이므로 이번 범위에 넣지 않습니다(필요하면 별도 결정). 기존 필터 도움말(`ConsultationListPanel.vue:147` “원답 미제출·지원하지 않는 질문지 버전은 판정 불가”)과 필터 값 `UNAVAILABLE`의 의미와도 일치합니다.
+
+- [ ] **Step 1: 실패 테스트로 기대값 변경**
+
+```ts
+// consultationFormat.test.ts (기존 31~38행 ‘주의신호 요약’ describe 교체 + 추가)
+import { questionnaireV1 } from "@outfoot/questionnaire-definitions";
+import { safetyBadge, safetySummary, workSafetyBadge } from "./consultationFormat";
+
+describe("목록 주의 표시(건수만 있는 곳)", () => {
+  it.each([
+    ["미제출(건수 null)", { safetyFlagCount: null, unreviewedSafetyFlagCount: null }, { label: "판정 불가", tone: "unavailable" }],
+    ["미지원 버전(서버가 같은 null을 보냄)", { safetyFlagCount: null, unreviewedSafetyFlagCount: null }, { label: "판정 불가", tone: "unavailable" }],
+    ["지원 버전·후보 0건", { safetyFlagCount: 0, unreviewedSafetyFlagCount: 0 }, { label: "주의 없음", tone: "neutral" }],
+    ["미확인 후보", { safetyFlagCount: 3, unreviewedSafetyFlagCount: 2 }, { label: "주의 미확인 2", tone: "warning" }],
+    ["모두 확인", { safetyFlagCount: 3, unreviewedSafetyFlagCount: 0 }, { label: "주의 모두 확인 3", tone: "success" }],
+  ] as const)("%s", (_name, counts, expected) => {
+    expect(safetyBadge(counts)).toEqual(expected);
+  });
+  it("건수가 없으면 사유를 단정하지 않는다(‘원답 없음’을 붙이지 않음)", () => {
+    expect(safetySummary({})).toBe("판정 불가");
+    expect(safetySummary({ safetyFlagCount: null, unreviewedSafetyFlagCount: null })).not.toContain("원답 없음");
+  });
+});
+describe("작업 공간 주의 표시(서버가 보낸 제출 원답으로 구분)", () => {
+  const flag = (reviewStatus: "UNCONFIRMED" | "CONFIRMED") => ({ questionId: "C05", label: "합성 주의", values: ["출혈"], reviewStatus, note: "" });
+  it("제출이 없으면 ‘원답 없음’, 제출은 있으나 정의 버전이 없으면 ‘지원하지 않는 질문지’, 지원 버전이면 건수", () => {
+    expect(workSafetyBadge({ submission: null, safetyFlags: [] })).toEqual({ label: "판정 불가 · 원답 없음", tone: "unavailable" });
+    expect(workSafetyBadge({ submission: { definitionVersion: "unsupported-v0" } as never, safetyFlags: [] })).toEqual({ label: "판정 불가 · 지원하지 않는 질문지", tone: "unavailable" });
+    expect(workSafetyBadge({ submission: { definitionVersion: questionnaireV1.version } as never, safetyFlags: [] })).toEqual({ label: "주의 없음", tone: "neutral" });
+    expect(workSafetyBadge({ submission: { definitionVersion: questionnaireV1.version } as never, safetyFlags: [flag("UNCONFIRMED"), flag("CONFIRMED")] })).toEqual({ label: "주의 미확인 1", tone: "warning" });
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/components/consultations/consultationFormat.test.ts`
+Expected: FAIL (`safetyBadge`·`workSafetyBadge` 없음)
+
+- [ ] **Step 3: 구현**
+
+```ts
+// consultationFormat.ts 48~50행 교체
+import type { ConsultationWorkResponse } from "@outfoot/contracts";
+import { definitionByVersion } from "@outfoot/questionnaire-definitions";
+export type SafetyTone = "warning" | "success" | "neutral" | "unavailable";
+export type SafetyBadge = { label: string; tone: SafetyTone };
+/** 건수만 있는 목록용. null·누락은 미제출·미지원 버전·이전 응답을 구분할 수 없으므로 중립 ‘판정 불가’입니다(R4). */
+export function safetyBadge(item: { safetyFlagCount?: number | null; unreviewedSafetyFlagCount?: number | null }): SafetyBadge {
+  if (item.safetyFlagCount == null || item.unreviewedSafetyFlagCount == null) return { label: "판정 불가", tone: "unavailable" };
+  if (item.safetyFlagCount === 0) return { label: "주의 없음", tone: "neutral" };
+  if (item.unreviewedSafetyFlagCount > 0) return { label: `주의 미확인 ${item.unreviewedSafetyFlagCount}`, tone: "warning" };
+  return { label: `주의 모두 확인 ${item.safetyFlagCount}`, tone: "success" };
+}
+export function safetySummary(item: { safetyFlagCount?: number | null; unreviewedSafetyFlagCount?: number | null }): string {
+  return safetyBadge(item).label;
+}
+/** 작업 공간용. 서버가 보낸 제출 원답(work.submission)과 정의 버전 지원 여부로만 사유를 구분합니다. */
+export function workSafetyBadge(work: Pick<ConsultationWorkResponse, "submission" | "safetyFlags">): SafetyBadge {
+  if (!work.submission) return { label: "판정 불가 · 원답 없음", tone: "unavailable" };
+  if (!definitionByVersion(work.submission.definitionVersion)) return { label: "판정 불가 · 지원하지 않는 질문지", tone: "unavailable" };
+  const unconfirmed = work.safetyFlags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length;
+  return safetyBadge({ safetyFlagCount: work.safetyFlags.length, unreviewedSafetyFlagCount: unconfirmed });
+}
+```
+
+`ConsultationWorkPanel.vue:221`의 주의 배지 식(`!work.submission ? '주의신호 미확인' : definition ? … : '주의신호 판정 불가'`)을 `workSafetyBadge(work)`의 `label`·`tone`으로 바꾼다(`unavailable`은 Task 10 전까지 `UiStatusBadge`의 `neutral`로 표시).
+
+- [ ] **Step 4: 통과 확인**
+
+Run: `npm run test --workspace @outfoot/web`
+Expected: PASS. 기존 목록·환자 회차 테스트의 ‘주의신호 미확인’ 기대값이 건수 없는 사례에서 실패하면 ‘판정 불가’로, 작업 화면 테스트는 ‘판정 불가 · 원답 없음’ 또는 ‘판정 불가 · 지원하지 않는 질문지’로 갱신(의도된 변경). 목록 기대값에 ‘원답 없음’을 넣지 않습니다.
+
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 3: 최종 결론 기본값 제거
+
+**Files:**
+- Modify: `apps/web/src/components/work/FinalReportsPanel.vue:31,80`
+- Test: `apps/web/src/components/work/FinalReportsPanel.test.ts`
+
+**Interfaces:**
+- Produces: 편집 상태 `EditContent = Omit<FinalReportContent, "decision"> & { decision: FinalDecision | null }`. 저장 요청은 `decision !== null`일 때만 생성.
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("새 작성본은 결론이 선택되지 않은 상태로 시작하고, 고르기 전에는 초안 저장을 보내지 않는다", async () => {
+  const { wrapper, api } = await mountPanel({ draft: null, canEdit: true });   // 기존 테스트 하네스 사용
+  await flushPromises();
+  expect(wrapper.find('[data-test="decision"] input:checked').exists()).toBe(false);
+  await wrapper.find('[data-test="save"]').trigger("click");
+  expect(api.saveFinalDraft).not.toHaveBeenCalled();
+  expect(wrapper.text()).toContain("결론을 먼저 선택해 주세요");
+});
+```
+
+- [ ] **Step 2: 실패 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/components/work/FinalReportsPanel.test.ts`
+Expected: FAIL (기본값 ‘보류’로 저장 요청 발생)
+
+- [ ] **Step 3: 구현**
+
+```ts
+type EditContent = Omit<FinalReportContent, "decision"> & { decision: FinalDecision | null };
+function blank(): EditContent {
+  return { decision: null, internalConclusion: "", customer: { summary: "", direction: "", precautions: "", followUpDate: null, followUpReason: "" }, closureReason: "", revisionReason: "", sourceRunId: null };
+}
+const decisionError = ref("");
+async function send(recover = false, finalize = false) {
+  if (!recover && edit.value && edit.value.decision === null) { decisionError.value = "결론을 먼저 선택해 주세요."; return; }
+  decisionError.value = "";
+  // 기존 send 본문: 요청 본문 생성 시 { ...edit.value, decision: edit.value.decision as FinalDecision }
+}
+```
+
+결론 입력은 Task 15에서 `UiChoiceGroup`(`data-test="decision"`)으로 바꾸므로, 이 Task에서는 기존 `<select>`에 `<option :value="null" disabled>결론 선택</option>`을 첫 항목으로 추가해 테스트 선택자를 `select` 기준으로 맞춘다(`expect(select.element.value).toBe("")`).
+
+- [ ] **Step 4: 통과 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/components/work/FinalReportsPanel.test.ts`
+Expected: PASS
+
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 4: 공통 모달 층과 위험 행동 확인 대화상자·파일 삭제 확인
+
+이 Task가 **첫 모달 부품**을 만들므로 공통 모달 층(`app/modalStack.ts`)도 여기서 만들고, 기존 `UiDialog`를 같은 층으로 옮깁니다(최종 검토 R1). 계획 이전 판은 `#app` 전체를 inert로 만들면서 확인 창과 기존 `UiDialog`를 `#app` 안에 두었고, 사이드 패널 안에서 연 확인 창은 inert인 패널 하위에 놓였습니다(Codex 메모리 검사로 확인). 이번 구조는 모든 모달을 `#app` 밖 `#modal-root`의 **형제 층**으로 렌더해 그 문제를 없앱니다.
+
+**Files:**
+- Create: `apps/web/src/app/modalStack.ts`, `apps/web/src/app/modalStack.test.ts`
+- Create: `apps/web/src/components/ui/UiConfirmDialog.vue`, `apps/web/src/components/ui/UiConfirmDialog.test.ts`
+- Create: `apps/web/src/test/dom.ts`, `apps/web/src/test/files.ts`(테스트 하네스 절의 코드)
+- Modify: `apps/web/src/components/ui/UiDialog.vue`(공통 모달 층, props·emit·`persistent` 의미 유지), `apps/web/src/test/setup.ts`(안전망 `resetModalStackForTest()`), `apps/web/src/app/stickyFocus.ts:19,21`·`stickyFocus.test.ts`(대화상자 판별에 `[role="alertdialog"]`·`.modal-layer` 추가), `apps/web/src/styles/global.css:268`(`.modal-layer`, 배경의 `z-index`를 층으로 이동)
+- Modify(테스트 이전, Step 4): 기존 `UiDialog` 소비 테스트 — `pages/WorkPage.test.ts`, `pages/PreviewPages.test.ts`, `pages/WorkSessionEnd.test.ts`, `pages/WorkDraft.test.ts`, `components/consultations/ConsultationsPage.test.ts`, `components/work/FinalReportsPanel.test.ts`, `components/work/ConsultationWorkPanel.test.ts`, `components/patients/PatientsPage.test.ts`, `components/admin/AdminRecordsPanel.test.ts`, `components/admin/AdminUsersPanel.test.ts`, `components/media/MediaPanel.test.ts`(사진 크게 보기), 그 밖에 Step 4 검색에 걸리는 파일
+- Modify: `apps/web/src/components/media/MediaPanel.vue:170,228`
+- Test: `apps/web/src/components/media/MediaPanel.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `app/modalStack.ts`: `modalHost(): HTMLElement`(없으면 body 직속 `#modal-root`를 만들어 반환, `#app` 밖), `openModal(id: symbol): void`(순서 끝에 넣고 그때의 초점 요소를 기억, `#app`에 `inert`), `closeModal(id: symbol): ClosedModal | null`(순서에서 빼고 남은 모달이 없으면 `#app` inert 해제. **재검토 N4**: 순서에 없던 모달이면 `null`, 실제로 뺐으면 `{ returnFocus }` — 열 때 기억한 초점 요소, 없으면 `null`), `restoreFocus(closed: ClosedModal | null): Promise<void>`(`null`이면 아무것도 하지 않음. 아니면 nextTick 뒤 ① 지금 초점이 조작 가능한 위치면 그대로 ② 연 버튼이 조작 가능하면 연 버튼 ③ 아니면 남은 최상위 층의 `tabindex="-1"` 대상), `isTopModal(id): boolean`(반응형), `modalDepth(id): number`(열린 순서 0부터, 닫힘 -1), `modalLayerAttrs(id)`(재검토 N1), `openModalCount(): number`, `resetModalStackForTest(): void`.
+  - **층 구조(모든 모달 공통)**: `<Teleport :to="modalHost()"><div class="modal-layer" v-bind="modalLayerAttrs(id)">배경 + 패널</div></Teleport>`. `modalLayerAttrs(id)`는 `style.zIndex = 50 + 모달 순서 깊이`, `data-modal-depth`, 맨 위가 아니면 `inert`를 함께 돌려줍니다(재검토 N1). **표시 순서·inert·Esc/Tab/바깥 클릭 처리·테스트 도우미 `bodyButton`이 모두 같은 모달 순서(`isTopModal`·`modalDepth`)를 기준**으로 하며, ‘나중에 연 층이 DOM 뒤에 생긴다’는 가정은 쓰지 않습니다(미리 마운트된 `UiSidePanel`은 닫혀 있어도 Teleport 위치가 먼저 정해짐). 중첩해서 열어도 DOM에서는 `#modal-root` 아래 형제 층이므로 위 층이 아래 층의 inert를 상속하지 않고, 위 층의 키·클릭 이벤트가 아래 층으로 전파되지 않습니다. 맨 위 층만 inert가 없고, 아래 층과 `#app`은 inert입니다.
+  - 열기·닫기 순서: 열 때 `onBeforeMount`(대화상자)·`open` 감시(사이드 패널)에서 `openModal` → 첫 렌더부터 맨 위 층. 닫을 때 `closeModal`(순서 제거, 마지막이면 `#app` inert 해제) → nextTick(아래 층의 inert 해제가 DOM에 반영) → `restoreFocus`(위 층을 연 버튼, 마지막이면 원래 초점). 세 소비처(`UiDialog`·`UiConfirmDialog`·`UiSidePanel`)는 모두 `restoreFocus(closeModal(id))` 한 가지 형태로만 부르며, 처음부터 닫혀 있던 패널의 언마운트·중복 정리는 `closeModal`이 `null`을 돌려 초점을 건드리지 않습니다(재검토 N4).
+  - `<UiConfirmDialog title target confirm-label tone="danger" :busy :confirm-disabled :cancel-disabled @confirm @cancel>` — `target: Array<{ label: string; value: string }>`(대상 정보), 기본 slot = 영향 설명. 열리면 **취소 버튼**에 포커스(취소가 막혀 있으면 첫 조작 요소), Esc·취소 = `cancel`, 처리 중(`busy`)이나 `cancelDisabled`이면 닫지 않음(`cancelDisabled`는 재검토 N5 — Task 22의 결과 불명 대기에서 현행 ‘취소 비활성’을 유지하기 위한 것, 기본 false). 바깥 클릭으로 닫지 않음. `data-test` 등 나머지 속성은 `inheritAttrs: false`로 `role="alertdialog"` 패널에 붙입니다(Teleport 루트에는 속성이 상속되지 않음).
+  - `UiDialog`(기존 props `title`·`persistent`, emit `close` 그대로): 같은 층 구조. `persistent`는 지금처럼 **바깥 클릭만** 막고 Esc·닫기 버튼은 그대로(`TemporaryPasswordDialog.vue:27`의 임시 비밀번호 전달, `FinalReportsPanel.vue:96`의 `:persistent="busy"`). 소비처가 넘기는 나머지 속성(`AdminRecordsPanel.vue:81`의 `busy` 등)은 `role="dialog"` 패널에 붙입니다.
+  - 맨 위가 아닌 층은 Esc·Tab·바깥 클릭을 처리하지 않습니다(브라우저에서는 inert가 막고, JSDOM에서는 이 조건이 막음).
+
+- [ ] **Step 1: 실패 테스트(공통 모달 층)**
+
+```ts
+// apps/web/src/app/modalStack.test.ts — JSDOM은 inert의 실제 포커스·포인터 차단을 구현하지 않으므로
+// DOM 구조(층 위치·inert 속성과 조상)·Esc 전파·초점 복귀 호출만 검사합니다. 실제 차단은 Task 23 브라우저 확인.
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
+import { defineComponent, ref } from "vue";
+import UiConfirmDialog from "../components/ui/UiConfirmDialog.vue";
+import UiDialog from "../components/ui/UiDialog.vue";
+import { appRoot, bodyFind, bodyGet, topModalLayer } from "../test/dom";
+import { closeModal, openModalCount, restoreFocus } from "./modalStack";
+
+const mounted: VueWrapper[] = [];
+afterEach(() => { mounted.splice(0).forEach((wrapper) => wrapper.unmount()); document.body.innerHTML = ""; });
+// 실제 화면처럼 대화상자 안의 버튼이 확인 창을 엽니다(계정 관리 → 위험 행동 확인과 같은 중첩).
+const Nested = defineComponent({
+  components: { UiDialog, UiConfirmDialog },
+  props: { persistent: { type: Boolean, default: false } },
+  setup() { return { dialog: ref(false), confirm: ref(false), closed: ref(0) }; },
+  template: `<button id="opener-a" type="button" @click="dialog = true">계정 관리</button>
+    <UiDialog v-if="dialog" title="계정 관리" :persistent="persistent" @close="dialog = false; closed++">
+      <button id="opener-b" type="button" @click="confirm = true">사용 중지…</button>
+      <input id="dialog-input" aria-label="합성 입력">
+      <UiConfirmDialog v-if="confirm" title="사용 중지할까요?" confirm-label="사용 중지" :target="[{ label: '계정', value: '합성 시술자' }]" data-test="confirm-layer" @cancel="confirm = false" @confirm="confirm = false" />
+    </UiDialog>`,
+});
+async function openDialog(props: { persistent?: boolean } = {}) {
+  const wrapper = mount(Nested, { attachTo: appRoot(), props }); mounted.push(wrapper);
+  const opener = bodyGet("#opener-a"); (opener.element as HTMLElement).focus();
+  await opener.trigger("click"); await flushPromises();
+  return wrapper;
+}
+async function openConfirm() {
+  const opener = bodyGet("#opener-b"); (opener.element as HTMLElement).focus();
+  await opener.trigger("click"); await flushPromises();
+}
+// 층이 없으면(예: Teleport 전 구조) TypeError가 아니라 기대값 불일치로 실패하도록 먼저 확인합니다(하네스 규칙 3).
+const layerOf = (selector: string) => { const layer = bodyGet(selector).element.closest(".modal-layer"); expect(layer, `${selector}의 모달 층`).not.toBeNull(); return layer!; };
+
+describe("공통 모달 층", () => {
+  it("모달은 #app 밖 #modal-root의 자기 층에 렌더되고, 배경 #app만 inert다", async () => {
+    await openDialog();
+    const layer = layerOf('[role="dialog"]');
+    expect(layer.parentElement?.id).toBe("modal-root");
+    expect(document.getElementById("app")!.contains(layer)).toBe(false);
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(true);
+    expect(layer.closest("[inert]")).toBeNull();
+    expect(document.activeElement?.textContent).toBe("계정 관리");          // 제목에 첫 초점(현행 UiDialog)
+  });
+  it("대화상자 안에서 연 확인 창은 아래 대화상자의 하위가 아닌 형제 층이고, 아래 층만 inert다", async () => {
+    await openDialog(); await openConfirm();
+    const confirm = bodyGet('[role="alertdialog"]');
+    expect(confirm.attributes("data-test")).toBe("confirm-layer");              // 나머지 속성은 패널에 붙음
+    expect(confirm.element.closest("[inert]")).toBeNull();                      // 위 층은 inert 조상이 없음
+    expect(layerOf('[role="dialog"]').hasAttribute("inert")).toBe(true);
+    expect(document.querySelectorAll("#modal-root > .modal-layer")).toHaveLength(2);
+    expect(document.activeElement?.textContent).toBe("취소");
+    const confirmLayer = confirm.element.closest<HTMLElement>(".modal-layer")!;
+    expect(Number(confirmLayer.style.zIndex)).toBeGreaterThan(Number((layerOf('[role="dialog"]') as HTMLElement).style.zIndex));   // 표시 순서 = 모달 순서(재검토 N1)
+    expect(topModalLayer()).toBe(confirmLayer);
+  });
+  it("아래 층에서 일어난 Tab·Esc는 처리하지 않는다(맨 위 층만 키 처리, 재검토 N3)", async () => {
+    await openDialog(); await openConfirm();
+    const lower = bodyGet('[role="dialog"]').element;
+    for (const key of ["Tab", "Escape"]) {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      lower.dispatchEvent(event);
+      expect(event.defaultPrevented, key).toBe(false);
+    }
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
+    expect(bodyFind('[role="alertdialog"]')).not.toBeNull();
+  });
+  it("위 확인 창의 Esc는 그 창만 닫고 아래 대화상자로 전파되지 않으며, 초점은 확인 창을 연 버튼으로 돌아온다", async () => {
+    const wrapper = await openDialog(); await openConfirm();
+    await bodyGet('[role="alertdialog"]').trigger("keydown", { key: "Escape" }); await flushPromises();
+    expect(bodyFind('[role="alertdialog"]')).toBeNull();
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
+    expect(wrapper.vm.closed).toBe(0);
+    expect(layerOf('[role="dialog"]').hasAttribute("inert")).toBe(false);       // 아래 층이 다시 맨 위
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(true);   // 아래 대화상자가 열려 있어 유지
+    expect(document.activeElement?.id).toBe("opener-b");
+  });
+  it("아래 층의 바깥 영역을 눌러도 닫히지 않는다(맨 위 층만 처리)", async () => {
+    await openDialog(); await openConfirm();
+    await layerOf('[role="dialog"]').querySelector<HTMLElement>(".dialog-backdrop")!.click(); await flushPromises();
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
+    expect(bodyFind('[role="alertdialog"]')).not.toBeNull();
+  });
+  it("마지막 모달을 닫으면 #app inert를 풀고 처음 연 버튼으로 초점이 돌아간다", async () => {
+    await openDialog();
+    await bodyGet('[role="dialog"]').trigger("keydown", { key: "Escape" }); await flushPromises();
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement?.id).toBe("opener-a");
+    expect(openModalCount()).toBe(0);
+  });
+  it("persistent 대화상자는 바깥 클릭으로 닫히지 않고 Esc로는 닫힌다(임시 비밀번호 전달 의미 유지)", async () => {
+    await openDialog({ persistent: true });
+    await bodyGet(".dialog-backdrop").trigger("click"); await flushPromises();
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
+    await bodyGet('[role="dialog"]').trigger("keydown", { key: "Escape" }); await flushPromises();
+    expect(bodyFind('[role="dialog"]')).toBeNull();
+  });
+  it("순서에 없던 모달을 정리해도(중복 정리·처음부터 닫힘) 순서와 현재 입력 초점이 바뀌지 않는다(재검토 N4)", async () => {
+    await openDialog();
+    const input = bodyGet("#dialog-input").element as HTMLInputElement; input.focus();
+    const stale = Symbol("stale");
+    expect(closeModal(stale)).toBeNull();                  // 실제로 뺀 항목이 없음
+    await restoreFocus(closeModal(stale)); await flushPromises();
+    expect(openModalCount()).toBe(1);
+    expect(document.activeElement).toBe(input);            // 남은 최상위 층으로 끌어가지 않음
+  });
+  it("모달이 열린 채 화면이 언마운트되면 순서·#app inert·층이 남지 않는다", async () => {
+    const wrapper = await openDialog(); await openConfirm();
+    expect(openModalCount()).toBe(2);
+    mounted.splice(mounted.indexOf(wrapper), 1); wrapper.unmount(); await flushPromises();
+    expect(openModalCount()).toBe(0);
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(false);
+    expect(document.querySelectorAll("#modal-root > .modal-layer")).toHaveLength(0);
+  });
+});
+```
+
+```ts
+// UiConfirmDialog.test.ts
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
+import { appRoot, bodyButton, bodyGet } from "../../test/dom";
+import UiConfirmDialog from "./UiConfirmDialog.vue";
+
+const mounted: VueWrapper[] = [];
+afterEach(() => { mounted.splice(0).forEach((wrapper) => wrapper.unmount()); document.body.innerHTML = ""; });
+describe("위험 행동 확인", () => {
+  it("대상 정보와 영향을 보여 주고 취소에 첫 포커스를 둔다", async () => {
+    const wrapper = mount(UiConfirmDialog, { attachTo: appRoot(), props: { title: "파일을 삭제할까요?", confirmLabel: "파일 삭제", target: [{ label: "파일", value: "발도장 · 왼쪽" }] }, slots: { default: "원본은 보존됩니다." } });
+    mounted.push(wrapper); await flushPromises();
+    expect(bodyGet('[role="alertdialog"]').attributes("aria-labelledby")).toBeTruthy();
+    expect(bodyGet('[role="alertdialog"]').text()).toContain("발도장 · 왼쪽");   // Teleport되므로 wrapper.text()가 아님
+    expect(document.activeElement?.textContent).toContain("취소");
+  });
+  it("Esc와 취소는 cancel, 확인은 confirm, 처리 중에는 닫지 않는다", async () => {
+    const wrapper = mount(UiConfirmDialog, { attachTo: appRoot(), props: { title: "t", confirmLabel: "삭제", target: [], busy: true } });
+    mounted.push(wrapper); await flushPromises();
+    await bodyGet('[role="alertdialog"]').trigger("keydown", { key: "Escape" });
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+    await wrapper.setProps({ busy: false });
+    await bodyGet('[role="alertdialog"]').trigger("keydown", { key: "Escape" });
+    expect(wrapper.emitted("cancel")).toHaveLength(1);
+    await bodyGet('[data-test="confirm"]').trigger("click");
+    expect(wrapper.emitted("confirm")).toHaveLength(1);
+  });
+  // 재검토 N3: JSDOM에서는 키 이벤트 차단(defaultPrevented)과 focus() 호출 결과만 검사합니다. 실제 Tab 이동은 Task 23 브라우저 확인.
+  it("처리 중이라 누를 요소가 없으면 Tab·Shift+Tab을 막고 초점을 패널에 두며, Esc로 닫지 않는다", async () => {
+    const wrapper = mount(UiConfirmDialog, { attachTo: appRoot(), props: { title: "t", confirmLabel: "삭제", target: [] } });
+    mounted.push(wrapper); await flushPromises();
+    const panel = bodyGet('[role="alertdialog"]').element as HTMLElement;
+    expect(document.activeElement?.textContent).toBe("취소");
+    await wrapper.setProps({ busy: true }); await flushPromises();
+    expect(document.activeElement).toBe(panel);                     // 초점이 있던 취소 버튼이 비활성화되면 패널(tabindex="-1")로
+    for (const shiftKey of [false, true]) {
+      const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      panel.dispatchEvent(event);
+      expect(event.defaultPrevented, `shift=${shiftKey}`).toBe(true);
+      expect(document.activeElement).toBe(panel);
+    }
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(wrapper.emitted("cancel")).toBeUndefined();               // 처리 중 Esc·취소로 닫지 않는 기존 계약
+  });
+  it("처음부터 처리 중이면 패널에 초점을 두고, 처리가 끝나면 취소 버튼으로 돌려 Tab 순환을 이어 간다", async () => {
+    const wrapper = mount(UiConfirmDialog, { attachTo: appRoot(), props: { title: "t", confirmLabel: "삭제", target: [], busy: true } });
+    mounted.push(wrapper); await flushPromises();
+    const panel = bodyGet('[role="alertdialog"]').element as HTMLElement;
+    expect(document.activeElement).toBe(panel);
+    await wrapper.setProps({ busy: false }); await flushPromises();
+    expect(document.activeElement?.textContent).toBe("취소");
+    (bodyGet('[data-test="confirm"]').element as HTMLElement).focus();
+    const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    panel.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement?.textContent).toBe("취소");        // 마지막 → 첫 요소로 순환
+  });
+  it("cancelDisabled이면 취소·Esc로 닫지 않고 첫 조작 요소에 초점을 둔다(재검토 N5 — 결과 불명 대기용)", async () => {
+    const wrapper = mount(UiConfirmDialog, { attachTo: appRoot(), props: { title: "t", confirmLabel: "삭제", target: [], cancelDisabled: true, confirmDisabled: true }, slots: { default: '<button id="recover" type="button">같은 요청으로 결과 확인</button>' } });
+    mounted.push(wrapper); await flushPromises();
+    expect(bodyButton("취소").attributes("disabled")).toBeDefined();
+    expect(document.activeElement?.id).toBe("recover");
+    bodyGet('[role="alertdialog"]').element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(wrapper.emitted("cancel")).toBeUndefined();
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/app/modalStack.test.ts src/components/ui/UiConfirmDialog.test.ts`
+Expected: FAIL (`modalStack`·`UiConfirmDialog` 없음, 하네스 `dom.ts`는 이 Task에서 먼저 만듦)
+
+- [ ] **Step 3: 구현**
+
+```ts
+// apps/web/src/app/modalStack.ts — 열린 모달(UiDialog·UiConfirmDialog·UiSidePanel)의 공통 층과 순서(최종 검토 R1)
+import { nextTick, shallowRef } from "vue";
+type Entry = { id: symbol; returnFocus: HTMLElement | null };
+const HOST_ID = "modal-root";
+const stack = shallowRef<readonly Entry[]>([]);
+/** 모든 모달이 Teleport할 독립 영역. body 직속이라 #app의 inert를 상속하지 않습니다. */
+export function modalHost(): HTMLElement {
+  let host = document.getElementById(HOST_ID);
+  if (!host) { host = document.createElement("div"); host.id = HOST_ID; document.body.append(host); }
+  return host;
+}
+function syncBackground(): void {
+  const app = document.getElementById("app");
+  if (stack.value.length) app?.setAttribute("inert", ""); else app?.removeAttribute("inert");
+}
+export function openModal(id: symbol): void {
+  if (stack.value.some((entry) => entry.id === id)) return;
+  const active = document.activeElement;
+  stack.value = [...stack.value, { id, returnFocus: active instanceof HTMLElement && active !== document.body ? active : null }];
+  syncBackground();
+}
+/** closeModal 결과(재검토 N4). null = 순서에 없던 모달(처음부터 닫혀 있었거나 이미 정리됨) → 초점을 건드리지 않음.
+ * 객체 = 실제로 순서에서 뺐음. returnFocus는 그 모달을 열 때의 초점 요소(없으면 null). */
+export type ClosedModal = { returnFocus: HTMLElement | null };
+/** 순서에서 빼고 배경을 맞춥니다. 여러 번 불러도 안전하며, 두 번째부터는 null입니다. */
+export function closeModal(id: symbol): ClosedModal | null {
+  const entry = stack.value.find((item) => item.id === id);
+  if (!entry) return null;
+  stack.value = stack.value.filter((item) => item.id !== id);
+  syncBackground();
+  return { returnFocus: entry.returnFocus };
+}
+/** 키보드로 조작 가능한 위치에 있는 초점인지: 문서에 붙어 있고, body가 아니며, inert 조상이 없음. */
+const usableFocus = (element: Element | null): element is HTMLElement =>
+  element instanceof HTMLElement && element !== document.body && element.isConnected && !element.closest("[inert]");
+/** 남은 최상위 층(모달 순서의 마지막 = data-modal-depth가 가장 큰 층)의 초점 대상(tabindex="-1" 패널·제목). N1과 같은 순서를 씁니다. */
+function topLayerFocusTarget(): HTMLElement | null {
+  const depth = stack.value.length - 1;
+  return depth < 0 ? null : document.querySelector<HTMLElement>(`#${HOST_ID} > .modal-layer[data-modal-depth="${depth}"] [tabindex="-1"]`);
+}
+/** 닫힌 층 제거·남은 층의 inert 해제가 DOM에 반영된 뒤(nextTick) 실제 상태로 판단합니다(재검토 N1·N4).
+ * 1) 순서에 없던 모달의 정리(null) → 아무것도 하지 않음(다른 모달의 초점 보존)
+ * 2) 지금 초점이 조작 가능한 위치에 있음(예: 아래 층을 닫는 동안 위 층 입력칸에 있던 초점) → 그대로 둠
+ * 3) 연 버튼이 조작 가능함 → 연 버튼으로(정상적인 최상위 닫기)
+ * 4) 연 버튼이 사라졌거나 아직 inert 안 → 남은 최상위 층으로(없으면 그대로) */
+export async function restoreFocus(closed: ClosedModal | null): Promise<void> {
+  if (!closed) return;
+  await nextTick();
+  if (usableFocus(document.activeElement)) return;
+  if (usableFocus(closed.returnFocus)) { closed.returnFocus.focus(); return; }
+  topLayerFocusTarget()?.focus();
+}
+export const isTopModal = (id: symbol): boolean => stack.value.at(-1)?.id === id;
+export const openModalCount = (): number => stack.value.length;
+/** 재검토 N1: 표시 순서는 DOM 위치가 아니라 이 순서(깊이)로 정합니다. 열린 순서의 깊이(0부터), 닫혀 있으면 -1. */
+export const MODAL_BASE_Z_INDEX = 50;
+export const modalDepth = (id: symbol): number => stack.value.findIndex((entry) => entry.id === id);
+/** 층 요소에 그대로 v-bind합니다. z-index·깊이 표시·inert가 모두 같은 순서(isTopModal)를 씁니다. */
+export function modalLayerAttrs(id: symbol): { style: { zIndex: number }; "data-modal-depth": number; inert: true | undefined } {
+  const depth = modalDepth(id);
+  return { style: { zIndex: MODAL_BASE_Z_INDEX + Math.max(depth, 0) }, "data-modal-depth": depth, inert: isTopModal(id) ? undefined : true };
+}
+/** 테스트 격리용 안전망: 남은 순서·#app inert·모달 영역을 지웁니다. 잔여 검사는 각 모달 테스트가 직접 합니다. */
+export function resetModalStackForTest(): void {
+  stack.value = [];
+  document.getElementById("app")?.removeAttribute("inert");
+  document.getElementById(HOST_ID)?.remove();
+}
+```
+
+```vue
+<!-- UiDialog.vue(기존 파일 교체 — props·emit·문구·persistent 의미는 그대로) -->
+<script setup lang="ts">
+import { computed, nextTick, onBeforeMount, onMounted, onUnmounted, ref, useId } from "vue";
+import { closeModal, isTopModal, modalHost, modalLayerAttrs, openModal, restoreFocus } from "../../app/modalStack";
+
+// 영향이 큰 작업의 대상 확인 화면입니다. 열리면 제목으로 포커스를 옮기고, Tab을 대화상자 안에 가두며,
+// Esc·바깥 클릭·닫기로 닫힌 뒤에는 연 버튼으로 포커스를 돌려줍니다.
+// persistent: 다시 볼 수 없는 값(임시 비밀번호 등)을 보여 줄 때 바깥 클릭으로는 닫지 않습니다(Esc·닫기 버튼은 그대로).
+// 공통 모달 층(R1): #app 밖 #modal-root의 자기 층에 렌더하고, 맨 위 층일 때만 키·바깥 클릭을 처리합니다.
+defineOptions({ inheritAttrs: false });
+const props = defineProps<{ title: string; persistent?: boolean }>();
+const emit = defineEmits<{ close: [] }>();
+const titleId = useId();
+const panel = ref<HTMLElement | null>(null);
+const heading = ref<HTMLElement | null>(null);
+const id = Symbol("dialog");
+const host = modalHost();
+const isTop = computed(() => isTopModal(id));
+const layerAttrs = computed(() => modalLayerAttrs(id));   // 재검토 N1: 표시 순서·inert는 모달 순서 기준
+
+const focusable = (): HTMLElement[] => [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? [])];
+
+function onKeydown(event: KeyboardEvent): void {
+  if (!isTop.value) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    emit("close");
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const items = focusable();
+  if (items.length === 0) { event.preventDefault(); return; }
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === heading.value)) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+function onBackdrop(): void { if (isTop.value && !props.persistent) emit("close"); }
+
+onBeforeMount(() => openModal(id));   // 첫 렌더 전에 순서에 넣어 처음부터 맨 위 층으로 그리고, 연 버튼을 기억합니다.
+onMounted(async () => { await nextTick(); heading.value?.focus(); });
+onUnmounted(() => { void restoreFocus(closeModal(id)); });
+</script>
+
+<template>
+  <Teleport :to="host">
+    <div class="modal-layer" v-bind="layerAttrs">
+      <div class="dialog-backdrop" @click.self="onBackdrop">
+        <div ref="panel" class="dialog-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" v-bind="$attrs" @keydown="onKeydown">
+          <h2 :id="titleId" ref="heading" tabindex="-1">{{ title }}</h2>
+          <slot />
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+```
+
+```vue
+<!-- UiConfirmDialog.vue -->
+<script setup lang="ts">
+import { computed, nextTick, onBeforeMount, onMounted, onUnmounted, ref, useId, watch } from "vue";
+import { closeModal, isTopModal, modalHost, modalLayerAttrs, openModal, restoreFocus } from "../../app/modalStack";
+defineOptions({ inheritAttrs: false });
+// cancelDisabled(재검토 N5): 결과 불명 대기처럼 소비처가 취소를 막아야 할 때(Task 22 상담 삭제). 기본은 false.
+const props = withDefaults(defineProps<{ title: string; confirmLabel: string; target: Array<{ label: string; value: string }>; tone?: "danger" | "primary"; busy?: boolean; confirmDisabled?: boolean; cancelDisabled?: boolean }>(), { tone: "danger", busy: false, confirmDisabled: false, cancelDisabled: false });
+const emit = defineEmits<{ confirm: []; cancel: [] }>();
+const titleId = useId();
+const cancelButton = ref<HTMLButtonElement | null>(null);
+const panel = ref<HTMLElement | null>(null);
+const id = Symbol("confirm-dialog");
+const host = modalHost();
+const isTop = computed(() => isTopModal(id));
+const layerAttrs = computed(() => modalLayerAttrs(id));   // 재검토 N1: 표시 순서·inert는 모달 순서 기준
+const focusable = (): HTMLElement[] => [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])") ?? [])];
+/** 평소 초점 위치: 누를 수 있는 취소 버튼, 없으면 첫 조작 요소, 그것도 없으면 패널. */
+const restingTarget = (): HTMLElement | null => cancelButton.value && !cancelButton.value.disabled ? cancelButton.value : focusable()[0] ?? panel.value;
+const focusInside = (): boolean => !!panel.value && panel.value.contains(document.activeElement) && document.activeElement !== panel.value;
+// 재검토 N3: 처리 중(busy)에는 취소·확인이 모두 비활성이라 누를 요소가 없을 수 있습니다. 이때 Tab·Shift+Tab을 막고 패널(tabindex="-1")에 초점을 둡니다.
+function onKeydown(event: KeyboardEvent): void {
+  if (!isTop.value) return;
+  if (event.key === "Escape") { event.preventDefault(); if (!props.busy && !props.cancelDisabled) emit("cancel"); return; }
+  if (event.key !== "Tab") return;
+  const items = focusable();
+  if (!items.length) { event.preventDefault(); panel.value?.focus(); return; }
+  const first = items[0], last = items[items.length - 1];
+  if (!focusInside()) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }   // 패널 자체에 있던 초점(처리 중 뒤)도 안에서 이어 감
+  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+// 이미 초점이 있던 버튼이 처리 중 전환으로 비활성화되면(브라우저는 초점을 body로 보냄) 패널로 옮기고, 처리가 끝나면 평소 위치(취소 버튼, 막혀 있으면 첫 조작 요소)로 돌려 키보드 조작을 이어 갑니다.
+watch(() => props.busy, async (busy) => {
+  await nextTick();   // disabled 반영 뒤
+  if (!isTop.value || !panel.value) return;
+  const active = document.activeElement;
+  if (busy && (!focusInside() || (active instanceof HTMLButtonElement && active.disabled))) panel.value.focus();
+  else if (!busy && !focusInside()) restingTarget()?.focus();
+});
+onBeforeMount(() => openModal(id));
+onMounted(async () => { await nextTick(); (props.busy ? panel.value : restingTarget())?.focus(); });
+onUnmounted(() => { void restoreFocus(closeModal(id)); });
+</script>
+
+<template>
+  <Teleport :to="host">
+    <div class="modal-layer" v-bind="layerAttrs">
+      <div class="dialog-backdrop">
+        <div ref="panel" class="dialog-panel" role="alertdialog" aria-modal="true" :aria-labelledby="titleId" tabindex="-1" v-bind="$attrs" @keydown="onKeydown">
+          <h2 :id="titleId">{{ title }}</h2>
+          <dl v-if="target.length" class="detail-grid dialog-target"><div v-for="item in target" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></div></dl>
+          <div class="form-stack"><slot /></div>
+          <div class="action-bar">
+            <button ref="cancelButton" class="secondary-button" type="button" :disabled="busy || cancelDisabled" @click="emit('cancel')">취소</button>
+            <button data-test="confirm" :class="tone === 'danger' ? 'danger-button' : 'primary-button'" type="button" :disabled="busy || confirmDisabled" @click="emit('confirm')">{{ busy ? '처리 중…' : confirmLabel }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </Teleport>
+</template>
+```
+
+`global.css`:
+
+```css
+/* 공통 모달 층(R1). 표시 순서는 DOM 위치로 정하지 않습니다(재검토 N1): z-index는 층마다 modalLayerAttrs()가 인라인으로 50 + 모달 순서 깊이를 주고,
+   inert·data-modal-depth도 같은 순서를 씁니다. 미리 마운트된 패널은 DOM에서 앞쪽에 있어도 나중에 열리면 위에 보입니다. */
+.modal-layer { position: fixed; inset: 0; }
+/* 268행 .dialog-backdrop: position: fixed·z-index: 50 → 층 안을 채우는 position: absolute; inset: 0으로(나머지 속성 그대로) */
+.dialog-backdrop { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(16 35 56 / 45%); }
+```
+
+`stickyFocus.ts:19,21`의 대화상자 판별 선택자 `'[role="dialog"], .dialog-backdrop'`를 `'[role="dialog"], [role="alertdialog"], .modal-layer'`로 바꾸고, `stickyFocus.test.ts`에 `role="alertdialog"`와 `.modal-layer` 안 포커스는 스크롤하지 않는 사례를 추가합니다.
+
+- [ ] **Step 4: 기존 `UiDialog` 소비 테스트 이전(최종 검토 R7)** — `UiDialog`가 Teleport되면 기존 테스트의 `wrapper` 기준 조회가 조용히 비게 됩니다(특히 ‘없음’ 확인). 문서만 고치지 않고 아래 검색으로 **모든** 사용처를 같은 규칙으로 바꿉니다.
+
+Run: `rg -n 'role="dialog"|role=\\"dialog\\"|dialog-backdrop|alertdialog|dialogButton|저장하지 않고 이동|계속 작성|기다리기|결과를 보지 않고 이동|임시 비밀번호|링크를 재발급할까요|링크를 폐기할까요|최종확정 검토|상담 삭제 확인|감사 기록 상세|계정 관리|사용자 등록' apps/web/src -g '*.test.ts'`
+(2026-10-19 재확인: `role="dialog"` 문자만 56행·11개 파일, 위 검색 전체 96행·12개 파일 — `MediaPanel.test.ts` 포함. 건수는 참고값입니다. 완료 조건은 고정 건수가 아니라 **착수 시점에 이 검색을 다시 실행한 결과 전부**를 아래 규칙대로 옮기는 것입니다. 이전 판의 ‘57행’은 검색식 차이로 생긴 오기였습니다.)
+
+| 현행 | 바꿀 형태 |
+| --- | --- |
+| `wrapper.get('[role="dialog"]')…`·`w.find('[role="dialog"]')…` | `bodyGet('[role="dialog"]')…` |
+| `expect(wrapper.find('[role="dialog"]').exists()).toBe(false)` | `expect(bodyFind('[role="dialog"]')).toBeNull()` |
+| `expect(wrapper.find('[role="dialog"]').exists()).toBe(true)` | `expect(bodyFind('[role="dialog"]')).not.toBeNull()` |
+| 대화상자 안 버튼(`dialogButton(wrapper, label)`, `button(wrapper, "저장하지 않고 이동")` 등) | `bodyButton(label)` |
+| `wrapper.text()`로 대화상자 문구 확인 | `bodyGet('[role="dialog"]').text()` |
+| `wrapper.get(".dialog-backdrop")` | `bodyGet(".dialog-backdrop")` |
+| 포커스를 검사하는 마운트(`attachTo: document.body`) | `attachTo: appRoot()` |
+| 대화상자 밖 알림만 고르는 `!notice.element.closest('[role="dialog"]')` | 그대로(대화상자 알림은 이제 wrapper 밖) |
+
+완료 조건: `rg -n "\.(get|find|findAll)\('\[role=\"(alert)?dialog\"\]" apps/web/src -g '*.test.ts'`가 0행이고, 바꾼 테스트의 **기대 동작은 그대로**입니다(선택자만 바뀜). 대화상자 문구·버튼 이름·호출 횟수 기대값을 바꿔야 통과한다면 이전 실수이므로 멈추고 원인을 찾습니다.
+
+- [ ] **Step 5: 통과 확인(모달 층)**
+
+Run: `npm run test --workspace @outfoot/web`
+Expected: PASS(Step 1 모달 층·확인 창 테스트, 이전한 기존 대화상자 테스트 전부)
+
+- [ ] **Step 6: 실패 테스트(파일 삭제)**
+
+```ts
+// MediaPanel.test.ts 추가 — 확인 창은 Teleport되므로 body에서 찾습니다(R7). open()은 attachTo: appRoot()로 마운트.
+it("파일 삭제는 대상 정보가 있는 확인 뒤에만 요청하고, 취소하면 요청하지 않는다", async () => {
+  const { wrapper, api } = await openWithFootprints(["LEFT"]);   // 테스트 하네스 절 참조
+  await wrapper.get('[data-test="remove"]').trigger("click"); await flushPromises();
+  expect(api.removeMedia).not.toHaveBeenCalled();
+  expect(bodyGet('[role="alertdialog"]').text()).toContain("발도장 · 왼쪽");
+  await bodyButton("취소").trigger("click"); await flushPromises();
+  expect(bodyFind('[role="alertdialog"]')).toBeNull();
+  expect(api.removeMedia).not.toHaveBeenCalled();
+  await wrapper.get('[data-test="remove"]').trigger("click"); await flushPromises();
+  await bodyGet('[role="alertdialog"] [data-test="confirm"]').trigger("click"); await flushPromises();
+  expect(api.removeMedia).toHaveBeenCalledTimes(1);
+});
+```
+
+- [ ] **Step 7: MediaPanel 변경**
+
+```ts
+const removeTarget = ref<MediaAsset | null>(null);
+function askRemove(asset: MediaAsset): void { if (canReplaceOrRemove(asset)) removeTarget.value = asset; }
+function confirmRemove(): void {
+  const asset = removeTarget.value; removeTarget.value = null;
+  if (!asset) return;
+  const access = { ...props.access }; const target = { id: asset.id, version: asset.version };
+  void change(() => removeMedia(access, target), "파일 삭제");
+}
+```
+
+템플릿: 기존 삭제 버튼을 `<button data-test="remove" class="danger-button" type="button" :disabled="!canEdit" @click="askRemove(asset)">파일 삭제</button>`로, 패널 끝에 다음을 추가.
+
+```vue
+<UiConfirmDialog v-if="removeTarget" title="파일을 삭제할까요?" confirm-label="파일 삭제"
+  :target="[{ label: '파일', value: `${typeLabel(removeTarget.mediaType)} · ${sideLabel(removeTarget.laterality)}` }, { label: '등록', value: formatDateTime(removeTarget.createdAt) }]"
+  @confirm="confirmRemove" @cancel="removeTarget = null">
+  <p v-if="isPublic">이 사진은 질문지에 첨부되지 않습니다.</p>
+  <p v-else>목록과 좌우 칸에서 빠집니다. 원본 기록은 보존되며 화면에서 되돌릴 수 없습니다.</p>
+</UiConfirmDialog>
+```
+
+- [ ] **Step 8: 통과 확인**
+
+Run: `npm run test --workspace @outfoot/web`
+Expected: PASS(공개 질문지 사진 테스트에서 삭제 클릭 뒤 확인 단계를 추가해야 하면 그 테스트를 `bodyButton`으로 확인 클릭을 포함해 갱신). 실제 브라우저의 inert 차단·Tab 순환은 이 단계에서 판정하지 않고 Task 23 ‘모달 층’ 확인으로 넘깁니다.
+
+- [ ] **Step 9: 검토 준비**
+
+---
+
+### Task 5: 환경 표시 정리와 화면 문구 규칙 검사
+
+**Files:**
+- Create: `apps/web/src/app/environment.ts`, `apps/web/src/components/ui/UiEnvironmentBanner.vue`
+- Create: `apps/web/src/app/uiCopy.test.ts`
+- Modify: `apps/web/src/env.d.ts`, `.env.example`, `apps/web/src/layouts/StaffLayout.vue:111-128`, `apps/web/src/pages/LoginPage.vue:90`, `apps/web/src/components/consultations/ConsultationListPanel.vue:121`, `ConsultationIntakeNewPanel.vue`, `ConsultationIntakeDetailPanel.vue`(제안값·P42·틀린 안내), `components/admin/*`(상단 설명)
+
+**Interfaces:**
+- Produces: `isSyntheticEnvironment(env?): boolean`(공개 설정 `VITE_SYNTHETIC_ENVIRONMENT === "true"`), `<UiEnvironmentBanner />`
+
+- [ ] **Step 1: 실패 테스트(문구 규칙)**
+
+```ts
+// apps/web/src/app/uiCopy.test.ts
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const root = new URL("..", import.meta.url).pathname;
+const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+  const path = join(dir, name);
+  return statSync(path).isDirectory() ? files(path) : path.endsWith(".vue") ? [path] : [];
+});
+// 합성 시안 화면은 별도 검토 대상이라 제외합니다.
+const excluded = /(Preview|QuestionnaireTab|VisitTab|MediaTab|AnalysisTab|ResultTab)\.vue$/;
+const forbidden = [/\b[OPT]\d{2}\b/, /업무 DB/, /\bAPI\b/, /\bAuth\b/, /SUMMARY_ONLY/, /\bCURRENT\b/, /\bSTALE\b/, /실제 서버 연결/, /제안값/];
+// 기술 정보 접힘은 반드시 <details data-tech>로 표시합니다(예외 대상 식별).
+// 2026-10-18 Codex 지적 15: 보이는 문자열과 접근성 라벨을 모두 검사하고, ‘기술 정보’ 본문만 예외로 둡니다.
+// - 예외: <details data-tech> … </details>의 summary 뒤 본문(summary 자체는 보이므로 검사)
+// - 포함: 태그 사이 텍스트, {{ }} 안의 문자열 리터럴, label/aria-label/title/placeholder/confirm-label 속성값
+// 재검토 F8: 정규식 대신 Vue 템플릿 AST와 표현식 AST로 ‘출력될 수 있는’ 문자열만 모읍니다.
+// vue 패키지에 포함된 vue/compiler-sfc(parse, babelParse)를 쓰므로 새 패키지가 필요 없습니다.
+import { babelParse, parse } from "vue/compiler-sfc";
+const DISPLAY_ATTRS = new Set(["label", "aria-label", "title", "placeholder", "confirm-label", "alt", "description"]);
+const COMPARISONS = new Set(["===", "!==", "==", "!="]);
+function outputStrings(expression: string): string[] {
+  const found: string[] = [];
+  const visit = (node: any, parent: any, key: string): void => {
+    if (!node || typeof node.type !== "string") return;
+    // 출력되지 않는 위치는 제외: 비교 연산 피연산자(currentness === 'STALE'), 객체 키, 멤버 접근 속성
+    const excluded = (parent?.type === "BinaryExpression" && COMPARISONS.has(parent.operator))
+      || (parent?.type === "ObjectProperty" && key === "key") || (parent?.type === "MemberExpression" && key === "property");
+    if (node.type === "StringLiteral" && !excluded) found.push(node.value);
+    if (node.type === "TemplateLiteral") found.push(...node.quasis.map((quasi: any) => quasi.value.cooked ?? ""));
+    for (const [childKey, child] of Object.entries(node)) {
+      if (["loc", "start", "end", "extra", "leadingComments", "trailingComments", "innerComments"].includes(childKey)) continue;
+      if (Array.isArray(child)) child.forEach((item) => visit(item, node, childKey));
+      else if (child && typeof child === "object") visit(child, node, childKey);
+    }
+  };
+  visit(babelParse(`(${expression})`, { plugins: ["typescript"] }).program, null, "");
+  return found;
+}
+// 템플릿 AST 노드 종류: 0 루트, 1 요소, 2 텍스트, 5 보간, 6 정적 속성, 7 디렉티브
+const visibleText = (source: string): string => {
+  const ast = parse(source).descriptor.template?.ast;
+  const out: string[] = [];
+  const walk = (node: any): void => {
+    if (node.type === 2) out.push(node.content);
+    if (node.type === 5) out.push(...outputStrings(node.content.content));
+    if (node.type !== 0 && node.type !== 1) return;
+    for (const prop of node.props ?? []) {
+      if (prop.type === 6 && DISPLAY_ATTRS.has(prop.name) && prop.value) out.push(prop.value.content);
+      if (prop.type === 7 && prop.name === "bind" && prop.arg?.content && DISPLAY_ATTRS.has(prop.arg.content) && prop.exp) out.push(...outputStrings(prop.exp.content));
+    }
+    const techDetails = node.tag === "details" && (node.props ?? []).some((prop: any) => prop.type === 6 && prop.name === "data-tech");
+    (techDetails ? node.children.filter((child: any) => child.type === 1 && child.tag === "summary") : node.children ?? []).forEach(walk);
+  };
+  if (ast) walk(ast);
+  return out.join("\n");
+};
+it.each([
+  ['<template><UiField :label="\'API\'" /></template>', /API/, true],                       // 바인딩 속성의 문자열
+  ["<template><UiField label='API' /></template>", /API/, true],                           // 작은따옴표 정적 속성
+  ['<template><p>{{ currentness === \'STALE\' ? \'마지막으로 불러온 값\' : \'\' }}</p></template>', /STALE/, false],   // 비교값은 출력 아님
+  ['<template><p>{{ currentness === \'STALE\' ? \'마지막으로 불러온 값\' : \'\' }}</p></template>', /마지막으로 불러온 값/, true],
+  ["<template><details data-tech><summary>업무 DB</summary><p>SUMMARY_ONLY</p></details></template>", /업무 DB/, true],   // summary는 보임
+  ["<template><details data-tech><summary>기술 정보</summary><p>SUMMARY_ONLY</p></details></template>", /SUMMARY_ONLY/, false], // 기술 정보 본문만 예외
+  ["<template><p>SUMMARY_ONLY</p></template>", /SUMMARY_ONLY/, true],
+] as const)("검사기 자체 사례 %s", (source, pattern, expected) => {
+  expect(pattern.test(visibleText(source))).toBe(expected);
+});
+
+describe("화면 문구 규칙", () => {
+  it.each(files(root).filter((file) => !excluded.test(file)))("%s 화면 문구에 내부 코드·시스템 용어가 없다", (file) => {
+    const text = visibleText(readFileSync(file, "utf8"));
+    for (const pattern of forbidden) expect(text, `${pattern}`).not.toMatch(pattern);
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/app/uiCopy.test.ts`
+Expected: FAIL — StaffLayout(‘실제 서버 연결’), IntakeDetail(‘P42’, ‘제안값’), IntakeNew(‘O07’, ‘업무 DB’), Admin(‘업무 DB’, ‘API’) 등이 목록에 나옴
+
+- [ ] **Step 3: 환경 띠 구현**
+
+```ts
+// apps/web/src/app/environment.ts
+export function isSyntheticEnvironment(env: Partial<ImportMetaEnv> = import.meta.env): boolean {
+  return env.VITE_SYNTHETIC_ENVIRONMENT === "true";
+}
+```
+
+```vue
+<!-- UiEnvironmentBanner.vue -->
+<script setup lang="ts">
+import { isSyntheticEnvironment } from "../../app/environment";
+const shown = isSyntheticEnvironment();
+</script>
+<template>
+  <div v-if="shown" class="environment-banner" role="note">합성 데이터 검수 환경 · 실제 환자 정보를 입력하지 마세요</div>
+</template>
+```
+
+`env.d.ts`에 `readonly VITE_SYNTHETIC_ENVIRONMENT?: "true" | "false";`, `.env.example`에 `VITE_SYNTHETIC_ENVIRONMENT=true`(기존 Vite 웹 빌드용 예시, 운영에는 넣지 않음 주석).
+
+**Node 웹 빌드 연결(2026-10-18 Codex 지적 11)**: `apps/web/vite.node.config.ts`는 `envDir:false`, `envPrefix:[]`로 외부 VITE 값을 받지 않고 `define`에 공개값 두 개(`VITE_PLATFORM`, `VITE_API_BASE_URL`)만 명시합니다. 같은 방식으로 `'import.meta.env.VITE_SYNTHETIC_ENVIRONMENT': JSON.stringify(process.env.OUTFOOT_SYNTHETIC_ENVIRONMENT === 'true' ? 'true' : 'false')`를 추가합니다(빌드 시 명시 입력 하나만 허용, 값은 공개 표시용 불리언이라 비밀 아님). 착수 시 M06의 Docker·빌드 스크립트가 이 입력을 어떻게 전달할지(검수 이미지 true, 운영 이미지 false) 확인해 같은 Task에서 연결하고, `docs/24_RAILWAY_TRANSITION.md`의 공개 설정 목록에 추가합니다. 검증(재검토 F11): Node 웹 빌드(`apps/web`의 Node 빌드 명령, README 기준)를 true/false로 각각 만든 뒤, 각 산출물을 로컬에서 띄워 브라우저로 열고 **`.environment-banner` 요소가 렌더되는지**(true) / **렌더되지 않는지**(false)를 확인합니다. 번들 안 문자열 유무는 합격 기준으로 쓰지 않습니다(조건이 false여도 컴파일된 템플릿 문자열은 남을 수 있음). 루트 `npm run build`(기존 Vite 웹)만으로 대신하지 않습니다. `global.css`에 `.environment-banner { padding: 6px var(--space-4); background: #FFF4E5; color: #7A4A11; font-size: var(--text-sm); font-weight: 600; text-align: center; }`.
+
+- [ ] **Step 4: 개발 표시 제거·문구 교체**
+
+- `StaffLayout.vue`: `UiStatusBadge` 두 쌍(실제/시안)과 `sidebar-foot`의 연결 목록 3줄 삭제 → 레이아웃 최상단에 `<UiEnvironmentBanner />`. 합성 시안 경로(`consultationFor(...)`)일 때만 `UiStatusBadge label="시안" tone="info"` 유지.
+- `LoginPage.vue:90` 장문 → `<p class="auth-footnote">계정은 관리자에게 요청해 주세요.</p>`(환경 띠가 대신 알림).
+- `ConsultationListPanel.vue:121` 안내 상자 삭제.
+- `ConsultationIntakeNewPanel.vue` 안내 상자 → 삭제.
+- `ConsultationIntakeDetailPanel.vue`: ‘제출 가능 횟수 1회 · 제안값’ 행 삭제, ‘(… 구현 제안 P42)’ 괄호 삭제, ‘유효 72시간·제출 1회는 운영 확정 전 제안값…’ → ‘링크는 72시간 동안 한 번 제출할 수 있습니다. 재발급하면 이전 링크는 쓸 수 없습니다. 링크는 직접 전달해 주세요.’, 하단 ‘사진·분석·최종결과는 이후 연결 예정입니다’ 문단 삭제.
+- 관리자 패널 상단 설명 → ‘기관 직원 계정을 등록하고 사용 상태를 관리합니다.’(사용자), ‘기관의 전체 상담과 삭제 기록을 조회합니다.’(상담 기록), ‘주요 업무 행위와 로그인 기록을 조회합니다.’(감사 기록).
+
+- [ ] **Step 5: 통과 확인**
+
+Run: `npm run test --workspace @outfoot/web`
+Expected: PASS. `StaffLayout.test.ts`의 ‘실제 서버 연결 화면’ 기대값은 ‘배지 없음 + 환경 띠 표시(VITE_SYNTHETIC_ENVIRONMENT=true일 때)’로 갱신.
+
+- [ ] **Step 6: 검토 준비**
+
+---
+
+### Task 6: 공통 입력 부품(Field·ChoiceGroup·ScoreSelect·ToeSelect)
+
+**Files:**
+- Create: `apps/web/src/components/ui/UiField.vue`, `UiChoiceGroup.vue`, `UiScoreSelect.vue`, `UiToeSelect.vue`
+- Create: `apps/web/src/components/ui/inputs.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `<UiField :id label :required? :help? :error? :code?>` slot `{ id, describedBy, invalid }` — 라벨 `for`·라벨 ID `${id}-label`, 도움말·오류 id(`${id}-help`·`${id}-error`)를 `aria-describedby`로 연결.
+  - `<UiChoiceGroup v-model :options="Array<{ value: string; label: string; description?: string; exclusive?: boolean }>" :multiple? :legend :required? :error? variant="chip|card" :disabled? :id? :code? :clearable?>` — 단일은 radio, 복수는 checkbox. `exclusive` 값 선택 시 나머지 해제. `clearable`(단일만)이면 값이 있을 때 `[선택 해제]`가 미입력(`undefined`)으로 되돌립니다.
+  - `<UiScoreSelect v-model="number | undefined" :legend :min=0 :max=10 :min-label :max-label :error? :disabled? :id? :code? :clearable?>` — 11개 radio 버튼(버튼 모양). **0은 유효값, `undefined`가 미입력**이며, `clearable`이면 값이 있을 때 `[선택 해제]`가 `undefined`를 보냅니다(최종 검토 R6).
+  - `<UiToeSelect v-model="string[]" :legend :required? :error? :disabled? :id? :code?>` — 값은 `L1..L5`, `R1..R5`(기존 정의 값 그대로), 왼발/오른발 두 fieldset 고정. 복수 선택만 지원합니다(단일 대표 발톱 `NV01_REP`·`N01_REP`는 `optionsFrom` 문항이라 기존 `select`를 유지 — 이전 판의 `single`·고정 `name="toe"`는 여러 묶음에서 이름이 겹치므로 삭제).
+  - **ID 규칙(최종 검토 R5)**: 그룹 부품 세 개는 `id`를 받으면 `fieldset#{id}`(오류 요약 링크 대상, `tabindex="-1"`)·`legend#{id}-label`·오류 `#{id}-error`·라디오 이름 `{id}-option`/`{id}-score`를 그 값으로 만들고, 없으면 `useId()`를 씁니다. 부품은 접두사를 정하지 않으며, 호출하는 쪽(Task 12의 `WorkFieldInput`)이 현행 접두사(`visit-`·`additional-`·`confirmed-`)를 붙인 ID를 넘깁니다.
+  - **해제 가능성(최종 검토 R6)**: 현행 방문 입력의 `select`는 모든 단일·점수 문항에 ‘선택하지 않음’을 두어 필수 여부와 관계없이 미입력으로 되돌릴 수 있습니다. 라디오는 다시 눌러도 해제되지 않으므로, 이 가능성을 잃지 않도록 `clearable`을 둡니다. 필수 검사는 지금처럼 저장 시 검증기가 합니다(필수 여부를 바꾸지 않음).
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+// inputs.test.ts
+import { mount } from "@vue/test-utils";
+import { describe, expect, it } from "vitest";
+import UiChoiceGroup from "./UiChoiceGroup.vue";
+import UiScoreSelect from "./UiScoreSelect.vue";
+import UiToeSelect from "./UiToeSelect.vue";
+import UiField from "./UiField.vue";
+
+describe("공통 입력 부품", () => {
+  it("UiField는 라벨·도움말·오류를 입력과 연결한다", () => {
+    const wrapper = mount(UiField, { props: { id: "f1", label: "주호소", required: true, help: "짧게", error: "입력해 주세요" },
+      slots: { default: `<template #default="{ id, describedBy, invalid }"><input :id="id" :aria-describedby="describedBy" :aria-invalid="invalid"></template>` } });
+    const input = wrapper.find("input");
+    expect(wrapper.find("label").attributes("for")).toBe("f1");
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(input.attributes("aria-describedby")).toBe("f1-help f1-error");
+    expect(wrapper.text()).toContain("필수");
+  });
+  it("UiChoiceGroup 복수 선택에서 '없음'(exclusive)을 고르면 나머지를 해제한다", async () => {
+    const wrapper = mount(UiChoiceGroup, { props: { legend: "현재 불편", multiple: true, modelValue: ["통증"], options: [{ value: "통증", label: "통증" }, { value: "없음", label: "없음", exclusive: true }] } });
+    await wrapper.findAll("input")[1].setValue(true);
+    expect(wrapper.emitted("update:modelValue")!.at(-1)).toEqual([["없음"]]);
+  });
+  it("UiScoreSelect는 0을 유효값으로 보내고 양끝 설명을 보여 준다", async () => {
+    const wrapper = mount(UiScoreSelect, { props: { legend: "현재 불편 정도", modelValue: undefined, minLabel: "불편 없음", maxLabel: "가장 심함" } });
+    expect(wrapper.findAll('input[type="radio"]')).toHaveLength(11);
+    await wrapper.findAll('input[type="radio"]')[0].setValue(true);
+    expect(wrapper.emitted("update:modelValue")!.at(-1)).toEqual([0]);
+    expect(wrapper.text()).toContain("0 불편 없음");
+  });
+  it("선택 해제(clearable): 초기 미입력·선택·해제·저장값 0 재표시·비활성을 구분한다(최종 검토 R6)", async () => {
+    const wrapper = mount(UiScoreSelect, { props: { id: "visit-NV02_PRESSURE", legend: "압박 시 점수", modelValue: undefined, clearable: true } });
+    expect(wrapper.findAll("input:checked")).toHaveLength(0);                          // 초기 미입력: 아무것도 선택 안 됨
+    expect(wrapper.find('[data-test="clear-score"]').exists()).toBe(false);            // 미입력이면 해제 버튼 없음
+    await wrapper.get('input[value="3"]').setValue(true);
+    expect(wrapper.emitted("update:modelValue")!.at(-1)).toEqual([3]);
+    await wrapper.setProps({ modelValue: 0 });                                         // 저장값 0 재표시(0은 미입력이 아님)
+    expect(wrapper.get('input[value="0"]').element).toHaveProperty("checked", true);
+    await wrapper.get('[data-test="clear-score"]').trigger("click");
+    expect(wrapper.emitted("update:modelValue")!.at(-1)).toEqual([undefined]);          // 해제는 0이 아니라 undefined
+    await wrapper.setProps({ modelValue: undefined });
+    expect(wrapper.findAll("input:checked")).toHaveLength(0);
+    await wrapper.setProps({ modelValue: 3, disabled: true });
+    expect(wrapper.find('[data-test="clear-score"]').exists()).toBe(false);            // 비활성이면 해제도 없음
+    expect(wrapper.findAll("input:disabled")).toHaveLength(11);
+  });
+  it("clearable이 아니면 해제 버튼이 없고, 받은 id로 fieldset·legend·라디오 이름을 만든다(최종 검토 R5)", () => {
+    const wrapper = mount(UiScoreSelect, { props: { id: "visit-V04", legend: "현재 불편점수", modelValue: 5, required: true } });
+    expect(wrapper.find('[data-test="clear-score"]').exists()).toBe(false);
+    expect(wrapper.get("fieldset").attributes("id")).toBe("visit-V04");
+    expect(wrapper.get("legend").attributes("id")).toBe("visit-V04-label");
+    expect(wrapper.findAll('input[type="radio"]').every((input) => input.attributes("name") === "visit-V04-score")).toBe(true);
+  });
+  it("단일 UiChoiceGroup(clearable)은 ‘선택 해제’로 미입력으로 돌아가고 받은 id를 쓴다", async () => {
+    const wrapper = mount(UiChoiceGroup, { props: { id: "visit-V03", legend: "사전 이후 변화", modelValue: "호전", clearable: true, options: [{ value: "호전", label: "호전" }, { value: "동일", label: "동일" }] } });
+    expect(wrapper.get("legend").attributes("id")).toBe("visit-V03-label");
+    expect(wrapper.findAll('input[type="radio"]').every((input) => input.attributes("name") === "visit-V03-option")).toBe(true);
+    await wrapper.get('[data-test="clear-choice"]').trigger("click");
+    expect(wrapper.emitted("update:modelValue")!.at(-1)).toEqual([undefined]);
+    await wrapper.setProps({ modelValue: undefined });
+    expect(wrapper.find('[data-test="clear-choice"]').exists()).toBe(false);
+  });
+  it("UiToeSelect는 왼발·오른발을 따로 묶고 한글 위치를 표시한다", () => {
+    const wrapper = mount(UiToeSelect, { props: { id: "visit-NV01", legend: "불편한 발톱", modelValue: ["R1"] } });
+    const sets = wrapper.findAll("fieldset fieldset");
+    expect(sets.map((set) => set.find("legend").text())).toEqual(["왼발", "오른발"]);
+    expect(sets[0].text()).toContain("엄지");
+    expect(sets[1].find('input[value="R1"]').element).toHaveProperty("checked", true);
+    expect(wrapper.get("fieldset").attributes("id")).toBe("visit-NV01");
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/components/ui/inputs.test.ts`
+Expected: FAIL (파일 없음)
+
+- [ ] **Step 3: 구현**
+
+```vue
+<!-- UiField.vue -->
+<script setup lang="ts">
+import { computed } from "vue";
+const props = defineProps<{ id: string; label: string; required?: boolean; help?: string; error?: string; code?: string }>();
+const describedBy = computed(() => [props.help ? `${props.id}-help` : "", props.error ? `${props.id}-error` : ""].filter(Boolean).join(" ") || undefined);
+</script>
+<template>
+  <div class="ui-field" :data-invalid="error ? 'true' : undefined">
+    <label :id="`${id}-label`" class="label-row" :for="id">{{ label }}<span v-if="code" class="field-code">{{ code }}</span><span v-if="required" class="required-mark">필수</span></label>
+    <slot :id="id" :described-by="describedBy" :invalid="Boolean(error)" />
+    <p v-if="help" :id="`${id}-help`" class="field-help">{{ help }}</p>
+    <p v-if="error" :id="`${id}-error`" class="field-error">{{ error }}</p>
+  </div>
+</template>
+```
+
+```vue
+<!-- UiChoiceGroup.vue -->
+<script setup lang="ts">
+import { computed, useId } from "vue";
+type Option = { value: string; label: string; description?: string; exclusive?: boolean };
+const props = withDefaults(defineProps<{ modelValue: string | string[] | undefined; options: Option[]; legend: string; multiple?: boolean; required?: boolean; error?: string; variant?: "chip" | "card"; disabled?: boolean; code?: string; id?: string; clearable?: boolean }>(), { variant: "chip" });
+const emit = defineEmits<{ "update:modelValue": [value: string | string[] | undefined] }>();
+// 받은 id(호출 쪽 접두사 포함)로 legend·오류·라디오 이름을 만듭니다. 같은 문항이 여러 영역에 나와도 겹치지 않습니다(R5).
+const generated = useId();
+const groupId = computed(() => props.id ?? generated);
+const selected = (value: string) => Array.isArray(props.modelValue) ? props.modelValue.includes(value) : props.modelValue === value;
+function choose(option: Option, checked: boolean): void {
+  if (!props.multiple) { emit("update:modelValue", checked ? option.value : undefined); return; }
+  const current = Array.isArray(props.modelValue) ? props.modelValue : [];
+  if (!checked) { emit("update:modelValue", current.filter((value) => value !== option.value)); return; }
+  if (option.exclusive) { emit("update:modelValue", [option.value]); return; }
+  const exclusive = new Set(props.options.filter((item) => item.exclusive).map((item) => item.value));
+  emit("update:modelValue", [...current.filter((value) => !exclusive.has(value)), option.value]);
+}
+</script>
+<template>
+  <fieldset :id="groupId" class="choice-fieldset" tabindex="-1" :aria-describedby="error ? `${groupId}-error` : undefined" :aria-invalid="error ? 'true' : undefined">
+    <legend :id="`${groupId}-label`" class="label-row">{{ legend }}<span v-if="code" class="field-code">{{ code }}</span><span v-if="required" class="required-mark">필수</span></legend>
+    <div :class="variant === 'card' ? 'choice-cards' : 'choice-grid'">
+      <label v-for="option in options" :key="option.value" class="checkbox-row">
+        <input :type="multiple ? 'checkbox' : 'radio'" :name="`${groupId}-option`" :value="option.value" :checked="selected(option.value)" :disabled="disabled" @change="choose(option, ($event.target as HTMLInputElement).checked)">
+        <span><span class="choice-label">{{ option.label }}</span><span v-if="option.description" class="field-help">{{ option.description }}</span></span>
+      </label>
+    </div>
+    <p v-if="options.some((option) => option.exclusive) && multiple" class="field-help">‘{{ options.find((option) => option.exclusive)?.label }}’을 고르면 다른 선택은 해제됩니다.</p>
+    <!-- R6: 라디오는 다시 눌러도 풀리지 않으므로, 현행 select의 ‘선택하지 않음’과 같은 해제 행동을 둡니다. -->
+    <button v-if="clearable && !multiple && modelValue !== undefined && !disabled" class="text-button" type="button" data-test="clear-choice" @click="emit('update:modelValue', undefined)">선택 해제</button>
+    <p v-if="error" :id="`${groupId}-error`" class="field-error">{{ error }}</p>
+  </fieldset>
+</template>
+```
+
+```vue
+<!-- UiScoreSelect.vue -->
+<script setup lang="ts">
+import { computed, useId } from "vue";
+const props = withDefaults(defineProps<{ modelValue: number | undefined; legend: string; min?: number; max?: number; minLabel?: string; maxLabel?: string; required?: boolean; error?: string; disabled?: boolean; id?: string; code?: string; clearable?: boolean }>(), { min: 0, max: 10 });
+const emit = defineEmits<{ "update:modelValue": [value: number | undefined] }>();
+const generated = useId();
+const groupId = computed(() => props.id ?? generated);
+const scores = Array.from({ length: props.max - props.min + 1 }, (_, index) => props.min + index);
+</script>
+<template>
+  <fieldset :id="groupId" class="choice-fieldset score-select" tabindex="-1" :aria-invalid="error ? 'true' : undefined" :aria-describedby="`${groupId}-scale${error ? ` ${groupId}-error` : ''}`">
+    <legend :id="`${groupId}-label`" class="label-row">{{ legend }}<span v-if="code" class="field-code">{{ code }}</span><span v-if="required" class="required-mark">필수</span></legend>
+    <div class="score-buttons">
+      <label v-for="score in scores" :key="score" class="score-button"><input type="radio" :name="`${groupId}-score`" :value="score" :checked="modelValue === score" :disabled="disabled" @change="emit('update:modelValue', score)"><span>{{ score }}</span></label>
+    </div>
+    <p :id="`${groupId}-scale`" class="field-help">{{ min }} {{ minLabel }} · {{ max }} {{ maxLabel }}</p>
+    <!-- R6: 0은 유효값이므로 미입력으로 되돌리는 행동을 따로 둡니다(0을 미입력 대용으로 쓰지 않음). -->
+    <button v-if="clearable && modelValue !== undefined && !disabled" class="text-button" type="button" data-test="clear-score" @click="emit('update:modelValue', undefined)">선택 해제</button>
+    <p v-if="error" :id="`${groupId}-error`" class="field-error">{{ error }}</p>
+  </fieldset>
+</template>
+```
+
+```vue
+<!-- UiToeSelect.vue — 복수 선택만(단일 대표 발톱은 optionsFrom 문항이라 기존 select 유지) -->
+<script setup lang="ts">
+import { computed, useId } from "vue";
+const props = defineProps<{ modelValue: string[]; legend: string; required?: boolean; error?: string; disabled?: boolean; id?: string; code?: string }>();
+const emit = defineEmits<{ "update:modelValue": [value: string[]] }>();
+const generated = useId();
+const groupId = computed(() => props.id ?? generated);
+const toes = ["엄지", "둘째", "셋째", "넷째", "새끼"];
+const sides = [{ code: "L", label: "왼발" }, { code: "R", label: "오른발" }];
+function toggle(value: string, checked: boolean): void {
+  emit("update:modelValue", checked ? [...props.modelValue, value] : props.modelValue.filter((item) => item !== value));
+}
+</script>
+<template>
+  <fieldset :id="groupId" class="choice-fieldset" tabindex="-1" :aria-invalid="error ? 'true' : undefined" :aria-describedby="error ? `${groupId}-error` : undefined">
+    <legend :id="`${groupId}-label`" class="label-row">{{ legend }}<span v-if="code" class="field-code">{{ code }}</span><span v-if="required" class="required-mark">필수</span></legend>
+    <div class="toe-select">
+      <fieldset v-for="side in sides" :key="side.code" class="toe-side">
+        <legend>{{ side.label }}</legend>
+        <label v-for="(toe, index) in toes" :key="toe" class="checkbox-row">
+          <input type="checkbox" :value="`${side.code}${index + 1}`" :checked="modelValue.includes(`${side.code}${index + 1}`)" :disabled="disabled" @change="toggle(`${side.code}${index + 1}`, ($event.target as HTMLInputElement).checked)">
+          {{ toe }}
+        </label>
+      </fieldset>
+    </div>
+    <p v-if="error" :id="`${groupId}-error`" class="field-error">{{ error }}</p>
+  </fieldset>
+</template>
+```
+
+`global.css`에 추가:
+
+```css
+.choice-cards { display: grid; gap: var(--space-2); }
+.choice-cards > .checkbox-row { align-items: flex-start; min-height: 56px; padding: 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-surface); }
+.choice-cards > .checkbox-row:has(input:checked) { border-color: var(--color-brand); background: var(--color-selected); }
+.choice-label { display: block; font-weight: 600; }
+.score-buttons { display: grid; grid-template-columns: repeat(11, minmax(36px, 1fr)); gap: 4px; }
+.score-button { position: relative; display: grid; place-items: center; min-height: var(--control-height); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); cursor: pointer; }
+.score-button input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.score-button:has(input:checked) { border-color: var(--color-brand); background: var(--color-brand); color: #fff; font-weight: 700; }
+.score-button:has(input:focus-visible) { outline: 3px solid var(--color-teal); outline-offset: 2px; }
+.toe-select { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.toe-side { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; }
+.toe-side > .checkbox-row { padding: 8px 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); }
+.toe-side > .checkbox-row:has(input:checked) { border-color: var(--color-brand); background: var(--color-selected); font-weight: 600; }
+@media (width < 768px) { .score-buttons { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+```
+
+- [ ] **Step 4: 통과 확인**
+
+Run: `npm run test --workspace @outfoot/web -- src/components/ui/inputs.test.ts`
+Expected: PASS
+
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 7: 패널·빈 상태·로딩 부품(SidePanel·EmptyState·Skeleton)
+
+**Files:**
+- Create: `apps/web/src/components/ui/UiSidePanel.vue`, `UiEmptyState.vue`, `UiSkeleton.vue`, `apps/web/src/components/ui/panels.test.ts`
+
+**Interfaces:**
+- Consumes: Task 4의 `app/modalStack.ts`(`modalHost`·`openModal`·`closeModal`·`restoreFocus`·`isTopModal`·`modalLayerAttrs`·`openModalCount`)와 층 구조(`.modal-layer`), 하네스 `appRoot`·`bodyGet`·`bodyFind`
+- Produces: `<UiSidePanel v-model:open :title side="right|bottom">` (dialog 역할, Esc·배경 클릭 닫기, 포커스 가둠·복귀, **Task 4와 같은 공통 모달 층**에 렌더 — 패널 안에서 연 `UiConfirmDialog`·`UiDialog`는 패널의 하위가 아닌 형제 층), `<UiEmptyState title description>` + slot `action`, `<UiSkeleton :lines="number" label="불러오는 중">`(회색 막대 + 화면낭독기용 `role="status"` 문장 1개)
+
+Skeleton 테스트(아래 Step 1에 추가): `mount(UiSkeleton, { props: { lines: 3, label: "상담을 불러오는 중" } })` → `.skeleton-line` 3개, `[role="status"]` 텍스트 “상담을 불러오는 중”. 구현: `<div class="skeleton" aria-busy="true"><span role="status" class="sr-only">{{ label }}</span><span v-for="n in lines" :key="n" class="skeleton-line" /></div>`, CSS `.skeleton-line { display:block; height: 14px; margin: 8px 0; border-radius: 6px; background: var(--color-surface-subtle); }`. 작업 공간·목록·홈의 ‘불러오는 중’ 안내 상자는 Task 10·18·19에서 이 부품으로 바꾼다.
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, describe, expect, it } from "vitest";
+import { defineComponent, ref } from "vue";
+import { openModalCount } from "../../app/modalStack";
+import { appRoot, bodyButton, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+import UiConfirmDialog from "./UiConfirmDialog.vue";
+import UiSidePanel from "./UiSidePanel.vue";
+import UiEmptyState from "./UiEmptyState.vue";
+
+const mounted: VueWrapper[] = [];
+afterEach(() => { mounted.splice(0).forEach((wrapper) => wrapper.unmount()); document.body.innerHTML = ""; });
+// 실제 사용처처럼 패널 안의 버튼이 위 패널·확인 창을 엽니다(관리자 사용자 패널 → 사용 중지 확인과 같은 중첩, 최종 검토 R1).
+const Nested = defineComponent({
+  components: { UiSidePanel, UiConfirmDialog },
+  setup() { return { a: ref(false), b: ref(false), confirm: ref(false), hideOpenerB: ref(false) }; },
+  template: `<button id="opener-a" type="button" @click="a = true">A 열기</button>
+    <UiSidePanel v-model:open="a" title="A">
+      <button v-if="!hideOpenerB" id="opener-b" type="button" @click="b = true">B 열기</button>
+      <button id="opener-confirm" type="button" @click="confirm = true">삭제…</button>
+      <UiSidePanel v-model:open="b" title="B"><p>B 내용</p></UiSidePanel>
+      <UiConfirmDialog v-if="confirm" title="삭제할까요?" confirm-label="삭제" :target="[]" @cancel="confirm = false" @confirm="confirm = false" />
+    </UiSidePanel>`,
+});
+async function click(selector: string) {
+  const target = bodyGet(selector); (target.element as HTMLElement).focus();
+  await target.trigger("click"); await flushPromises();
+}
+async function openA() {
+  const wrapper = mount(Nested, { attachTo: appRoot() }); mounted.push(wrapper);
+  await click("#opener-a");
+  return wrapper;
+}
+const layerOf = (label: string) => { const layer = bodyGet(`[aria-label="${label}"]`).element.closest(".modal-layer"); expect(layer, `${label} 패널의 모달 층`).not.toBeNull(); return layer!; };
+
+describe("패널과 빈 상태", () => {
+  // UiSidePanel은 Teleport로 #modal-root에 렌더하므로 wrapper.find가 아니라 document에서 찾습니다(하네스 bodyGet, R7).
+  it("열린 패널은 제목과 dialog 역할을 갖고 Esc로 닫힌다", async () => {
+    const wrapper = mount(UiSidePanel, { attachTo: appRoot(), props: { open: true, title: "요약·주의" }, slots: { default: "<p>내용</p>" } });
+    mounted.push(wrapper); await flushPromises();
+    const dialog = bodyGet('[role="dialog"]');
+    expect(dialog.attributes("aria-label")).toBe("요약·주의");
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);          // Teleport: wrapper 안에는 없음
+    await dialog.trigger("keydown", { key: "Escape" });
+    expect(wrapper.emitted("update:open")!.at(-1)).toEqual([false]);
+  });
+  it("패널 안에서 연 위 패널은 아래 패널의 하위가 아닌 형제 층이고, 아래 층과 #app만 inert다(R1)", async () => {
+    await openA(); await click("#opener-b");
+    expect(layerOf("B").parentElement?.id).toBe("modal-root");
+    expect(layerOf("A").contains(layerOf("B"))).toBe(false);
+    expect(layerOf("A").hasAttribute("inert")).toBe(true);
+    expect(bodyGet('[aria-label="B"]').element.closest("[inert]")).toBeNull();
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(true);
+  });
+  it("위 패널을 닫아도 아래 패널이 열려 있는 동안 #app은 inert이고, 초점은 위 패널을 연 버튼으로 돌아온다(재검토 F3)", async () => {
+    const wrapper = await openA(); await click("#opener-b");
+    await bodyGet('[aria-label="B"]').trigger("keydown", { key: "Escape" }); await flushPromises();
+    expect(bodyFind('[aria-label="B"]')).toBeNull();
+    expect(bodyFind('[aria-label="A"]')).not.toBeNull();                    // Esc가 아래 패널로 전파되지 않음
+    expect(wrapper.vm.a).toBe(true);
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(true);
+    expect(layerOf("A").hasAttribute("inert")).toBe(false);
+    expect(document.activeElement?.id).toBe("opener-b");
+    await bodyGet('[aria-label="A"]').trigger("keydown", { key: "Escape" }); await flushPromises();
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(false);   // 마지막이 닫힌 뒤 해제
+    expect(document.activeElement?.id).toBe("opener-a");                         // 해제 뒤 초점 복귀
+  });
+  it("패널 안에서 연 확인 창은 inert 조상이 없고, 취소하면 패널로 초점이 돌아온다(Codex 메모리 검사 사례)", async () => {
+    await openA(); await click("#opener-confirm");
+    expect(bodyGet('[role="alertdialog"]').element.closest("[inert]")).toBeNull();
+    expect(layerOf("A").hasAttribute("inert")).toBe(true);
+    await bodyGet('[role="alertdialog"] .secondary-button').trigger("click"); await flushPromises();
+    expect(layerOf("A").hasAttribute("inert")).toBe(false);
+    expect(document.activeElement?.id).toBe("opener-confirm");
+  });
+  it("Tab은 맨 위 패널 안에서 순환한다", async () => {
+    await openA();
+    (document.getElementById("opener-confirm") as HTMLElement).focus();     // A의 마지막 요소
+    bodyGet('[aria-label="A"]').element.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    expect(document.activeElement?.textContent).toBe("닫기");               // 마지막 → 첫 요소(헤더의 닫기)
+  });
+  it("열린 채 언마운트해도 모달 순서·#app inert·층이 남지 않는다", async () => {
+    const wrapper = await openA(); await click("#opener-b");
+    expect(openModalCount()).toBe(2);
+    mounted.splice(mounted.indexOf(wrapper), 1); wrapper.unmount(); await flushPromises();
+    expect(openModalCount()).toBe(0);
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(false);
+    expect(document.querySelectorAll("#modal-root > .modal-layer")).toHaveLength(0);
+  });
+  // 재검토 N1: 미리 마운트된 형제 패널은 닫혀 있어도 Teleport 위치(DOM 앞뒤)가 마운트 순서로 정해집니다. 연 순서와 DOM 순서가 달라도
+  // 표시 순서(z-index)·inert·키 처리·bodyButton이 모두 모달 순서를 따르는지 검사합니다. 열기는 상태로 직접 바꾸는 (가) 부품 검사입니다.
+  // 실제 화면에서 역순이 생기는지는 이 사례로 판단하지 않습니다(예: 요약 패널 → 그 안의 QR 패널은 중첩이라 역순을 보장하지 않음).
+  // 실제 화면·검증 전용 하네스의 겹침 표시는 Task 23 ‘모달 층 실제 브라우저 절차’ ⑥에서 DOM 순서·깊이를 먼저 기록한 뒤 판정합니다.
+  const Siblings = defineComponent({
+    components: { UiSidePanel },
+    setup() { return { a: ref(false), b: ref(false), c: ref(false), showC: ref(true) }; },
+    template: `<button id="opener-a" type="button" @click="a = true">A 열기</button><button id="opener-b" type="button" @click="b = true">B 열기</button>
+      <UiSidePanel v-model:open="a" title="A"><p>A 내용</p></UiSidePanel>
+      <UiSidePanel v-model:open="b" title="B"><input id="b-input" aria-label="B 입력"></UiSidePanel>
+      <UiSidePanel v-if="showC" v-model:open="c" title="C"><p>C 내용</p></UiSidePanel>`,
+  });
+  const zOf = (label: string) => Number((layerOf(label) as HTMLElement).style.zIndex);
+  async function openSiblings(order: ReadonlyArray<"a" | "b">) {
+    const wrapper = mount(Siblings, { attachTo: appRoot() }); mounted.push(wrapper);
+    for (const key of order) { (document.getElementById(`opener-${key}`) as HTMLElement).focus(); wrapper.vm[key] = true; await flushPromises(); }
+    return wrapper;
+  }
+  it("미리 마운트된 형제 패널을 DOM 역순(B → A)으로 열어도 표시 순서·inert·최상위 버튼은 연 순서를 따른다", async () => {
+    const wrapper = await openSiblings(["b", "a"]);
+    expect(layerOf("A").compareDocumentPosition(layerOf("B")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();   // DOM은 A가 앞
+    expect(zOf("A")).toBeGreaterThan(zOf("B"));                                      // 표시는 나중에 연 A가 위
+    expect(layerOf("A").hasAttribute("inert")).toBe(false);
+    expect(layerOf("B").hasAttribute("inert")).toBe(true);
+    expect(topModalLayer()).toBe(layerOf("A"));
+    expect(bodyButton("닫기").element.closest("[aria-label]")?.getAttribute("aria-label")).toBe("A");   // 두 층의 같은 이름 버튼 중 최상위 것
+    await bodyButton("닫기").trigger("click"); await flushPromises();
+    expect([wrapper.vm.a, wrapper.vm.b]).toEqual([false, true]);
+    expect(layerOf("B").hasAttribute("inert")).toBe(false);                          // 위 층을 닫은 뒤 아래 층 inert 해제
+    expect(document.activeElement).toBe(bodyGet('[aria-label="B"]').element);      // A를 연 위치(#app)는 아직 inert이므로 남은 최상위 패널로
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(true);
+    await bodyButton("닫기").trigger("click"); await flushPromises();
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement?.id).toBe("opener-b");                            // 마지막을 닫으면 B를 연 버튼으로
+  });
+  it("닫았다가 다시 열면 DOM 위치와 관계없이 다시 최상위가 된다", async () => {
+    const wrapper = await openSiblings(["a", "b"]);
+    expect(topModalLayer()).toBe(layerOf("B"));
+    wrapper.vm.b = false; await flushPromises();
+    wrapper.vm.b = true; await flushPromises();
+    expect(topModalLayer()).toBe(layerOf("B"));
+    wrapper.vm.a = false; await flushPromises();                                     // 아래 층을 먼저 닫음(순서 밖 닫기)
+    wrapper.vm.a = true; await flushPromises();                                      // 다시 열면 A가 최상위(DOM은 여전히 앞)
+    expect(topModalLayer()).toBe(layerOf("A"));
+    expect(zOf("A")).toBeGreaterThan(zOf("B"));
+    expect(layerOf("B").hasAttribute("inert")).toBe(true);
+    expect(bodyButton("닫기").element.closest("[aria-label]")?.getAttribute("aria-label")).toBe("A");
+  });
+  // 재검토 N4: 다른 층의 정리가 지금 입력 중인 칸의 초점을 빼앗지 않아야 합니다(정상 닫기의 연 버튼 복귀·대체 이동은 위 사례들이 유지).
+  it("위 층 B의 입력칸에 초점이 있는 동안 아래 층 A를 닫아도 초점은 그 입력칸에 남는다", async () => {
+    const wrapper = await openSiblings(["a", "b"]);
+    const input = bodyGet("#b-input").element as HTMLInputElement; input.focus();
+    wrapper.vm.a = false; await flushPromises();
+    expect(bodyFind('[aria-label="A"]')).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(topModalLayer()).toBe(layerOf("B"));
+  });
+  it("처음부터 닫혀 있던 형제 패널이 언마운트돼도 열린 패널의 입력 초점과 순서가 바뀌지 않는다", async () => {
+    const wrapper = await openSiblings(["b"]);
+    const input = bodyGet("#b-input").element as HTMLInputElement; input.focus();
+    wrapper.vm.showC = false; await flushPromises();
+    expect(document.activeElement).toBe(input);
+    expect(openModalCount()).toBe(1);
+  });
+  it("위 패널을 연 버튼이 사라졌으면 닫을 때 남은 최상위 패널로 초점을 옮긴다(대체 이동 유지)", async () => {
+    const wrapper = await openA(); await click("#opener-b");
+    wrapper.vm.hideOpenerB = true; await flushPromises();
+    await bodyGet('[aria-label="B"]').trigger("keydown", { key: "Escape" }); await flushPromises();
+    expect(bodyFind('[aria-label="B"]')).toBeNull();
+    expect(document.activeElement).toBe(bodyGet('[aria-label="A"]').element);
+  });
+  it("형제 패널이 열린 채 언마운트돼도 순서·층·배경 inert가 남지 않는다", async () => {
+    const wrapper = await openSiblings(["b", "a"]);
+    expect(openModalCount()).toBe(2);
+    mounted.splice(mounted.indexOf(wrapper), 1); wrapper.unmount(); await flushPromises();
+    expect(openModalCount()).toBe(0);
+    expect(document.querySelectorAll("#modal-root > .modal-layer")).toHaveLength(0);
+    expect(document.getElementById("app")!.hasAttribute("inert")).toBe(false);
+  });
+  it("닫힌 패널은 그리지 않는다", () => {
+    mounted.push(mount(UiSidePanel, { attachTo: appRoot(), props: { open: false, title: "x" } }));
+    expect(bodyFind('[role="dialog"]')).toBeNull();
+    expect(openModalCount()).toBe(0);
+  });
+  it("빈 상태는 무엇이 없는지와 다음 행동을 보여 준다", () => {
+    const wrapper = mount(UiEmptyState, { props: { title: "등록된 파일이 없습니다", description: "왼쪽 발도장부터 올려 주세요." }, slots: { action: "<button>사진 올리기</button>" } });
+    expect(wrapper.text()).toContain("등록된 파일이 없습니다");
+    expect(wrapper.find("button").text()).toBe("사진 올리기");
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/ui/panels.test.ts` / Expected: FAIL
+
+- [ ] **Step 3: 구현**
+
+```vue
+<!-- UiSidePanel.vue -->
+<script setup lang="ts">
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+import { closeModal, isTopModal, modalHost, modalLayerAttrs, openModal, restoreFocus } from "../../app/modalStack";
+defineOptions({ inheritAttrs: false });   // Teleport 루트에는 속성이 상속되지 않으므로 패널(section)에 붙입니다
+const props = withDefaults(defineProps<{ open: boolean; title: string; side?: "right" | "bottom" }>(), { side: "right" });
+const emit = defineEmits<{ "update:open": [value: boolean] }>();
+const panel = ref<HTMLElement | null>(null);
+// 2026-10-18 Codex 지적 9 + 재검토 F3 + 최종 검토 R1: Task 4의 공통 모달 층을 그대로 씁니다.
+// - #app 밖 #modal-root의 자기 층(.modal-layer)에 렌더 → 패널 안에서 연 패널·확인 창도 형제 층이라 inert를 상속하지 않음
+// - 배경(#app) inert는 열린 모달이 하나라도 있으면 유지, 마지막 모달이 닫힐 때만 해제
+// - Esc·Tab·배경 클릭은 맨 위 층만 처리, 아래 층은 inert
+// - 재검토 N1: 닫힌 패널도 Teleport 위치(앵커)는 마운트 때 정해지므로 DOM 순서가 열린 순서와 다를 수 있습니다. 표시 순서는 z-index = 50 + 모달 순서 깊이로 정합니다.
+// - 닫을 때 순서: 모달 순서에서 제거(마지막이면 #app inert 해제) → nextTick(아래 층 inert 해제 반영) → 초점 복귀
+const id = Symbol("side-panel");
+const host = modalHost();
+const isTop = computed(() => isTopModal(id));
+const layerAttrs = computed(() => modalLayerAttrs(id));   // 재검토 N1: Teleport 위치(미리 마운트된 패널은 DOM 앞쪽)와 무관하게 모달 순서로 표시
+function close(): void { if (isTop.value) emit("update:open", false); }
+function onKeydown(event: KeyboardEvent): void {
+  if (!isTop.value) return;
+  if (event.key === "Escape") { event.preventDefault(); emit("update:open", false); return; }
+  if (event.key !== "Tab") return;
+  const items = [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? [])];
+  if (!items.length) { event.preventDefault(); return; }
+  const first = items[0], last = items[items.length - 1];
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.value)) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+}
+watch(() => props.open, async (open, wasOpen) => {
+  if (open) { openModal(id); await nextTick(); panel.value?.focus(); }
+  else if (wasOpen) await restoreFocus(closeModal(id));
+}, { immediate: true });
+onUnmounted(() => { void restoreFocus(closeModal(id)); });   // 열린 채 사라져도 순서·#app inert를 남기지 않음
+</script>
+<template>
+  <Teleport :to="host">
+    <div v-if="open" class="modal-layer" v-bind="layerAttrs">
+      <div class="side-panel-backdrop" @click.self="close">
+        <section ref="panel" class="side-panel" :class="`side-panel--${side}`" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" v-bind="$attrs" @keydown="onKeydown">
+          <header class="side-panel-header"><h2>{{ title }}</h2><button class="secondary-button" type="button" @click="close">닫기</button></header>
+          <div class="side-panel-body"><slot /></div>
+        </section>
+      </div>
+    </div>
+  </Teleport>
+</template>
+```
+
+공통 모달 층(`app/modalStack.ts`)과 `UiDialog`·`UiConfirmDialog`의 층 구조는 Task 4에서 이미 만들었습니다. 이 Task는 사이드 패널을 같은 순서에 넣을 뿐이며, Task 4의 모달 층 테스트와 이전한 기존 대화상자 테스트가 그대로 통과해야 합니다.
+
+```vue
+<!-- UiEmptyState.vue -->
+<script setup lang="ts">
+defineProps<{ title: string; description?: string }>();
+</script>
+<template>
+  <div class="empty-panel"><strong>{{ title }}</strong><p v-if="description">{{ description }}</p><div v-if="$slots.action" class="action-row"><slot name="action" /></div></div>
+</template>
+```
+
+`global.css`:
+
+```css
+/* 층(.modal-layer, Task 4)이 position: fixed, modalLayerAttrs()가 z-index를 맡으므로 배경은 층 안을 채우기만 합니다(R1·재검토 N1). */
+.side-panel-backdrop { position: absolute; inset: 0; background: rgb(16 35 56 / 28%); }
+.side-panel { position: absolute; display: flex; flex-direction: column; background: var(--color-surface); box-shadow: 0 12px 32px rgb(16 35 56 / 16%); }
+.side-panel--right { top: 0; right: 0; bottom: 0; width: min(420px, 100%); }
+.side-panel--bottom { right: 0; bottom: 0; left: 0; max-height: 85vh; border-radius: 16px 16px 0 0; }
+.side-panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4); border-bottom: 1px solid var(--color-border); }
+.side-panel-body { overflow: auto; padding: var(--space-4); }
+```
+
+- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(이 파일 + Task 4의 모달 층 테스트 + 이전한 기존 대화상자 테스트). JSDOM 결과는 DOM 구조·속성·초점 호출의 검증이며, 실제 inert의 Tab·포인터 차단은 Task 23 ‘모달 층(실제 브라우저)’에서 판정합니다.
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 8: 단계 모델(workSteps)
+
+**Files:**
+- Create: `apps/web/src/app/workSteps.ts`, `apps/web/src/app/workSteps.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `type WorkStepKey = "intake" | "questionnaire" | "visit" | "capture" | "analysis" | "result"`
+  - `workSteps: ReadonlyArray<{ key: WorkStepKey; number: number; label: string; routeName: string; path: (id: string) => string }>` — 라벨: 접수·질문지 링크 / 사전답변 / 방문상담 / 발도장·사진 촬영 / 분석 / 최종결과. 경로: `/consultations/:id/{intake,questionnaire,visit,media,analysis,result}`(기존 경로 유지, `media`는 ‘capture’ 단계)
+  - `defaultStepFor(status: ConsultationStatus, linkState: QuestionnaireLinkState | null): WorkStepKey`
+  - `stepFromRouteName(name: string): WorkStepKey | null`
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { defaultStepFor, stepFromRouteName, workSteps } from "./workSteps";
+
+describe("상담 단계 모델", () => {
+  it("6단계를 업무 순서로 정의하고 기존 경로를 쓴다", () => {
+    expect(workSteps.map((step) => `${step.number}.${step.label}`)).toEqual(["1.접수·질문지 링크", "2.사전답변", "3.방문상담", "4.발도장·사진 촬영", "5.분석", "6.최종결과"]);
+    expect(workSteps[3].path("abc")).toBe("/consultations/abc/media");
+  });
+  it.each([
+    ["INTAKE", null, "intake"], ["QUESTIONNAIRE", "ACTIVE", "intake"], ["QUESTIONNAIRE", "EXPIRED", "intake"],
+    ["QUESTIONNAIRE", "SUBMITTED", "visit"], ["IN_VISIT", "SUBMITTED", "visit"], ["ANALYSIS_REVIEW", "SUBMITTED", "analysis"], ["FINALIZED", "SUBMITTED", "result"],
+  ] as const)("%s/%s 상담은 %s 단계로 연다", (status, link, step) => {
+    expect(defaultStepFor(status, link)).toBe(step);
+  });
+  it("라우트 이름에서 단계를 찾는다", () => {
+    expect(stepFromRouteName("consultation-media")).toBe("capture");
+    expect(stepFromRouteName("consultation-intake")).toBe("intake");
+    expect(stepFromRouteName("patients")).toBeNull();
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/app/workSteps.test.ts` / Expected: FAIL
+
+- [ ] **Step 3: 구현**
+
+```ts
+// apps/web/src/app/workSteps.ts
+import type { ConsultationStatus, QuestionnaireLinkState } from "@outfoot/contracts";
+
+export type WorkStepKey = "intake" | "questionnaire" | "visit" | "capture" | "analysis" | "result";
+const segment: Record<WorkStepKey, string> = { intake: "intake", questionnaire: "questionnaire", visit: "visit", capture: "media", analysis: "analysis", result: "result" };
+export const workSteps = ([
+  ["intake", "접수·질문지 링크"], ["questionnaire", "사전답변"], ["visit", "방문상담"], ["capture", "발도장·사진 촬영"], ["analysis", "분석"], ["result", "최종결과"],
+] as const).map(([key, label], index) => ({
+  key, label, number: index + 1, routeName: `consultation-${segment[key]}`, path: (id: string) => `/consultations/${id}/${segment[key]}`,
+}));
+
+export function defaultStepFor(status: ConsultationStatus, linkState: QuestionnaireLinkState | null): WorkStepKey {
+  if (status === "FINALIZED") return "result";
+  if (status === "ANALYSIS_REVIEW") return "analysis";
+  if (status === "IN_VISIT") return "visit";
+  if (status === "QUESTIONNAIRE" && linkState === "SUBMITTED") return "visit";   // 설계 4절 ‘방문 시작 가능’ → ③(2026-10-18 Codex 지적 16)
+  return "intake";
+}
+export function stepFromRouteName(name: string): WorkStepKey | null {
+  return workSteps.find((step) => step.routeName === name)?.key ?? null;
+}
+```
+
+- [ ] **Step 4: 통과 확인** — Expected: PASS
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 9: API — 단계 진행 요약 `GET /consultations/:id/steps`
+
+**Files:**
+- Create: `packages/contracts/src/workSteps.ts`, `packages/contracts/src/workSteps.test.ts`
+- Modify: `packages/contracts/src/index.ts` (export)
+- Create: `packages/api-core/src/modules/workspace/steps.ts`, `packages/api-core/src/modules/workspace/routes.ts`, `packages/api-core/src/modules/workspace/steps.test.ts`
+- Modify: `packages/api-core/src/app.ts` (`...workspaceRoutes` 등록), `packages/api-core/src/app.test.ts`(경로 목록 고정 테스트 갱신)
+- Create: `apps/web/src/services/workSteps.ts`
+
+**Interfaces:**
+- Consumes: `RouteServices.media.list`, `.footprintJobs.list`, `.aiJobs.list`, `.finalReports.list`(기존 권한 검사 그대로)
+- Produces: 응답 `{ data: WorkStepSummary }`
+
+```ts
+// packages/contracts/src/workSteps.ts
+import { z } from "zod";
+export const stepJobStateSchema = z.enum(["NONE", "NOT_CONFIGURED", "RUNNING", "SUCCEEDED_CURRENT", "SUCCEEDED_CHANGED", "FAILED", "UNKNOWN"]);
+export const workStepSummarySchema = z.strictObject({
+  capture: z.strictObject({
+    left: z.enum(["FILE", "NOT_PROVIDED", "CAPTURE_UNAVAILABLE"]), right: z.enum(["FILE", "NOT_PROVIDED", "CAPTURE_UNAVAILABLE"]),
+    photoCount: z.int().nonnegative(), needsQualityCheck: z.int().nonnegative(),
+  }).nullable(),
+  footprint: stepJobStateSchema.nullable(), ai: stepJobStateSchema.nullable(),
+  result: z.strictObject({ state: z.enum(["NONE", "DRAFT", "FINALIZED"]), revision: z.int().positive().nullable() }).nullable(),
+});
+export type WorkStepSummary = z.infer<typeof workStepSummarySchema>;
+export type StepJobState = z.infer<typeof stepJobStateSchema>;
+```
+
+`null`은 해당 서비스 미구성 또는 조회 실패(화면은 ‘확인 불가’로 표시, 성공으로 바꾸지 않음).
+
+- [ ] **Step 1: 실패 테스트(계약)**
+
+```ts
+// packages/contracts/src/workSteps.test.ts
+import { describe, expect, it } from "vitest";
+import { workStepSummarySchema } from "./workSteps.ts";
+describe("단계 진행 요약 계약", () => {
+  it("알 수 없는 필드와 잘못된 상태를 거부한다", () => {
+    expect(workStepSummarySchema.safeParse({ capture: null, footprint: "DONE", ai: null, result: null }).success).toBe(false);
+    expect(workStepSummarySchema.safeParse({ capture: null, footprint: null, ai: null, result: null, raw: 1 }).success).toBe(false);
+    expect(workStepSummarySchema.safeParse({ capture: null, footprint: "NOT_CONFIGURED", ai: "SUCCEEDED_CHANGED", result: { state: "FINALIZED", revision: 2 } }).success).toBe(true);
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/contracts -- src/workSteps.test.ts` / Expected: FAIL
+
+- [ ] **Step 3: 계약 구현** — 위 코드로 파일 생성, `index.ts`에 `export * from "./workSteps.ts";`. Run 같은 명령 / Expected: PASS
+
+- [ ] **Step 4: 실패 테스트(서비스 조합)**
+
+```ts
+// packages/api-core/src/modules/workspace/steps.test.ts
+import { describe, expect, it, vi } from "vitest";
+import { RouteError } from "../../errors.ts";
+import { summarizeWorkSteps } from "./steps.ts";
+
+const principal = { appUserId: "u", organizationId: "o", role: "PRACTITIONER" } as never;
+const media = { list: vi.fn(async () => ({ canEdit: true, slots: [{ laterality: "LEFT", state: "FILE" }, { laterality: "RIGHT", state: "NOT_PROVIDED" }], assets: [
+  { mediaType: "FOOTPRINT", status: "READY", source: "STAFF", assessment: { quality: "USABLE" } },
+  { mediaType: "FOOT_PHOTO", status: "READY", source: "STAFF", assessment: { quality: "NEEDS_REVIEW" } },
+  { mediaType: "NAIL_PHOTO", status: "READY", source: "QUESTIONNAIRE", assessment: { quality: "NEEDS_REVIEW" } }] })) };
+const job = (status: string, currentness: string) => ({ jobs: [{ status, currentness }] });
+
+describe("단계 진행 요약", () => {
+  it("기존 서비스 결과만 요약하고 환자 첨부 사진은 촬영 단계에 세지 않는다", async () => {
+    const summary = await summarizeWorkSteps(principal, "c", {
+      media, footprintJobs: { list: vi.fn(async () => job("NOT_CONFIGURED", "CURRENT")) }, aiJobs: { list: vi.fn(async () => job("SUCCEEDED", "STALE")) },
+      finalReports: { list: vi.fn(async () => ({ draft: { consumedBy: null }, currentRevisionId: null, revisions: [] })) },
+    } as never);
+    expect(summary).toEqual({ capture: { left: "FILE", right: "NOT_PROVIDED", photoCount: 1, needsQualityCheck: 1 }, footprint: "NOT_CONFIGURED", ai: "SUCCEEDED_CHANGED", result: { state: "DRAFT", revision: null } });
+  });
+  it("서비스가 없거나 조회가 실패하면 그 항목만 null이고 권한 거부는 그대로 전달한다", async () => {
+    const denied = { list: vi.fn(async () => { throw new RouteError(403, "FORBIDDEN"); }) };
+    await expect(summarizeWorkSteps(principal, "c", { media: denied } as never)).rejects.toMatchObject({ status: 403 });
+    const failing = { list: vi.fn(async () => { throw new Error("db down"); }) };
+    expect(await summarizeWorkSteps(principal, "c", { media, aiJobs: failing } as never)).toMatchObject({ ai: null, footprint: null, result: null });
+  });
+});
+```
+
+- [ ] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/api-core -- src/modules/workspace/steps.test.ts` / Expected: FAIL
+
+- [ ] **Step 6: 구현**
+
+```ts
+// packages/api-core/src/modules/workspace/steps.ts
+import type { StepJobState, WorkStepSummary } from "@outfoot/contracts";
+import { RouteError } from "../../errors.ts";
+import type { RouteServices } from "../../app.ts";
+import type { StaffPrincipal } from "../../ports.ts";
+
+// 권한·기관·삭제 판단은 각 서비스가 합니다. 401/403/404는 그대로 전달해 이 경로가 권한을 넓히지 않게 합니다.
+async function optional<T>(run: (() => Promise<T>) | null): Promise<T | null> {
+  if (!run) return null;
+  try { return await run(); }
+  catch (error) { if (error instanceof RouteError && [401, 403, 404].includes(error.status)) throw error; return null; }
+}
+function jobState(jobs: Array<{ status: string; currentness?: string | null }> | undefined): StepJobState {
+  const latest = jobs?.[0];
+  if (!latest) return "NONE";
+  if (latest.status === "NOT_CONFIGURED") return "NOT_CONFIGURED";
+  if (latest.status === "QUEUED" || latest.status === "RUNNING") return "RUNNING";
+  if (latest.status === "SUCCEEDED") return latest.currentness === "CURRENT" ? "SUCCEEDED_CURRENT" : "SUCCEEDED_CHANGED";
+  if (latest.status === "FAILED" || latest.status === "INPUT_INCOMPLETE") return "FAILED";
+  return "UNKNOWN";
+}
+export async function summarizeWorkSteps(principal: StaffPrincipal, consultationId: string, services: RouteServices): Promise<WorkStepSummary> {
+  const [media, footprint, ai, reports] = await Promise.all([
+    optional(services.media ? () => services.media!.list(principal, consultationId) : null),
+    optional(services.footprintJobs ? () => services.footprintJobs!.list(principal, consultationId) : null),
+    optional(services.aiJobs ? () => services.aiJobs!.list(principal, consultationId) : null),
+    optional(services.finalReports ? () => services.finalReports!.list(principal, consultationId) : null),
+  ]);
+  const staffReady = media?.assets.filter((asset) => asset.source !== "QUESTIONNAIRE" && asset.status === "READY") ?? [];
+  const side = (laterality: "LEFT" | "RIGHT") => media?.slots.find((slot) => slot.laterality === laterality)?.state ?? "NOT_PROVIDED";
+  return {
+    capture: media ? { left: side("LEFT"), right: side("RIGHT"), photoCount: staffReady.filter((asset) => asset.mediaType !== "FOOTPRINT").length,
+      needsQualityCheck: staffReady.filter((asset) => asset.assessment.quality === "NEEDS_REVIEW").length } : null,
+    footprint: footprint ? jobState(footprint.jobs) : null,
+    ai: ai ? jobState(ai.jobs) : null,
+    result: reports ? { state: reports.currentRevisionId ? "FINALIZED" : reports.draft ? "DRAFT" : "NONE",
+      revision: reports.revisions.find((item) => item.id === reports.currentRevisionId)?.revision ?? null } : null,
+  };
+}
+```
+
+Task 9 착수 시 `footprintJobSchema`·`aiJobSchema`의 실제 상태 enum과 `currentness` 필드명을 `packages/contracts/src/footprintJobs.ts`, `ai.ts`에서 확인해 `jobState` 분기를 정확히 맞추고 테스트 입력도 같은 값으로 쓴다.
+
+```ts
+// packages/api-core/src/modules/workspace/routes.ts
+import { z } from "zod";
+import type { ApiRoute } from "../../app.ts";
+import { RouteError } from "../../errors.ts";
+import { summarizeWorkSteps } from "./steps.ts";
+export const workspaceRoutes: readonly ApiRoute[] = [{
+  name: "workspace.steps", method: "GET", path: "/consultations/:consultationId/steps", access: "staff",
+  handle: async ({ principal, services, params }) => {
+    const id = z.uuid().safeParse(params.consultationId);
+    if (!id.success) throw new RouteError(404, "NOT_FOUND", { detail: "consultation:invalid_id" });
+    return { status: 200, body: { data: await summarizeWorkSteps(principal, id.data.toLowerCase(), services) } };
+  },
+}];
+```
+
+`app.ts`의 `apiRoutes`에 `...workspaceRoutes`를 `...visitRoutes` 다음에 추가. `app.test.ts`의 직원 경로 목록 고정값에 `workspace.steps` 추가. 웹 서비스:
+
+```ts
+// apps/web/src/services/workSteps.ts
+import { workStepSummarySchema } from "@outfoot/contracts";
+import { requestData } from "./http";
+export const getWorkSteps = (consultationId: string) => requestData(`/consultations/${encodeURIComponent(consultationId)}/steps`, workStepSummarySchema);
+```
+
+- [ ] **Step 7: 통과 확인**
+
+Run: `npm run typecheck && npm run test --workspace @outfoot/api-core && npm run test --workspace @outfoot/contracts`
+Expected: PASS
+
+- [ ] **Step 8: 검토 준비**
+
+---
+
+### Task 10: 상담 작업 공간 틀(정보 줄·단계 목록·요약 패널·하단 행동 바)
+
+**Files:**
+- Create: `apps/web/src/components/workspace/ContextBar.vue`, `StepRail.vue`, `SummaryPanel.vue`, `WorkActionBar.vue`, `ConsultationWorkspace.vue`, `workspace.test.ts`
+- Create: `apps/web/src/components/workspace/useConsultationWork.ts`, `apps/web/src/components/workspace/workspaceTest.ts`(하네스)
+- Modify: `apps/web/src/pages/ConsultationWorkPage.vue`(`<ConsultationWorkspace :key="route.path">` — 현행 `ConsultationWorkPanel :key="route.path"`의 경로별 재마운트 유지, R2), `apps/web/src/pages/IntakePage.vue`(`:consultationId/intake`는 작업 공간 안의 ① 단계로), `apps/web/src/components/work/ConsultationWorkPanel.vue`(공통 상단 블록 제거: 주의 목록 `:229`, 다시 불러오기 `:231`, 요약 토글 `:226` → SummaryPanel·ContextBar로 이동), `apps/web/src/layouts/StaffLayout.vue`(작업 공간 경로에서 메뉴 아이콘 막대), `apps/web/src/styles/global.css`
+
+**Interfaces:**
+- Consumes: `workSteps`, `stepFromRouteName`(Task 8), `getWorkSteps`(Task 9), `workSafetyBadge`(Task 2), `UiSidePanel`(Task 7), `useUnsavedGuard`(현행)
+- Produces:
+  - `<ConsultationWorkspace :consultation-id>` — 기존 `getConsultationWork` 결과(`work`)와 `getWorkSteps` 결과(`steps`)를 provide(`workspaceKey`), 단계 본문은 기존 컴포넌트를 slot으로 렌더
+  - **상태와 명령의 소유자(2026-10-18 Codex 지적 2, 재검토 F1·F2 반영)**: 현재 `ConsultationWorkPanel.vue`의 `load()`는 `draft`·`dirty`·`conflict`·`resetDraft()`에, `clearPrivateState()`는 `draft`·`frozen`·`baseline`에 직접 의존합니다. 그래서 상태를 부모와 자식으로 **나누지 않고**, 이 파일 `<script setup>`의 상담 조회·방문 편집 상태와 함수를 **통째로** composable `useConsultationWork(consultationId)`(`apps/web/src/components/workspace/useConsultationWork.ts`)로 잘라 옮깁니다(cut & paste). 옮길 때 허용하는 변경은 아래 세 가지뿐이며, 나머지 줄은 그대로여서 검토 때 diff로 확인할 수 있어야 합니다.
+    1. `props.consultationId` → 함수 인자 `consultationId`.
+    2. DOM을 다루는 호출을 등록형 훅 실행으로 바꿉니다: `load()`의 `await focusHashTarget()`(현행 119행) → `await runHooks(afterLoad)`, `save()`의 `await focusFirstError()` **두 곳**(현행 168행 로컬 검증 실패, 203행 `finally`의 서버 검증 오류) → `await runHooks(validationErrors)`. 등록 함수 `onAfterLoad(cb)`·`onValidationErrors(cb)`는 **해제 함수를 반환**합니다. 실제 DOM 처리 함수(`focusHashTarget`·`focusFirstError`, `root` ref, `watch(() => route.hash, …)`)는 방문 본문 컴포넌트에 남아 setup에서 등록하고 `onUnmounted`에서 해제합니다. 첫 조회는 방문 본문이 그려지기 전에 끝나므로(본문은 `draft`가 생긴 뒤 렌더) 방문 본문은 `onMounted`에서 `focusHashTarget()`을 한 번 실행합니다(현행 ‘첫 조회 뒤 해시 위치로 초점’ 동작 유지). composable은 자신의 `onUnmounted`에서 훅 목록을 비웁니다.
+    3. `resetDraft()` 안에서 `resetGeneration.value++`(신규, F1). 같은 상담 버전으로 ‘현재 저장값으로 다시 시작’해도 값이 바뀌므로, 확인 항목의 편집 모드 초기화 기준으로 씁니다. 늦은 응답 차단용 `sequence`와는 별개입니다.
+
+    `useUnsavedGuard`·`beforeunload` 등록도 같은 composable로 함께 옮깁니다. 저장과 이동 보호가 같은 상태를 보기 때문입니다.
+
+    **편집기의 수명과 이동 보호(최종 검토 R2 — 선택: 경로별 재마운트)**: `useUnsavedGuard`는 마운트 때의 경로를 `ownPath`로 고정하고(`useUnsavedGuard.ts:30-32`), 그 경로에서 떠나는 이동만 막으며, `settleLeave()`는 현재 경로가 `ownPath`일 때만 true입니다(`:69-72`). 작업 공간 인스턴스를 단계 사이에서 재사용하면 이 판단이 어긋납니다(2026-10-19 메모리 실행: 실제 `useUnsavedGuard`와 메모리 라우터로 사전답변 → 방문상담 이동 뒤 입력을 바꾸고 목록으로 이동하면 확인 없이 통과했고 `settleLeave()`가 false — 현행 `save()`는 false면 저장 응답을 버림. 같은 조건에서 `:key="route.path"`로 재마운트하면 이동이 막히고 `pending.reason === "UNSAVED"`, `settleLeave()` true). 그래서 **재사용하지 않고 현행과 같이 단계 경로마다 재마운트**합니다. `ConsultationWorkPage.vue`는 `<ConsultationWorkspace v-else :key="route.path" :consultation-id="id">`로 렌더하고(현행 16행 `ConsultationWorkPanel :key="route.path"`와 같은 규칙), `useConsultationWork`는 그 인스턴스의 setup에서 만듭니다. `useUnsavedGuard`는 바꾸지 않습니다. 이 선택으로 위 ‘허용 변경 세 가지’와 충돌하는 부분은 없고, 2번의 훅 수명만 위처럼 구체화했습니다.
+
+    | 상황 | 동작(소유자: 현재 단계 경로의 작업 공간 인스턴스) |
+    | --- | --- |
+    | 같은 상담의 다른 단계로 이동 | 현재 인스턴스의 가드가 판단: 저장하지 않은 입력·결과 불명(`dirty`, `frozen` 포함) → ‘저장하지 않은 변경이 있습니다’ 확인, 저장 중(`saving`) → ‘저장 요청을 처리하는 중입니다’ 안내. 이동이 확정되면 현재 인스턴스가 언마운트되고(`disposed = true`, `clearPrivateState()`, `beforeunload`·라우터 가드·훅 해제) 새 경로 인스턴스가 상담을 **새로 조회**합니다(현행과 같음, 단계마다 조회 1회) |
+    | 다른 상담·목록·홈으로 이동 | 같은 규칙(경로가 달라 같은 가드가 판단) |
+    | 저장하지 않고 이동한 뒤 초안 | 이전 인스턴스와 함께 버립니다. 자동 저장·임시 보관 없음(현행 안내 “이동하면 이 화면의 입력을 잃습니다. 자동으로 저장하지 않습니다.”). 새 인스턴스는 서버 저장값으로 시작 |
+    | 저장 중 이동 → ‘결과를 보지 않고 이동’ | 요청은 취소하지 않습니다(현행 안내). 늦은 성공·실패는 이전 인스턴스의 `disposed`·`settleLeave()`(false)로 화면에 반영하지 않습니다. 새 인스턴스는 자기 조회 결과만 표시 |
+    | 저장 중 이동 → ‘기다리기’, 또는 이동 취소·실패 | 같은 인스턴스에 남으므로 `settleLeave()`가 true이고 늦은 결과를 그대로 반영 |
+    | 결과 불명(`frozen`) | 고정 입력과 같은 요청 본문(같은 `version`)은 **그 인스턴스 안에서만** 보존하고 ‘같은 입력으로 저장 결과 다시 확인’으로만 재전송. `dirty`에 포함되어 이동 전에 확인하며, ‘계속 작성’이면 그대로 보존, 이동을 확정하면 버립니다(현행 안내 “결과가 확인되지 않은 요청이 화면에 남아 있습니다”) |
+    | 같은 경로의 해시 이동(`#confirmation-…`) | 경로가 같아 재마운트·이탈 확인 없음. 방문 본문의 `route.hash` 감시가 해당 위치로 초점 |
+    | 로그아웃(`/logout`) | 일반 이동과 같이 가드를 거칩니다(현행) |
+    | 세션 상실(인증 만료·계정 비활성·다른 탭 로그아웃) | 가드는 막지 않고(`session.status !== "authenticated"`), `watch(session.status, …, { flush: "sync" })`가 즉시 `clearPrivateState()`, 라우터가 로그인 화면으로 강제 이동(현행) |
+    | DOM 훅 | 방문 본문이 setup에서 등록·`onUnmounted`에서 해제. 해제된 훅은 늦은 조회·저장 결과에서 호출되지 않음 |
+  - 작업 공간이 두 가지를 **따로** 제공합니다. 다른 단계(최종결과 등)는 공통 정보만 받으므로 테스트 대역이 작게 유지됩니다.
+
+```ts
+// 공통 정보 — 모든 단계(②~⑥)와 정보 줄·요약 패널이 사용
+export interface WorkspaceInfo {
+  work: Ref<ConsultationWorkResponse | null>;
+  steps: Ref<WorkStepSummary | null>;
+  definitionSupported: ComputedRef<boolean>;   // 제출 정의 버전 지원 여부(미지원이면 판정 불가)
+  reloadSteps(): Promise<void>;
+}
+export const workspaceKey: InjectionKey<WorkspaceInfo> = Symbol("workspace");
+
+// 방문 편집기 — ③ 방문상담·② 사전답변과 정보 줄의 저장 상태·다시 불러오기가 사용
+// (ConsultationWorkPanel.vue에서 옮긴 이름과 의미 그대로)
+export interface ConsultationWorkController {
+  work: Ref<ConsultationWorkResponse | null>; phase: Ref<"loading" | "ready" | "error" | "not-found">; loadError: Ref<string>;
+  currentness: Ref<"CURRENT" | "STALE">; reloading: Ref<boolean>; latestLoaded: Ref<boolean>; gone: Ref<boolean>; denied: Ref<boolean>;
+  draft: Ref<VisitPayload | null>; editVersion: Ref<number | null>; errors: Ref<Record<string, string>>; saving: Ref<boolean>;
+  conflict: Ref<boolean>; frozen: Ref<VisitSaveRequest | null>; message: Ref<{ title: string; body: string; tone: "success" | "warning" | "danger" | "info" } | null>;
+  resetGeneration: Ref<number>;                 // 신규(F1): resetDraft()마다 +1
+  dirty: ComputedRef<boolean>; canSave: ComputedRef<boolean>; locked: ComputedRef<boolean>; saveText: ComputedRef<string>;
+  definition: ComputedRef<QuestionnaireDefinition | undefined>;
+  load(initial?: boolean): Promise<void>; restart(): void; save(completionState: "DRAFT" | "COMPLETE"): Promise<void>;
+  guard: ReturnType<typeof useUnsavedGuard>;
+  onAfterLoad(callback: () => void | Promise<void>): () => void;        // 해제 함수 반환(R2)
+  onValidationErrors(callback: () => void | Promise<void>): () => void;
+}
+export const visitEditorKey: InjectionKey<ConsultationWorkController> = Symbol("visitEditor");
+```
+
+  내부에만 두는 것(노출하지 않음): `baseline`, `sequence`, `disposed`, `resetDraft()`, `clearPrivateState()`, `requestBody()`, `accessError()`, `workErrorText()`, `runHooks()`.
+
+  - **유지할 표시(삭제하지 않음)**: ‘마지막으로 불러온 값입니다’ 경고(`currentness === "STALE"`)는 작업 공간 본문 맨 위에, ‘현재 저장값 불러오기’는 정보 줄의 저장 상태 옆 보조 버튼(`[현재 저장값 불러오기]`, ③·②에서만)으로, ‘현재 저장값 비교’ 영역(`latestLoaded && (dirty || conflict)`)은 방문 본문 안에 그대로 둡니다. 삭제하는 것은 반복되던 주의 후보 목록과 요약 토글·탭 줄뿐입니다.
+  - `<WorkActionBar :status-text :tone>` + slot `secondary`, `primary` — 저장 결과를 바 안에서 표시(`role="status"`)
+  - `stepStatusText(key, work, steps): string` (StepRail 내부, 테스트 대상)
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+// workspace.test.ts
+import type { ConsultationWorkResponse } from "@outfoot/contracts";
+import { flushPromises, mount } from "@vue/test-utils";
+import { describe, expect, it } from "vitest";
+import { ApiError } from "../../services/http";
+import { bodyButton, bodyFind, bodyGet } from "../../test/dom";
+import { workFixture } from "../../test/workFixtures";
+import { stepStatusText } from "./StepRail.vue";
+import { button, deferred, mountWorkspace, savedWork } from "./workspaceTest";   // 신규 하네스: 가짜 getConsultationWork/getWorkSteps/saveConsultationVisit + 실제 앱 라우터
+
+describe("상담 작업 공간", () => {
+  const jobStates = [null, "NONE", "NOT_CONFIGURED", "RUNNING", "SUCCEEDED_CURRENT", "SUCCEEDED_CHANGED", "FAILED", "UNKNOWN"] as const;
+  it.each([
+    [{ ai: "FAILED", footprint: "NONE" }, "확인 필요"], [{ ai: "UNKNOWN", footprint: "NONE" }, "확인 필요"],
+    [{ ai: null, footprint: "NONE" }, "일부 확인 불가"], [{ ai: "NONE", footprint: "NONE" }, "요청 전"],
+    [{ ai: "NONE", footprint: "SUCCEEDED_CURRENT" }, "발도장 결과 있음"], [{ ai: "SUCCEEDED_CURRENT", footprint: "NOT_CONFIGURED" }, "AI 초안 있음"],
+    [{ ai: "SUCCEEDED_CURRENT", footprint: "SUCCEEDED_CURRENT" }, "발도장·AI 결과 있음"], [{ ai: "NONE", footprint: "NOT_CONFIGURED" }, "미구성"],
+  ] as const)("분석 상태 %o → %s", (jobs, text) => {
+    expect(stepStatusText("analysis", null, { capture: null, result: null, ...jobs })).toBe(text);
+  });
+  it("두 작업의 모든 조합에서 ‘요청 전’은 둘 다 NONE일 때만 나온다", () => {
+    for (const ai of jobStates) for (const footprint of jobStates) {
+      const text = stepStatusText("analysis", null, { capture: null, result: null, ai, footprint });
+      expect(text === "요청 전").toBe(ai === "NONE" && footprint === "NONE");
+    }
+  });
+  it("제출은 있으나 정의를 지원하지 않으면 사전답변 단계는 ‘판정 불가’다(주의 후보가 비어도 ‘확인 완료’가 아님)", () => {
+    const work = workFixture({ submission: { definitionVersion: "unsupported-v0" }, safetyFlags: [] });
+    expect(stepStatusText("questionnaire", work, null, false)).toBe("판정 불가");
+  });
+  it("단계 상태를 글자로 계산하고 미구성·확인 불가를 완료로 표시하지 않는다", () => {
+    expect(stepStatusText("analysis", null, { capture: null, footprint: "NOT_CONFIGURED", ai: "NONE", result: null })).toBe("미구성");
+    expect(stepStatusText("capture", null, { capture: { left: "FILE", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 }, footprint: null, ai: null, result: null })).toBe("왼쪽만 등록됨");
+    expect(stepStatusText("result", null, null)).toBe("확인 불가");
+  });
+  it("정보 줄에 환자·회차·상담일·유형·담당·단계·주의·저장 상태를 한 줄로 보여 주고 주의 목록은 요약 패널에만 있다", async () => {
+    const { wrapper } = await mountWorkspace({ route: "visit" });
+    const bar = wrapper.find('[data-test="context-bar"]').text();
+    for (const part of ["합성 환자 다", "1회", "발톱 + 통증·인솔", "시술자 이", "방문상담", "주의 미확인 2"]) expect(bar).toContain(part);
+    expect(wrapper.findAll('[data-test="safety-list"]')).toHaveLength(1);
+    expect(wrapper.find('[data-test="summary-panel"] [data-test="safety-list"]').exists()).toBe(true);
+  });
+  it("원답 없는 상담은 판정 불가로 표시하고 방문 입력 대신 링크 관리로 안내한다", async () => {
+    const { wrapper } = await mountWorkspace({ route: "visit", submission: null });
+    expect(wrapper.find('[data-test="context-bar"]').text()).toContain("판정 불가 · 원답 없음");
+    expect(wrapper.find('[data-test="step-body"]').text()).toContain("질문지 링크");
+  });
+  it("담당 외 시술자는 방문 화면에서 조회 전용 표시만 보고 저장 버튼이 없다", async () => {
+    const { wrapper } = await mountWorkspace({ route: "visit", role: "PRACTITIONER", canSave: false });
+    expect(wrapper.find('[data-test="context-bar"]').text()).toContain("조회 전용");
+    expect(wrapper.find('[data-test="work-action-bar"] .primary-button').exists()).toBe(false);
+  });
+  it("관리자는 서버가 canSave=true를 주면 방문 저장 버튼이 보인다(최종확정 제한은 ⑥에서만)", async () => {
+    const { wrapper } = await mountWorkspace({ route: "visit", role: "ADMIN", canSave: true });
+    expect(wrapper.find('[data-test="context-bar"]').text()).not.toContain("조회 전용");
+    expect(wrapper.get('[data-test="work-action-bar"] .primary-button').text()).toBe("확인 완료로 저장");
+  });
+  it("제출은 있으나 정의 버전을 지원하지 않으면 '판정 불가 · 지원하지 않는 질문지'로 표시한다", async () => {
+    const { wrapper } = await mountWorkspace({ route: "visit", definitionVersion: "unsupported-v0" });
+    expect(wrapper.get('[data-test="context-bar"]').text()).toContain("판정 불가 · 지원하지 않는 질문지");
+    expect(wrapper.get('[data-test="context-bar"]').text()).not.toContain("주의 없음");
+  });
+  it("재조회 실패 뒤에는 마지막 값 경고가 보이고, 정보 줄의 '현재 저장값 불러오기'로 다시 불러온다", async () => {
+    const { wrapper, api } = await mountWorkspace({ route: "visit" });
+    api.getConsultationWork.mockRejectedValueOnce(new Error("offline"));
+    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    expect(wrapper.text()).toContain("마지막으로 불러온 값입니다");
+  });
+  it("저장하지 않은 변경이 있을 때 단계 목록으로 이동하면 이탈 확인이 열린다", async () => {
+    const { wrapper, router } = await mountWorkspace({ route: "visit" });
+    await wrapper.find('textarea').setValue("합성 입력");
+    await wrapper.find('[data-test="step-rail"] a[href$="/media"]').trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("consultation-visit");
+    expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");   // 대화상자는 Teleport(R7)
+  });
+  // 최종 검토 R2: 최초 방문 화면에서 바로 떠나는 경우만이 아니라, 다른 단계에서 방문상담으로 이동한 뒤의 편집기를 검사합니다.
+  describe("다른 단계에서 방문상담으로 이동한 뒤의 편집·저장·이동(경로별 재마운트)", () => {
+    async function fromQuestionnaireToVisit() {
+      const opened = await mountWorkspace({ route: "questionnaire" });
+      await opened.router.push(`/consultations/${opened.consultationId}/visit`); await flushPromises();
+      expect(opened.api.getConsultationWork).toHaveBeenCalledTimes(2);   // 경로마다 새 인스턴스가 다시 조회
+      await opened.wrapper.get('[data-field="V02"] textarea').setValue("합성 입력");
+      return opened;
+    }
+    it("목록·다른 단계·로그아웃으로 가려 하면 이탈 확인이 열리고 경로가 그대로다", async () => {
+      const { router, consultationId } = await fromQuestionnaireToVisit();
+      for (const target of ["/consultations", `/consultations/${consultationId}/media`, "/logout"]) {
+        await router.push(target).catch(() => undefined); await flushPromises();
+        expect(router.currentRoute.value.name).toBe("consultation-visit");
+        expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");
+        await bodyButton("계속 작성").trigger("click"); await flushPromises();
+      }
+    });
+    it("그 화면에서 저장하면 응답을 반영하고(settleLeave true), 그 뒤 이동은 확인 없이 된다", async () => {
+      const { wrapper, router, api } = await fromQuestionnaireToVisit();
+      api.saveConsultationVisit.mockResolvedValueOnce({ work: savedWork("합성 입력"), changed: true });
+      await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
+      expect(wrapper.text()).toContain("방문 기록을 저장했습니다");
+      await router.push("/consultations"); await flushPromises();
+      expect(router.currentRoute.value.path).toBe("/consultations");
+      expect(bodyFind('[role="dialog"]')).toBeNull();
+    });
+    it("저장 중 단계 이동: ‘결과를 보지 않고 이동’이면 늦은 성공을 새 단계 화면에 반영하지 않는다", async () => {
+      const { wrapper, router, api, consultationId } = await fromQuestionnaireToVisit();
+      const saving = deferred<{ work: ConsultationWorkResponse; changed: boolean }>();
+      api.saveConsultationVisit.mockReturnValueOnce(saving.promise);
+      await button(wrapper, "작성 중으로 저장").trigger("click");
+      await router.push(`/consultations/${consultationId}/media`).catch(() => undefined); await flushPromises();
+      expect(bodyGet('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
+      await bodyButton("결과를 보지 않고 이동").trigger("click"); await flushPromises();
+      expect(router.currentRoute.value.name).toBe("consultation-media");
+      saving.resolve({ work: savedWork("합성 입력"), changed: true }); await flushPromises();
+      expect(wrapper.text()).not.toContain("방문 기록을 저장했습니다");
+    });
+    it("저장 중 ‘기다리기’를 고르면 같은 인스턴스가 늦은 성공을 반영한다", async () => {
+      const { wrapper, router, api, consultationId } = await fromQuestionnaireToVisit();
+      const saving = deferred<{ work: ConsultationWorkResponse; changed: boolean }>();
+      api.saveConsultationVisit.mockReturnValueOnce(saving.promise);
+      await button(wrapper, "작성 중으로 저장").trigger("click");
+      await router.push(`/consultations/${consultationId}/media`).catch(() => undefined); await flushPromises();
+      await bodyButton("기다리기").trigger("click"); await flushPromises();
+      saving.resolve({ work: savedWork("합성 입력"), changed: true }); await flushPromises();
+      expect(router.currentRoute.value.name).toBe("consultation-visit");
+      expect(wrapper.text()).toContain("방문 기록을 저장했습니다");
+    });
+    it("결과 불명이면 이동 전에 확인하고, ‘계속 작성’이면 고정 입력과 같은 요청 본문으로만 다시 확인한다", async () => {
+      const { wrapper, router, api, consultationId } = await fromQuestionnaireToVisit();
+      api.saveConsultationVisit.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
+      await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
+      await router.push(`/consultations/${consultationId}/media`).catch(() => undefined); await flushPromises();
+      expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");
+      await bodyButton("계속 작성").trigger("click"); await flushPromises();
+      api.saveConsultationVisit.mockResolvedValueOnce({ work: savedWork("합성 입력"), changed: false });
+      await button(wrapper, "같은 입력으로 저장 결과 다시 확인").trigger("click"); await flushPromises();
+      expect(api.saveConsultationVisit.mock.calls[1]![1]).toEqual(api.saveConsultationVisit.mock.calls[0]![1]);
+    });
+  });
+  it("넓은 화면용 단계 목록·좁은 화면용 가로 막대·휴대폰용 선택 메뉴가 각각의 경계 클래스를 갖는다", async () => {
+    const { wrapper, router } = await mountWorkspace({ route: "visit" });
+    expect(wrapper.get('[data-test="step-rail"]').classes()).toContain("wide-only");
+    expect(wrapper.get('[data-test="step-bar"]').classes()).toEqual(expect.arrayContaining(["narrow-only", "desktop-only"]));
+    const select = wrapper.get('[data-test="step-select"]');
+    expect(select.classes()).toContain("mobile-only");
+    await select.setValue("capture"); await flushPromises();
+    expect(router.currentRoute.value.name).toBe("consultation-media");
+  });
+  // 실제 가시성·배치·소수 경계 폭은 jsdom이 아니라 Task 23 브라우저 확인에서 검증합니다.
+});
+```
+
+`workspaceTest.ts`는 기존 `ConsultationWorkPanel.test.ts`의 가짜 API·라우터 구성을 함수로 옮겨 만든다(가짜 `work`는 합성 환자 다·1회·IN_VISIT·주의 후보 2건 미확인). 라우터는 실제 `createAppRouter(createMemoryHistory())`, 화면은 실제 `ConsultationWorkPage`(경로별 `:key`)를 그대로 써서 재마운트 동작까지 함께 검사하고, `attachTo: appRoot()`로 마운트합니다. 반환값 `{ wrapper, router, api, consultationId }`의 `api`는 `getConsultationWork`·`getWorkSteps`·`saveConsultationVisit`의 `vi.fn`이며, `savedWork(V02 값)`은 저장 응답용 합성 작업 응답, `deferred`·`button`은 기존 `ConsultationWorkPanel.test.ts`의 도우미를 옮겨 씁니다. `/home`은 Task 18에서 생기므로 이 Task의 이동 대상은 `/consultations`이며, Task 18에서 같은 사례에 `/home`을 추가합니다.
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/workspace` / Expected: FAIL
+
+- [ ] **Step 3: 구현(핵심 코드)**
+
+```vue
+<!-- StepRail.vue -->
+<script lang="ts">
+import type { ConsultationWorkResponse, WorkStepSummary } from "@outfoot/contracts";
+import type { WorkStepKey } from "../../app/workSteps";
+export function stepStatusText(key: WorkStepKey, work: ConsultationWorkResponse | null, steps: WorkStepSummary | null, definitionSupported = true): string {
+  if (key === "intake") return !work ? "확인 불가" : work.consultation.questionnaireLink?.state === "SUBMITTED" ? "제출됨" : work.consultation.questionnaireLink?.state === "ACTIVE" ? "발급됨" : "발급 필요";
+  if (key === "questionnaire") return !work ? "확인 불가" : !work.submission ? "제출 대기" : !definitionSupported ? "판정 불가" : (() => { const n = work.safetyFlags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length; return n ? `확인 ${n}` : "확인 완료"; })();   // 재검토 F5: 미지원 정의는 ‘확인 완료’가 아님
+  if (key === "visit") return !work ? "확인 불가" : !work.visit ? "시작 전" : work.visit.completionState === "COMPLETE" ? "확인 완료" : "작성 중";
+  if (key === "capture") { const c = steps?.capture; if (!c) return "확인 불가"; const l = c.left === "FILE", r = c.right === "FILE"; return l && r ? (c.needsQualityCheck ? `품질 확인 ${c.needsQualityCheck}` : "좌우 등록됨") : l ? "왼쪽만 등록됨" : r ? "오른쪽만 등록됨" : "미등록"; }
+  if (key === "analysis") {
+    // 재검토 F5: 두 작업의 조합을 모두 정의합니다. 우선순위: 일부 확인 불가 > 확인 필요 > 입력 변경됨 > 실행 중 > 결과 있음 > 미구성 > 요청 전.
+    const a = steps?.ai ?? null, f = steps?.footprint ?? null;
+    if (!steps || a === null || f === null) return "일부 확인 불가";
+    if ([a, f].some((state) => state === "FAILED" || state === "UNKNOWN")) return "확인 필요";
+    if ([a, f].includes("SUCCEEDED_CHANGED")) return "입력 변경됨";
+    if ([a, f].includes("RUNNING")) return "실행 중";
+    if (a === "SUCCEEDED_CURRENT" && f === "SUCCEEDED_CURRENT") return "발도장·AI 결과 있음";
+    if (a === "SUCCEEDED_CURRENT") return "AI 초안 있음";
+    if (f === "SUCCEEDED_CURRENT") return "발도장 결과 있음";
+    if ([a, f].includes("NOT_CONFIGURED")) return "미구성";
+    return "요청 전";   // a·f 모두 NONE일 때만
+  }
+  const r = steps?.result; return !r ? "확인 불가" : r.state === "FINALIZED" ? `확정 r${r.revision}` : r.state === "DRAFT" ? "초안 있음" : "미작성";
+}
+</script>
+<script setup lang="ts">
+import { RouterLink } from "vue-router";
+import { workSteps } from "../../app/workSteps";
+defineProps<{ consultationId: string; current: WorkStepKey | null; work: ConsultationWorkResponse | null; steps: WorkStepSummary | null; definitionSupported: boolean }>();
+</script>
+<template>
+  <nav class="step-rail wide-only" data-test="step-rail" aria-label="상담 단계">
+    <ol><li v-for="step in workSteps" :key="step.key">
+      <RouterLink :to="step.path(consultationId)" :aria-current="current === step.key ? 'step' : undefined"><span class="step-number">{{ step.number }}</span><span class="step-label">{{ step.label }}</span><small>{{ stepStatusText(step.key, work, steps, definitionSupported) }}</small></RouterLink>
+    </li></ol>
+  </nav>
+  <nav class="step-bar narrow-only" data-test="step-bar" aria-label="상담 단계">
+    <RouterLink v-for="step in workSteps" :key="step.key" :to="step.path(consultationId)" :aria-current="current === step.key ? 'step' : undefined">{{ step.number }} {{ step.label }}</RouterLink>
+  </nav>
+</template>
+```
+
+```vue
+<!-- ContextBar.vue -->
+<script setup lang="ts">
+import type { ConsultationWorkResponse } from "@outfoot/contracts";
+import { computed } from "vue";
+import UiStatusBadge from "../ui/UiStatusBadge.vue";
+import { workSafetyBadge } from "../consultations/consultationFormat";
+import { concernText, consultationStatusLabel, consultationStatusTone, formatDate } from "../patients/patientFormat";
+const props = defineProps<{ work: ConsultationWorkResponse; saveText: string; readOnly: boolean; canReload: boolean }>();
+const emit = defineEmits<{ openSummary: []; reload: [] }>();
+const c = computed(() => props.work.consultation);
+// 최종 검토 R4: 사유(원답 없음·지원하지 않는 질문지)는 서버가 보낸 제출 원답으로만 구분합니다(Task 2 workSafetyBadge).
+const safety = computed(() => workSafetyBadge(props.work));
+const types = computed(() => { const original = concernText(c.value.concernTypes.patientSelected) || "유형 미선택"; const confirmed = props.work.visit?.confirmedTypes; return confirmed?.length ? `${original} → ${concernText(confirmed)}` : original; });
+</script>
+<template>
+  <header class="context-bar" data-test="context-bar">
+    <h1 class="context-title">{{ c.patient.name }} · {{ c.sequence }}회</h1>
+    <span>{{ formatDate(c.createdAt) }}</span><span>{{ types }}</span><span>담당 {{ c.practitioner.displayName }}</span>
+    <UiStatusBadge :label="consultationStatusLabel[c.status]" :tone="consultationStatusTone[c.status]" />
+    <button class="badge-button" :class="`badge-button--${safety.tone}`" type="button" @click="emit('openSummary')">{{ safety.label }}</button>
+    <UiStatusBadge v-if="readOnly" label="조회 전용" tone="neutral" />
+    <span class="save-status" role="status">{{ saveText }}</span>
+    <button v-if="canReload" class="secondary-button" data-test="reload-work" type="button" @click="emit('reload')">현재 저장값 불러오기</button>
+    <button class="secondary-button narrow-only" type="button" @click="emit('openSummary')">요약·주의</button>
+  </header>
+</template>
+```
+
+```vue
+<!-- WorkActionBar.vue -->
+<script setup lang="ts">
+defineProps<{ statusText: string; tone?: "info" | "success" | "warning" | "danger" }>();
+</script>
+<template>
+  <div class="work-action-bar" data-test="work-action-bar">
+    <p class="action-status" :class="tone ? `action-status--${tone}` : ''" role="status">{{ statusText }}</p>
+    <!-- 더보기 렌더는 아래 ‘하단 행동 바의 화면·모드별 행동’의 코드를 따릅니다(넓은 화면 인라인, 휴대폰 details). -->
+    <div class="action-buttons"><slot name="secondary" /><slot name="primary" /></div>
+  </div>
+</template>
+```
+
+`SummaryPanel.vue`: 주호소(`work.visit?.fields.V02 ?? submission.answers.C02`), 불편 점수(`C04` → `V04`), 대표 부위, 주의 표시(`workSafetyBadge(work)` — 정보 줄과 같은 근거, R4), `data-test="safety-list"`(각 후보: 라벨·답·확인 상태 + `RouterLink` `${base}/visit#confirmation-${questionId}`), `[휴대폰으로 촬영 (QR)]`(Task 17 컴포넌트 자리, 이 Task에서는 `RouterLink` to 촬영 단계). `>=1280px`에서는 오른쪽 열에 고정, 미만에서는 `UiSidePanel`로 연다.
+
+`ConsultationWorkspace.vue` 템플릿 골격:
+
+```vue
+<div class="workspace" :class="{ 'workspace--readonly': readOnly }">
+  <ContextBar v-if="work" :work="work" :save-text="current === 'visit' || current === 'questionnaire' ? editor.saveText.value : ''" :read-only="readOnly" :can-reload="current === 'visit' || current === 'questionnaire'" @open-summary="summaryOpen = true" @reload="editor.load()" />
+  <div class="workspace-grid">
+    <StepRail :consultation-id="consultationId" :current="current" :work="work" :steps="steps" :definition-supported="definitionSupported" />
+    <main class="workspace-body" data-test="step-body"><slot :work="work" :steps="steps" /></main>
+    <SummaryPanel v-if="work" class="wide-only" data-test="summary-panel" :work="work" />
+  </div>
+  <UiSidePanel v-model:open="summaryOpen" title="요약·주의"><SummaryPanel v-if="work" :work="work" /></UiSidePanel>
+</div>
+```
+
+CSS(`global.css`):
+
+```css
+/* 2026-10-18 Codex 지적 8: 숨김만 조건부로 적용하고 각 컴포넌트의 기본 display(flex·grid)는 건드리지 않습니다. */
+@media (width < 1280px) { .wide-only { display: none !important; } }
+@media (width >= 1280px) { .narrow-only { display: none !important; } }
+/* .mobile-only / .desktop-only(768px 경계)는 기존 global.css 규칙을 그대로 씁니다. */
+.workspace-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+/* 정보 줄 높이는 ResizeObserver로 --context-bar-height에 기록하고, 단계 목록·요약 패널·stickyFocus 오프셋이 같은 값을 씁니다. */
+@media (width >= 1280px) { .workspace-grid { grid-template-columns: 200px minmax(0, 1fr) 280px; align-items: start; } .step-rail, .summary-panel-wide { position: sticky; top: calc(var(--context-bar-height, 56px) + 12px); max-height: calc(100vh - var(--context-bar-height, 56px) - 24px); overflow: auto; } }
+.context-bar { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; background: var(--color-bg); border-bottom: 1px solid var(--color-border); }
+.context-title { margin: 0; font-size: var(--text-lg); }
+.step-rail ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.step-rail a { display: grid; grid-template-columns: 28px 1fr; min-height: 52px; padding: 8px 10px; border-radius: var(--radius-control); color: var(--color-ink); text-decoration: none; }
+.step-rail a small { grid-column: 2; color: var(--color-muted); }
+.step-rail a[aria-current="step"] { background: var(--color-selected); font-weight: 700; box-shadow: inset 3px 0 0 var(--color-teal); }
+.step-bar { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--color-border-strong); }
+.step-bar a { flex: none; min-height: var(--control-height); padding: 10px 12px; white-space: nowrap; color: var(--color-muted); text-decoration: none; }
+.step-bar a[aria-current="step"] { color: var(--color-brand); font-weight: 700; box-shadow: inset 0 -3px 0 var(--color-teal); }
+.work-action-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-border-strong); background: var(--color-bg); }
+.action-buttons { display: flex; gap: var(--space-2); }
+/* 2026-10-18 Codex 지적 7: CSS로 행동을 숨기지 않습니다. 화면마다 바에 보일 행동과 ‘더보기’로 옮길 행동을 템플릿에서 명시합니다. */
+@media (width < 768px) { .work-action-bar { flex-wrap: wrap; } .action-buttons { width: 100%; } .action-buttons > :is(.primary-button, .secondary-button) { flex: 1 1 0; } }
+```
+
+휴대폰(`<768px`) 단계 선택 메뉴는 **필수**입니다(설계 5절). `StepRail`이 세 가지를 함께 렌더합니다: `step-rail`(`wide-only`), `step-bar`(`narrow-only desktop-only`), `select[data-test="step-select"]`(`mobile-only`, 옵션 “③ 방문상담 · 작성 중 (3/6)” 형식, 변경 시 `router.push(step.path(id))`).
+
+**하단 행동 바의 화면·모드별 행동(2026-10-18 Codex 지적 7, 재검토 F4 반영)** — 행동은 **서버 권한값과 편집 모드**에 따라 정해집니다. ‘바’ 열은 그 모드에서 모든 폭에 보이고, ‘더보기’ 열은 휴대폰(`<768px`)에서는 `details`, 넓은 화면에서는 바 안에 보조 버튼으로 그대로 렌더합니다(`WorkActionBar`가 `useMediaQuery("(width < 768px)")`로 선택). CSS로 행동을 숨기지 않습니다.
+
+| 화면·모드 | 바 보조 | 바 대표 | 더보기 | 바의 상태 문장 |
+| --- | --- | --- | --- | --- |
+| ③ 편집 가능(`canSave`, 결과 불명 아님) | `작성 중으로 저장` | `확인 완료로 저장` | `변경 취소` | 편집기 `saveText` |
+| ③ 결과 불명(`frozen`) | — | `같은 입력으로 저장 결과 다시 확인` | `현재 저장값으로 다시 시작`(현행 `restart()` 조건 충족 시만) | “저장 결과 확인 필요 · 입력 고정” |
+| ③ 충돌·재조회 실패(`conflict`·`STALE`)·대상 없음(`gone`)·권한 상실(`denied`) | `현재 저장값 불러오기` | — | `현재 저장값으로 다시 시작`(조건 충족 시만) | 현행 안내 문장(저장할 수 없는 이유) |
+| ③ 조회 전용(`canSave` 거짓) | — | — | — | “조회 전용 · 담당 시술자와 관리자만 저장합니다” |
+| ⑥ `EMPTY`·`DRAFT`·`NEW_REVISION` | `초안 저장` | `최종확정 검토…` | `편집 취소` | 초안 저장 시각 또는 “저장하지 않은 변경 있음” |
+| ⑥ `RECOVERY` | — | `같은 요청으로 결과 확인` | — | “저장 결과 확인 필요” |
+| ⑥ `LOCKED` | `새 개정 작성` | — | — | “확정 r{n} · 바꾸려면 새 개정을 작성합니다” |
+| ⑥ `READ_ONLY` | — | — | — | “담당 시술자가 작성·확정합니다” |
+| ② 사전답변(모든 모드) | — | `방문상담 시작 →`(이동이라 권한과 무관) | — | 제출 시각 |
+
+`WorkActionBar.vue`의 더보기 렌더:
+
+```vue
+<script setup lang="ts">
+import { useMediaQuery } from "../../app/useMediaQuery";   // matchMedia 구독, 해제 포함(신규, jsdom 테스트에서는 matchMedia stub)
+defineProps<{ statusText: string; tone?: "info" | "success" | "warning" | "danger" }>();
+const narrow = useMediaQuery("(width < 768px)");
+</script>
+<template>
+  <div class="work-action-bar" data-test="work-action-bar">
+    <p class="action-status" :class="tone ? `action-status--${tone}` : ''" role="status">{{ statusText }}</p>
+    <div class="action-buttons">
+      <template v-if="$slots.more && !narrow"><slot name="more" /></template>
+      <slot name="secondary" /><slot name="primary" />
+      <details v-if="$slots.more && narrow" class="more-menu" data-test="more-menu"><summary>더보기</summary><slot name="more" /></details>
+    </div>
+  </div>
+</template>
+```
+
+테스트 추가(Task 10·15): 위 표의 **각 모드마다** 그 모드에서 허용된 버튼만 DOM에 있고(예: ⑥ `LOCKED`에는 `초안 저장`·`최종확정 검토…`가 없음, ③ 조회 전용에는 저장 버튼이 없음), `matchMedia` stub로 넓은 화면이면 ‘더보기’ 행동이 바에 바로 있고 `details`가 없으며, 좁은 화면이면 `[data-test="more-menu"]` 안에 있음을 확인합니다.
+
+`app/stickyFocus.ts:7`의 `STICKY_BARS`에 `.work-action-bar`와 `.context-bar`(위쪽 고정)를 추가하고, 위쪽 고정 영역에 가려진 포커스도 같은 방식으로 스크롤하도록 확장합니다(테스트: `stickyFocus.test.ts`에 두 막대 사례 추가). 실제로 가려지는지는 Task 23 브라우저 확인.
+
+`StaffLayout.vue`: `route.matched` 중 작업 공간 경로이면 `staff-layout--rail` 클래스를 붙여 사이드바를 64px 아이콘 막대로(각 링크에 `aria-label`과 첫 글자 아이콘). 기존 `compactMenu` 토글은 작업 공간 밖에서만.
+
+`ConsultationWorkPanel.vue`: `:216-231` 중 머리·탭 줄·요약 토글·반복 주의 목록만 삭제합니다. `<script setup>`의 상태·함수는 위 `useConsultationWork`로 잘라 옮기고, 이 컴포넌트는 `inject(visitEditorKey)`로 받아 템플릿과 DOM 처리(`focusHashTarget`·`focusFirstError`를 `onAfterLoad`·`onValidationErrors`에 setup에서 등록하고 반환된 해제 함수를 `onUnmounted`에서 호출, `onMounted`에서 `focusHashTarget()` 1회, `route.hash` 감시)만 남깁니다(R2). 오래된 값 경고·현재 저장값 불러오기·현재 저장값 비교는 위 ‘유지할 표시’대로 위치만 옮깁니다. 저장 상태 문장은 편집기의 `saveText`를 정보 줄(③·②에서만)과 `WorkActionBar`의 `statusText`에 함께 쓰고, 성공일 때만 짧은 알림(기존 `UiNotice live`)을 바 위에 2초 표시합니다.
+
+**회귀 기준(새 작업 공간 경로에서 그대로 통과해야 함)**: 기존 `ConsultationWorkPanel.test.ts`·`WorkDraft.test.ts`·`WorkConsistency.test.ts`·`WorkSessionEnd.test.ts`의 409 충돌, 재조회 실패(STALE·저장 막음), 결과 불명(입력 고정·같은 요청 재확인), 늦은 응답 무시, 세션 종료 시 화면 비움 사례를 `mountWorkspace`로 다시 실행합니다. 선택자만 바뀌고 기대 동작은 바뀌지 않아야 합니다.
+
+- [ ] **Step 4: 통과 확인**
+
+Run: `npm run test --workspace @outfoot/web`
+Expected: PASS. 기존 `WorkPage.test.ts`·`ConsultationWorkPanel.test.ts`에서 머리·탭 선택자가 바뀐 기대값은 `data-test` 기준으로 갱신(의도된 변경). 저장·충돌·결과 불명·세션 종료 테스트는 기대값 변경 없이 통과해야 함.
+
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 11: ① 접수·질문지 링크와 ② 사전답변 재구성
+
+**① 접수·질문지 링크(먼저 수행)**
+
+- Modify: `apps/web/src/components/consultations/ConsultationIntakeDetailPanel.vue`, Test: `apps/web/src/components/consultations/ConsultationsPage.test.ts`
+- 실패 테스트:
+
+```ts
+it.each([
+  [null, "질문지 링크 발급"], ["ACTIVE", "링크 복사"], ["SUBMITTED", "사전답변 확인 →"], ["EXPIRED", "새 링크 발급"],
+] as const)("링크 상태 %s의 대표 행동은 '%s' 하나다", async (state, label) => {
+  const { wrapper } = await mountIntakeDetail({ linkState: state, justIssued: state === "ACTIVE" });
+  const primaries = wrapper.findAll(".primary-button, .primary-link");
+  expect(primaries).toHaveLength(1);
+  expect(primaries[0].text()).toBe(label);
+});
+it("활성 링크의 재발급·폐기는 더보기 안에 있고 확인 대화상자를 유지한다", async () => {
+  const { wrapper } = await mountIntakeDetail({ linkState: "ACTIVE" });
+  expect(wrapper.find('details[data-test="link-more"]').text()).toContain("재발급");
+});
+```
+
+- 구현: 링크 카드의 행동 영역을 상태별 대표 1개로(`ACTIVE`인데 방금 발급한 원문이 없으면 대표는 없음 + “원문은 발급 직후에만 볼 수 있습니다. 다시 전달하려면 재발급해 주세요.”), 재발급·폐기는 `details[data-test="link-more"] > summary “더보기”`, 담당자 변경은 같은 화면의 별도 카드(관리자만). 페이지 하단 ‘사전답변 확인/방문상담 작성’ 링크 행 삭제(단계 목록이 대신). Run: `npm run test --workspace @outfoot/web -- src/components/consultations` → PASS.
+
+**② 사전답변**
+
+**Files:**
+- Modify: `apps/web/src/components/work/OriginalAnswers.vue`
+- Create: `apps/web/src/components/work/OriginalAnswers.test.ts`
+
+**Interfaces:**
+- Consumes: `work.safetyFlags`, `work.submission`, 기존 `definitionByVersion`·`answerText`, 기존 질문지 사진 표시 컴포넌트(제출 `mediaIds`)
+- Produces: 대표 행동 `RouterLink` “방문상담 시작 →”(`WorkActionBar` primary slot)
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("확인할 항목만 위에 모으고, 각 항목만 방문 확인 위치로 링크한다", async () => {
+  const wrapper = await mountAnswers(); // 합성 제출: 45문항, 주의 후보 C05·C09
+  const top = wrapper.find('[data-test="to-confirm"]');
+  expect(top.text()).toContain("방문 때 확인할 항목 2");
+  expect(top.findAll('a[href*="#confirmation-"]')).toHaveLength(2);
+  expect(wrapper.findAll('a[href*="#confirmation-"]')).toHaveLength(2);   // 다른 문항에는 링크 없음
+});
+it("나머지 답은 묶음별로 접히고 문항 코드는 보조 글자로만 보인다", async () => {
+  const wrapper = await mountAnswers();
+  const groups = wrapper.findAll("details.answer-group");
+  expect(groups.map((group) => group.find("summary").text())).toEqual(["공통 답변 13", "발톱 답변 16", "통증·인솔 답변 17", "환자 첨부 사진 2"]);
+  expect(groups[0].attributes("open")).toBeDefined();
+  expect(wrapper.find("summary").text()).not.toMatch(/[A-Z]\d{2}_/);
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/OriginalAnswers.test.ts` / Expected: FAIL
+
+- [ ] **Step 3: 구현** — 템플릿을 (1) `data-test="to-confirm"` 상자: 주의 후보마다 `<strong>{{ flag.label }}</strong> — {{ flag.values.join(', ') }} <RouterLink :to="`${base}/visit#confirmation-${flag.questionId}`">방문에서 확인 →</RouterLink>`, (2) `details.answer-group`(첫 묶음만 `open`) 안 `dl.answer-list`(2열 그리드: `dt` 문항 라벨 + `span.field-code` 코드, `dd` 답), (3) 마지막 묶음 ‘환자 첨부 사진 N’(기존 제출 사진 목록 컴포넌트를 이 안으로 이동)으로 바꾼다. 문항별 ‘방문 시 확인할 항목’ 링크 반복 렌더링 삭제. 제출 정보 줄: “제출 {{ formatDateTime(submittedAt) }} · 원답은 수정하지 않습니다”(질문지 버전 문자열은 `details` ‘기술 정보’ 안으로).
+
+`global.css`: `.answer-list { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 16px; } @media (width < 768px) { .answer-list { grid-template-columns: minmax(0, 1fr); } }`
+
+- [ ] **Step 4: 통과 확인** — Expected: PASS
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 12: ③ 방문상담 재구성(구역·3택 확인·접기·촬영 요약)
+
+**Files:**
+- Create: `apps/web/src/components/work/visitLayout.ts`, `visitLayout.test.ts`
+- Create: `apps/web/src/components/work/visitErrors.ts`(오류 키 → 라벨·연결 ID, 최종 검토 R5), 테스트는 `visitLayout.test.ts`에 함께
+- Create: `apps/web/src/components/work/ConfirmationItem.vue`, `CaptureSummaryCard.vue`
+- Modify: `apps/web/src/components/work/ConnectedVisitForm.vue`, `WorkFieldInput.vue`
+- Test: `apps/web/src/components/work/ConnectedVisitForm.test.ts` (신규), 기존 `ConsultationWorkPanel.test.ts`·`WorkDraft.test.ts`·`WorkConsistency.test.ts`(선택자만 갱신)
+
+**Interfaces:**
+- Consumes: `UiChoiceGroup`·`UiScoreSelect`·`UiToeSelect`·`UiField`(Task 6), `workspace` provide의 `steps`(Task 10)
+- Produces:
+  - `visitSections: ReadonlyArray<{ key: "today" | "safety" | "life" | "observe" | "decision"; title: string; primary: readonly string[] }>` — 구역별로 처음부터 보이는 필드 ID, 나머지는 `▸ 나머지 항목 N`
+  - `sectionOf(fieldId: string): VisitSectionKey`(정의에 없는 ID는 `observe`)
+  - `<ConfirmationItem :field :definition :answers :original :value :note-required :reset-key :errors :disabled :source-label @update>` — `mode: "UNCONFIRMED" | "AS_ORIGINAL" | "CORRECTED"`를 기존 `{ status, value, reason, note }`로 변환. 확인 메모는 세 상태 모두 입력할 수 있고(현행 `ConnectedVisitForm.vue:130`과 같음), `noteRequired`이고 확인 상태(원답대로 확인·값 정정)일 때만 ‘필수’로 표시합니다(최종 검토 R3). `noteRequired`는 **확인 항목 ID**가 현재 주의 후보일 때만 참입니다(재검토 N2 — 주의 문항의 상세 칸 `C07_DETAIL`·`C10_DETAIL`은 선택)
+  - `errorAnchor(key: string): string | null`·`errorLabel(key: string, definition: QuestionnaireDefinition | undefined): string`(`visitErrors.ts`) — 오류 요약의 연결 대상과 라벨. 내부 경로(`fields.V04` 등)는 화면에 쓰지 않습니다
+  - **입력 ID 규칙(최종 검토 R5, 현행 유지)**: 방문 필드 `visit-{id}`, 추가 유형 답변 `additional-{id}`, 확인값 `confirmed-{id}`(모두 `WorkFieldInput`의 `prefix`), 확인 상태 `confirm-status-{id}`, 정정 이유 `confirm-reason-{id}`, 확인 메모 `confirm-note-{id}`, 확인 항목 묶음 `confirmation-{id}`(기존 해시 링크 대상), 각 입력의 라벨 `{입력 ID}-label`, 오류 `{입력 ID}-error`. 같은 문항(예: 추가 유형 `N02`와 그 확인값)이 두 영역에 나와도 접두사가 달라 겹치지 않습니다. 이전 판의 ‘입력 id를 `visit-${field.id}`로 고정’ 지시는 삭제합니다(Codex 메모리 검사에서 `visit-N02-label`·`visit-N02-error` 중복 확인).
+
+- [ ] **Step 1: 실패 테스트(배치 정의)**
+
+```ts
+import { visitFields } from "@outfoot/questionnaire-definitions";
+import { describe, expect, it } from "vitest";
+import { sectionOf, visitSections } from "./visitLayout";
+
+describe("방문상담 구역 배치", () => {
+  it("5개 구역을 업무 순서로 두고 모든 방문 필드를 정확히 한 구역에 배정한다", () => {
+    expect(visitSections.map((section) => section.title)).toEqual(["1. 오늘 달라진 점", "2. 안전정보 확인", "3. 생활·신발", "4. 부위별 관찰", "5. 오늘의 진행 결정"]);
+    for (const field of visitFields) expect(visitSections.map((section) => section.key)).toContain(sectionOf(field.id));
+  });
+  it("처음부터 보이는 필드는 정의에 있는 ID만 쓴다", () => {
+    const ids = new Set(visitFields.map((field) => field.id));
+    for (const section of visitSections) for (const id of section.primary) expect(ids.has(id), id).toBe(true);
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/visitLayout.test.ts` / Expected: FAIL
+
+- [ ] **Step 3: 배치 구현**
+
+```ts
+// visitLayout.ts — 문항 의미·필수 여부는 정의 패키지 그대로, 배치만 정합니다(시안 VisitTab의 구역 구성).
+export type VisitSectionKey = "today" | "safety" | "life" | "observe" | "decision";
+export const visitSections = [
+  { key: "today", title: "1. 오늘 달라진 점", primary: ["V02", "V02_GOAL", "V03", "V04"] },
+  { key: "safety", title: "2. 안전정보 확인", primary: [] },
+  { key: "life", title: "3. 생활·신발", primary: ["V06", "V07", "V07_SIZE", "V07_PRESSURE", "V08"] },
+  { key: "observe", title: "4. 부위별 관찰", primary: ["NV01", "NV01_REP", "NV02", "NV03", "PV01", "PV02_NOW", "PV02_MAX", "PV07_STATE", "V09_FACT", "V09_JUDGEMENT"] },
+  { key: "decision", title: "5. 오늘의 진행 결정", primary: ["V10", "V10_REASON", "V10_SAFETY"] },
+] as const satisfies ReadonlyArray<{ key: VisitSectionKey; title: string; primary: readonly string[] }>;
+const explicit: Record<string, VisitSectionKey> = { V03_NOTE: "today" };
+export function sectionOf(fieldId: string): VisitSectionKey {
+  if (explicit[fieldId]) return explicit[fieldId];
+  const found = visitSections.find((section) => (section.primary as readonly string[]).includes(fieldId));
+  if (found) return found.key;
+  if (/^V0[6-8]/.test(fieldId)) return "life";
+  if (/^V10/.test(fieldId)) return "decision";
+  return "observe";
+}
+```
+
+Task 12 착수 시 `packages/questionnaire-definitions/src/visit.ts`의 실제 필드 ID 목록으로 `primary`를 대조하고(Step 1 두 번째 테스트가 보장), 정의에 없는 ID는 제거한다.
+
+- [ ] **Step 4: 실패 테스트(화면)**
+
+```ts
+// ConnectedVisitForm.test.ts — 하네스: mountVisitForm(options)는 'onUpdate:draft'를 setProps로 되돌려 v-model처럼 연결하고,
+// visitSubmission(합성 제출: 발톱+통증, C05 = ["출혈", "고름"] 주의 후보)·draftWith(options)·lastDraft(wrapper)를 함께 내보냅니다.
+import { validateVisitPayload } from "@outfoot/questionnaire-definitions";
+it("구역 5개와 확인 항목을 렌더하고 나머지 항목은 접어 둔다", async () => {
+  const wrapper = await mountVisitForm();   // 발톱+통증 합성 제출, 주의 C05·C09
+  expect(wrapper.findAll("section.visit-section h2").map((h) => h.text())).toEqual(["1. 오늘 달라진 점", "2. 안전정보 확인", "3. 생활·신발", "4. 부위별 관찰", "5. 오늘의 진행 결정"]);
+  expect(wrapper.find("section.visit-section:nth-of-type(4) details summary").text()).toMatch(/나머지 발톱 항목 \d+/);
+});
+it("확인 항목은 미확인/원답대로 확인/값 정정 중 하나이고 정정일 때만 값과 필수 사유를 보인다", async () => {
+  const wrapper = await mountVisitForm();
+  const item = () => wrapper.get('[data-confirmation="C05"]');
+  expect(item().find('[data-test="reason"]').exists()).toBe(false);
+  await item().get('input[value="AS_ORIGINAL"]').setValue(true);
+  expect(lastDraft(wrapper).confirmations.C05).toMatchObject({ status: "CONFIRMED", value: ["출혈", "고름"] });
+  await item().get('input[value="CORRECTED"]').setValue(true);
+  expect(item().get('input[value="CORRECTED"]').element).toHaveProperty("checked", true);   // 값이 원답과 같아도 정정 모드 유지
+  expect(item().get('[data-test="reason"]').text()).toContain("필수");
+  await item().get('[data-field="C05"] input[value="열감"]').setValue(true);                 // 정정 값 입력
+  await item().get('[data-test="reason"] textarea').setValue("방문 확인 결과 열감 추가");
+  expect(lastDraft(wrapper).confirmations.C05).toMatchObject({ status: "CONFIRMED", reason: "방문 확인 결과 열감 추가" });
+  expect(lastDraft(wrapper).confirmations.C05.value).toEqual(expect.arrayContaining(["출혈", "고름", "열감"]));
+});
+it("주의 후보는 원답대로 확인·값 정정 모두 확인 메모를 입력하고, 메모가 없으면 실제 검증기가 거부한다(최종 검토 R3)", async () => {
+  const wrapper = await mountVisitForm();
+  const item = () => wrapper.get('[data-confirmation="C05"]');
+  const errorsOf = () => Object.keys(validateVisitPayload(lastDraft(wrapper), visitSubmission).fieldErrors).filter((key) => key.startsWith("confirmations.C05"));
+  await item().get('input[value="AS_ORIGINAL"]').setValue(true);
+  expect(item().get('[data-test="note"]').text()).toContain("필수");                       // 기존 주의 판단(deriveSafetyFlags)과 같은 기준
+  expect(errorsOf()).toEqual(["confirmations.C05.note"]);                                   // 원답대로 확인 + 메모 없음 → 거부
+  await item().get('[data-test="note"] textarea').setValue("합성 확인 메모");
+  expect(lastDraft(wrapper).confirmations.C05).toMatchObject({ status: "CONFIRMED", reason: "", note: "합성 확인 메모" });
+  expect(errorsOf()).toEqual([]);                                                            // 메모 입력 → 허용
+  await item().get('input[value="CORRECTED"]').setValue(true);
+  expect(lastDraft(wrapper).confirmations.C05.note).toBe("합성 확인 메모");                // 모드를 바꿔도 메모 유지
+  await item().get('[data-field="C05"] input[value="열감"]').setValue(true);
+  expect(errorsOf()).toEqual(["confirmations.C05.reason"]);                                 // 정정 이유는 메모와 별개(메모로 이유를 대신할 수 없음)
+  await item().get('[data-test="reason"] textarea').setValue("방문 확인 결과 열감 추가");
+  await item().get('[data-test="note"] textarea').setValue("");
+  expect(errorsOf()).toEqual(["confirmations.C05.note"]);                                   // 값 정정 + 메모 없음 → 거부(이유로 메모를 대신할 수 없음)
+  await item().get('[data-test="note"] textarea').setValue("합성 확인 메모");
+  expect(errorsOf()).toEqual([]);
+});
+it("주의 후보가 아닌 항목의 확인 메모는 선택이며 ‘필수’ 표시가 없다", async () => {
+  const wrapper = await mountVisitForm();
+  const item = () => wrapper.get('[data-confirmation="C03"]');
+  await item().get('input[value="AS_ORIGINAL"]').setValue(true);
+  expect(item().get('[data-test="note"]').text()).not.toContain("필수");
+  expect(Object.keys(validateVisitPayload(lastDraft(wrapper), visitSubmission).fieldErrors).filter((key) => key.startsWith("confirmations.C03"))).toEqual([]);
+});
+it.each(["C07_DETAIL", "C10_DETAIL"] as const)("주의 문항이 주의 후보여도 상세 칸 %s의 확인 메모는 선택이고, 표시가 실제 검증기와 같다(재검토 N2)", async (id) => {
+  const answers = { C07: "예", C07_DETAIL: "합성 상세", C10: "있음", C10_DETAIL: "합성 상세" };   // C07·C10은 주의 후보, 상세 칸은 그 문항(question)에 속함
+  const wrapper = await mountVisitForm({ answers });
+  const submission = visitSubmissionWith(answers);
+  expect(wrapper.get(`[data-confirmation="${id}"]`).attributes("open")).toBeDefined();      // 확인 전에도 펼침은 지금처럼 문항(question) 기준
+  await wrapper.get(`[data-confirmation="${id}"] input[value="AS_ORIGINAL"]`).setValue(true);
+  expect(wrapper.get(`[data-confirmation="${id}"] [data-test="note"]`).text()).not.toContain("필수");
+  expect(validateVisitPayload(lastDraft(wrapper), submission).fieldErrors).not.toHaveProperty([`confirmations.${id}.note`]);
+  const parent = id.replace("_DETAIL", "");                                                  // 같은 문항의 주 항목은 메모 필수(검증기와 같음)
+  await wrapper.get(`[data-confirmation="${parent}"] input[value="AS_ORIGINAL"]`).setValue(true);
+  expect(wrapper.get(`[data-confirmation="${parent}"] [data-test="note"]`).text()).toContain("필수");
+  expect(validateVisitPayload(lastDraft(wrapper), submission).fieldErrors).toHaveProperty([`confirmations.${parent}.note`]);
+});
+it("미확인 상태에서도 메모를 입력·보존하고(필수 표시 없음), ‘현재 저장값으로 다시 시작’하면 저장값으로 돌아간다(재검토 N2)", async () => {
+  const wrapper = await mountVisitForm();
+  const item = () => wrapper.get('[data-confirmation="C05"]');
+  expect(item().get('input[value="UNCONFIRMED"]').element).toHaveProperty("checked", true);
+  expect(item().get('[data-test="note"]').text()).not.toContain("필수");
+  await item().get('[data-test="note"] textarea').setValue("확인 전 합성 메모");
+  expect(lastDraft(wrapper).confirmations.C05).toMatchObject({ status: "UNCONFIRMED", note: "확인 전 합성 메모" });
+  expect(lastDraft(wrapper).confirmations.C05).not.toHaveProperty("value");
+  expect(Object.keys(validateVisitPayload(lastDraft(wrapper), visitSubmission).fieldErrors).filter((key) => key.startsWith("confirmations.C05"))).toEqual([]);
+  await item().get('input[value="AS_ORIGINAL"]').setValue(true);
+  expect(lastDraft(wrapper).confirmations.C05.note).toBe("확인 전 합성 메모");               // 모드를 바꿔도 보존
+  await wrapper.setProps({ draft: draftWith({}), resetKey: 1 });
+  expect((wrapper.get("#confirm-note-C05").element as HTMLTextAreaElement).value).toBe("");   // 저장값(메모 없음)으로 초기화
+  expect(item().get('input[value="UNCONFIRMED"]').element).toHaveProperty("checked", true);
+});
+it("저장된 확인 메모를 보여 주고 고칠 수 있으며, ‘현재 저장값으로 다시 시작’하면 저장된 메모로 돌아간다", async () => {
+  const saved = { status: "CONFIRMED", value: ["출혈", "고름"], reason: "", note: "저장된 합성 메모" } as const;
+  const wrapper = await mountVisitForm({ confirmations: { C05: saved } });
+  const note = () => wrapper.get("#confirm-note-C05");
+  expect((note().element as HTMLTextAreaElement).value).toBe("저장된 합성 메모");
+  await note().setValue("고친 합성 메모");
+  expect(lastDraft(wrapper).confirmations.C05.note).toBe("고친 합성 메모");
+  await wrapper.setProps({ draft: draftWith({ confirmations: { C05: saved } }), resetKey: 1 });
+  expect((note().element as HTMLTextAreaElement).value).toBe("저장된 합성 메모");
+});
+it("같은 상담 버전으로 ‘현재 저장값으로 다시 시작’하면 정정 모드도 저장값 기준으로 돌아간다(재검토 F1)", async () => {
+  const wrapper = await mountVisitForm();
+  const item = () => wrapper.get('[data-confirmation="C05"]');
+  await item().get('input[value="CORRECTED"]').setValue(true);
+  await wrapper.setProps({ draft: draftWith({}), resetKey: 1 });   // resetDraft(): 버전 같음, resetGeneration +1
+  expect(item().get('input[value="UNCONFIRMED"]').element).toHaveProperty("checked", true);
+  expect(item().find('[data-test="reason"]').exists()).toBe(false);
+});
+it("발가락은 왼발/오른발로, 점수는 0~10 버튼으로 입력하고 0을 저장값으로 보낸다", async () => {
+  const wrapper = await mountVisitForm();
+  expect(wrapper.find('[data-field="NV01"] fieldset fieldset legend').text()).toBe("왼발");
+  await wrapper.find('[data-field="V04"] input[value="0"]').setValue(true);
+  expect(lastDraft(wrapper).fields.V04).toBe(0);
+});
+it("선택 점수 NV02_PRESSURE는 잘못 고른 값을 ‘선택 해제’로 미입력으로 되돌리고, 0과 구분하며 다른 입력은 그대로 둔다(최종 검토 R6)", async () => {
+  const wrapper = await mountVisitForm();
+  const pressure = () => wrapper.get('[data-field="NV02_PRESSURE"]');
+  await wrapper.get("#visit-V02").setValue("합성 주호소");
+  expect(pressure().find('[data-test="clear-score"]').exists()).toBe(false);          // 초기 미입력
+  await pressure().get('input[value="3"]').setValue(true);
+  expect(lastDraft(wrapper).fields.NV02_PRESSURE).toBe(3);
+  await pressure().get('[data-test="clear-score"]').trigger("click");
+  expect(lastDraft(wrapper).fields).not.toHaveProperty("NV02_PRESSURE");               // undefined → 현행 setAnswer가 키 삭제
+  expect(lastDraft(wrapper).fields.V02).toBe("합성 주호소");                           // 초안 전체 초기화 아님
+  await pressure().get('input[value="0"]').setValue(true);
+  expect(lastDraft(wrapper).fields.NV02_PRESSURE).toBe(0);                             // 0은 유효값
+  await wrapper.setProps({ disabled: true });
+  expect(pressure().find('[data-test="clear-score"]').exists()).toBe(false);
+});
+it("저장값 0인 선택 점수는 0으로 다시 보이고 해제할 수 있다", async () => {
+  const wrapper = await mountVisitForm({ fields: { NV02_PRESSURE: 0 } });
+  expect(wrapper.get('[data-field="NV02_PRESSURE"] input[value="0"]').element).toHaveProperty("checked", true);
+  expect(wrapper.find('[data-field="NV02_PRESSURE"] [data-test="clear-score"]').exists()).toBe(true);
+});
+it("같은 문항이 추가 유형 답변과 확인값에 함께 나와도 ID가 겹치지 않고 라벨·설명 연결이 실제 요소를 가리킨다(최종 검토 R5)", async () => {
+  // 환자 원선택은 통증·인솔만, 방문에서 발톱을 추가 → N02가 추가 유형 답변(additional-N02)과 확인 항목의 정정 값(confirmed-N02)에 함께 나옴
+  const wrapper = await mountVisitForm({ patientTypes: ["PAIN_INSOLE"], confirmedTypes: ["PAIN_INSOLE", "NAIL"], additionalAnswers: { N02: ["붉음"] },
+    confirmations: { N02: { status: "CONFIRMED", value: ["붉음", "붓기"], reason: "합성 정정", note: "합성 메모" } },
+    errors: { "additionalAnswers.N02": "추가 답변을 확인해 주세요.", "confirmations.N02.value": "확인값을 기록해 주세요." } });
+  const ids = [...wrapper.element.querySelectorAll("[id]")].map((element) => element.id);
+  expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+  const byId = (id: string) => wrapper.element.querySelector(`[id="${id}"]`);
+  for (const element of wrapper.element.querySelectorAll("[aria-labelledby], [aria-describedby], label[for]")) {
+    const refs = [...(element.getAttribute("aria-labelledby") ?? "").split(" "), ...(element.getAttribute("aria-describedby") ?? "").split(" "), element.getAttribute("for") ?? ""].filter(Boolean);
+    for (const ref of refs) expect(byId(ref), ref).not.toBeNull();
+  }
+  expect(wrapper.get("#additional-N02").attributes("aria-describedby")).toContain("additional-N02-error");
+  expect(wrapper.get("#confirmed-N02").attributes("aria-describedby")).toContain("confirmed-N02-error");
+  expect(byId("additional-N02-label")).not.toBeNull();
+  expect(byId("confirmed-N02-label")).not.toBeNull();
+});
+it("오류 요약은 내부 경로 대신 라벨 링크로 보여 주고, 각 링크는 오류가 난 영역의 입력을 가리킨다(최종 검토 R5)", async () => {
+  const wrapper = await mountVisitForm({
+    confirmations: { C05: { status: "CONFIRMED", value: ["출혈", "고름", "열감"], reason: "", note: "" } },
+    errors: { "fields.V04": "선택해 주세요", "confirmations.C05.reason": "정정 이유를 기록해 주세요.", "confirmations.C05.note": "주의 항목의 확인 메모를 기록해 주세요." } });
+  const summary = wrapper.get(".work-error-summary");
+  expect(summary.text()).not.toMatch(/fields\.|confirmations\./);
+  const links = summary.findAll("a");
+  expect(links.map((link) => [link.text(), link.attributes("href")])).toEqual([
+    ["현재 불편점수", "#visit-V04"], ["출혈·고름·상처·심한 붓기·열감 정정 이유", "#confirm-reason-C05"], ["출혈·고름·상처·심한 붓기·열감 확인 메모", "#confirm-note-C05"]]);
+  for (const link of links) expect(wrapper.element.querySelector(`[id="${link.attributes("href")!.slice(1)}"]`), link.attributes("href")).not.toBeNull();
+  expect(wrapper.get("#confirm-note-C05").attributes("aria-describedby")).toContain("confirm-note-C05-error");
+  expect(wrapper.get("#confirm-note-C05").attributes("aria-invalid")).toBe("true");
+});
+```
+
+```ts
+// visitLayout.test.ts에 추가 — 오류 키 → 연결 ID·라벨(순수 함수)
+import { definitionByVersion, questionnaireV1 } from "@outfoot/questionnaire-definitions";
+import { errorAnchor, errorLabel } from "./visitErrors";
+it.each([
+  ["fields.V04", "visit-V04", "현재 불편점수"], ["additionalAnswers.N02", "additional-N02", "현재 불편 (추가 유형)"],
+  ["confirmations.N02.value", "confirmed-N02", "현재 불편 확인값"], ["confirmations.C05.reason", "confirm-reason-C05", "출혈·고름·상처·심한 붓기·열감 정정 이유"],
+  ["confirmations.C05.note", "confirm-note-C05", "출혈·고름·상처·심한 붓기·열감 확인 메모"], ["confirmations.C05", "confirm-status-C05", "출혈·고름·상처·심한 붓기·열감 확인 상태"],
+  ["confirmedTypes", "visit-types-title", "상담 유형 확인"], ["definitionVersion", null, "입력 확인"],
+] as const)("%s → #%s · %s", (key, anchor, label) => {
+  expect(errorAnchor(key)).toBe(anchor);
+  expect(errorLabel(key, definitionByVersion(questionnaireV1.version))).toBe(label);
+});
+```
+
+- [ ] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/ConnectedVisitForm.test.ts src/components/work/visitLayout.test.ts` / Expected: FAIL
+
+- [ ] **Step 6: 화면 구현**
+
+- `ConnectedVisitForm.vue`: `groups`(`:35`)를 `visitSections` 기반으로 교체 — 구역마다 `section.visit-section > h2` + `primary` 필드 + `details > summary “▸ 나머지 {{ scopeLabel }} 항목 {{ rest.length }}”` + 나머지 필드. 구역 2는 확인 항목 목록(`ConfirmationItem` 반복, 주의 출처 항목 먼저 — 현행 `draftCautions`). 섹션 제목의 `· V01~V10` 제거. 구역 4 끝에 `CaptureSummaryCard`(`steps.capture` 기준 “왼쪽 등록됨 · 오른쪽 미등록”처럼 **등록 여부만** 표시 — 단계 요약에는 좌우별 품질값이 없으므로 ‘사용 가능’을 쓰지 않음, 2026-10-18 Codex 지적 4; 품질 확인 필요 건수가 있으면 “품질 확인 필요 N” 추가, `steps`가 null이면 “촬영 상태 확인 불가”, `[휴대폰으로 촬영 (QR)]`, `RouterLink “④에서 확인 →”`). PV09/PV10 안내 상자 삭제.
+  - 새 prop `resetKey: number`(편집기의 `resetGeneration`)를 받아 각 `ConfirmationItem`에 넘깁니다.
+  - 확인 항목 변경은 `setConfirmationItem(id, item)`(현행 `setConfirmation`처럼 `changeDraft` + `pruneHidden`)으로 반영하고, 미확인이면 `value`를 지웁니다(현행 76행과 같음).
+  - `noteRequired`는 `draftCautions.includes(field.id)`입니다(**재검토 N2**: 이전 판의 `field.question` 기준은 주의 문항에 딸린 상세 칸까지 필수로 표시했습니다 — `C07_DETAIL.question`은 `C07`, `C10_DETAIL.question`은 `C10`). 공유 검증기 `validateVisitPayload`는 확인 항목 ID(`confirmations`의 키)로 `flagIds.has(id) && !confirmation.note.trim()`을 검사하므로 ID 기준이 같은 판정입니다. 주의 후보 문항 ID와 그 확인 항목 ID는 같고(`C05`·`C06`·`C07`·`C08`·`C09`·`C10`·`N02`·`P08`), 상세 칸만 ID가 다릅니다. 검증기·질문 정의·필수 여부·주의 후보 기준은 바꾸지 않습니다(최종 검토 R3).
+  - 주의 출처 항목의 **펼침·정렬·‘주의신호 출처’ 표시**는 지금처럼 `draftCautions.includes(field.question)`을 씁니다(현행 `ConnectedVisitForm.vue:122-123` — 상세 칸도 주의 문항과 함께 펼쳐 보여 줌). 필수 판정만 ID 기준으로 바꿉니다.
+
+```ts
+// ConnectedVisitForm.vue — 재검토 N2: 필수 판정과 펼침 기준을 분리합니다.
+const noteRequired = (field: QuestionnaireField): boolean => draftCautions.value.includes(field.id);         // validateVisitPayload의 flagIds.has(id)와 같음
+const cautionSource = (field: QuestionnaireField): boolean => draftCautions.value.includes(field.question);  // 펼침·정렬·출처 표시(현행 그대로)
+```
+- 오류 요약: `ConsultationWorkPanel.vue:243`의 요약을 이 폼 맨 위로 옮깁니다(`div.surface-card.work-error-summary[tabindex="-1"]`, 기존 `focusFirstError`의 대상). 항목마다 `errorAnchor(key)`가 있으면 `<a :href="`#${anchor}`" @click.prevent="focusAnchor(anchor)">{{ errorLabel(key, definition) }}</a> · {{ message }}`, 없으면(`null`) 글자만 둡니다. `focusAnchor`는 대상의 닫힌 `details` 조상을 모두 열고 초점을 옮깁니다(입력이 아니면 `tabIndex = -1`). 오류 링크를 쉽게 만들려고 기존 접두사를 없애지 않습니다(R5).
+
+```ts
+// visitErrors.ts — 저장 검증 오류 키를 화면 라벨과 입력 ID로 바꿉니다(최종 검토 R5). 내부 경로는 화면에 쓰지 않습니다.
+import { visitFields, type QuestionnaireDefinition } from "@outfoot/questionnaire-definitions";
+const ID = "([A-Z][A-Z0-9_]{0,39})";
+const patterns: ReadonlyArray<[RegExp, (match: RegExpExecArray) => string]> = [
+  [new RegExp(`^fields\\.${ID}$`), (m) => `visit-${m[1]}`],
+  [new RegExp(`^additionalAnswers\\.${ID}$`), (m) => `additional-${m[1]}`],
+  [new RegExp(`^confirmations\\.${ID}\\.value$`), (m) => `confirmed-${m[1]}`],
+  [new RegExp(`^confirmations\\.${ID}\\.(reason|note)$`), (m) => `confirm-${m[2]}-${m[1]}`],
+  [new RegExp(`^confirmations\\.${ID}$`), (m) => `confirm-status-${m[1]}`],
+];
+export function errorAnchor(key: string): string | null {
+  if (key === "confirmedTypes") return "visit-types-title";
+  for (const [pattern, anchor] of patterns) { const match = pattern.exec(key); if (match) return anchor(match); }
+  return null;   // definitionVersion 등: 연결할 입력이 없으므로 글자만
+}
+export function errorLabel(key: string, definition: QuestionnaireDefinition | undefined): string {
+  if (key === "confirmedTypes") return "상담 유형 확인";
+  const id = new RegExp(`^(?:fields|additionalAnswers|confirmations)\\.${ID}`).exec(key)?.[1];
+  if (!id) return "입력 확인";
+  if (key.startsWith("fields.")) return visitFields.find((field) => field.id === id)?.label ?? "방문 입력";
+  const label = definition?.fields.find((field) => field.id === id)?.label ?? "원답 확인";
+  if (key.startsWith("additionalAnswers.")) return `${label} (추가 유형)`;
+  if (key.endsWith(".value")) return `${label} 확인값`;
+  if (key.endsWith(".reason")) return `${label} 정정 이유`;
+  if (key.endsWith(".note")) return `${label} 확인 메모`;
+  return `${label} 확인 상태`;
+}
+```
+
+- `WorkFieldInput.vue`(입력 ID는 현행 `${prefix}-${field.id}` 그대로 — 최종 검토 R5. 이전 판의 ‘입력 id를 `visit-${field.id}`로 고정’ 지시는 삭제):
+  - `kind === "score"` → `UiScoreSelect :id :code="field.id" clearable`(`minLabel: "불편 없음"`, `maxLabel: "가장 심함"`).
+  - `kind === "multiple"`이고 `optionsFrom`이 없으며 옵션 값이 모두 `/^[LR][1-5]$/`(NV01·N01) → `UiToeSelect :id :code`.
+  - `kind === "single"`이고 `optionsFrom`이 없으며 선택지 6개 이하 → `UiChoiceGroup :id :code clearable`(칩).
+  - `optionsFrom` 단일(`NV01_REP`·`PV01_REP`·`N01_REP`·`P02` 등)과 선택지 7개 이상 단일 → 기존 `select`(‘선택하지 않음’ 유지).
+  - 그 밖의 복수 → 기존 체크박스 묶음(`toggleOption`)을 그대로 두고 묶음 `div`에 `:id="id"`(오류 링크 대상)만 더함.
+  - 텍스트·정수·토글 → `UiField :id :label :code :required :error` + 기존 입력(`aria-describedby`·`aria-invalid`).
+  - `clearable`을 모든 단일·점수에 주는 이유: 현행 `select`가 필수 여부와 관계없이 모든 단일·점수 문항에 ‘선택하지 않음’을 두므로, 라디오로 바꿔도 같은 해제 가능성을 유지합니다(R6). 필수 검사는 지금처럼 확인 완료 저장 때 검증기가 하며 0을 미입력 대용으로 쓰지 않습니다.
+- `ConfirmationItem.vue`:
+
+```ts
+// 2026-10-18 Codex 지적 1: 선택한 편집 모드를 값 비교와 분리해 보관합니다(값이 원답과 같아도 ‘값 정정’ 상태 유지).
+// 최종 검토 R3: 확인 메모는 세 상태 모두 입력할 수 있고 모드를 바꿔도 보존합니다. 정정 이유와 별개 칸입니다.
+type Mode = "UNCONFIRMED" | "AS_ORIGINAL" | "CORRECTED";
+const initialMode = (): Mode => props.value?.status !== "CONFIRMED" ? "UNCONFIRMED"
+  : JSON.stringify(props.value.value) === JSON.stringify(props.original) && !props.value.reason ? "AS_ORIGINAL" : "CORRECTED";
+const mode = ref<Mode>(initialMode());
+// 저장·재조회·‘현재 저장값으로 다시 시작’으로 부모가 새 기준을 내려줄 때만 다시 계산(사용자 선택 중에는 유지)
+watch(() => props.resetKey, () => { mode.value = initialMode(); });
+const current = (): VisitConfirmation => props.value ?? { status: "UNCONFIRMED", reason: "", note: "" };
+function setMode(next: Mode): void {
+  mode.value = next;
+  const note = current().note;
+  if (next === "UNCONFIRMED") emit("update", { status: "UNCONFIRMED", reason: "", note });
+  else if (next === "AS_ORIGINAL") emit("update", { status: "CONFIRMED", value: props.original, reason: "", note });
+  else emit("update", { status: "CONFIRMED", value: current().value ?? props.original, reason: current().reason, note });
+}
+const setValue = (value: AnswerValue | undefined) => emit("update", { ...current(), value });
+const setReason = (reason: string) => emit("update", { ...current(), reason });
+const setNote = (note: string) => emit("update", { ...current(), note });
+const noteMarked = computed(() => props.noteRequired && mode.value !== "UNCONFIRMED");   // 검증기와 같이 ‘확인 상태 + 주의 후보’일 때만 필수
+const errorFor = (suffix: "" | ".value" | ".reason" | ".note") => props.errors[`confirmations.${props.field.id}${suffix}`];
+```
+
+  템플릿(ID는 위 ‘입력 ID 규칙’):
+  - `details[data-confirmation][id="confirmation-{id}"]`(현행처럼 주의 출처이거나 확인값이 있으면 열림) 안에 원답 읽기(`sourceLabel`)와 상태 3택 `fieldset#confirm-status-{id}`(라디오 이름 `confirm-status-{id}`, 상태 오류 `#confirm-status-{id}-error`)를 둡니다.
+  - `mode === "CORRECTED"`일 때만 값 입력(`WorkFieldInput prefix="confirmed"`, 오류 `errorFor(".value")`)과 `UiField id="confirm-reason-{id}" label="정정 이유" required data-test="reason"` + `textarea`(오류 `errorFor(".reason")`, `maxlength="1000"`)를 보입니다. 값이 아직 원답과 같으면 “원답과 같으면 ‘원답대로 확인’을 고르세요” 도움말만 보이고 모드는 유지됩니다. 원답이 없는 항목은 `AS_ORIGINAL`을 비활성.
+  - **확인 메모**는 모든 모드에서 `UiField id="confirm-note-{id}" label="확인 메모" :required="noteMarked" data-test="note"` + `textarea`(`maxlength="1000"`, 오류 `errorFor(".note")`를 `confirm-note-{id}-error`로 연결)로 보입니다. 저장된 메모를 그대로 보여 주고(보존), 입력으로 고치며(수정), ‘현재 저장값으로 다시 시작’이면 부모가 내려준 저장값으로 돌아갑니다(초기화).
+  - `resetKey`는 편집기의 `resetGeneration`(실제 `resetDraft()`마다 +1 — 같은 상담 버전으로 다시 시작해도 바뀜, 재검토 F1)을 넘깁니다.
+
+- [ ] **Step 7: 통과 확인**
+
+Run: `npm run test --workspace @outfoot/web`
+Expected: PASS. 기존 방문 저장·충돌·결과 불명 테스트(`WorkDraft.test.ts`, `WorkConsistency.test.ts`, `ConsultationWorkPanel.test.ts`)는 선택자 갱신 외 기대값 변경 없이 통과. 갱신이 필요한 선택자(2026-10-19 기준): 점수 `#visit-V04`의 `select` 값 지정 → `#visit-V04 input[value="7"]`, 확인 상태 `#visit-safety select` → `#visit-safety fieldset[id^="confirm-status-"] input:checked`, 정정 이유 `#visit-safety input` → `[id^="confirm-reason-"]`. `#additional-P01-label`·`#visit-V02`처럼 ID 규칙을 그대로 쓰는 선택자는 바꾸지 않습니다(R5로 ID 유지).
+
+- [ ] **Step 8: 검토 준비**
+
+---
+
+### Task 13: ④ 발도장·사진 촬영 단계(좌우 카드에서 올리기)
+
+**Files:**
+- Create: `apps/web/src/components/media/MediaSlotCard.vue`, `MediaSlotCard.test.ts`
+- Modify: `apps/web/src/components/media/MediaPanel.vue`(직원 모드 배치), `apps/web/src/components/work/OriginalAnswers.vue`(질문지 사진은 Task 11에서 이동 완료 확인)
+- Test: `apps/web/src/components/media/MediaPanel.test.ts`
+
+**Interfaces:**
+- Consumes: `UiConfirmDialog`(Task 4), `UiEmptyState`(Task 7), 기존 `prepareMediaUpload`·`putMediaFile`·`completeMediaUpload`·`saveMediaSlot`·`assessMedia`
+- Produces: `<MediaSlotCard kind="FOOTPRINT" laterality="LEFT|RIGHT" | kind="FOOT_PHOTO" | kind="NAIL_PHOTO" :asset? :slot? :need="REQUIRED|OPTIONAL|UNDECIDED" :can-edit :target-label :busy @pick(file, { replaceAssetId?: string; toeNumber?: number | null }) @replace(asset) @remove(asset) @assess(asset, quality, reason) @record-unavailable(state, reason) @view(asset)>` — 카드는 **파일을 고르는 것까지만** 하고 `pick(file)`을 올립니다. 업로드 유형·좌우는 카드가 정하지만(사용자가 고르지 않음) 파일 보관·요청·재시도는 부모 `MediaPanel`의 기존 `chosenFile`·`pending`·`execute()`가 맡습니다. `targetLabel`은 부모가 넘기는 대상 문장(예: “합성 환자 다 · 1회 · 왼쪽 발도장”).
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("왼쪽 발도장 카드에서 고른 파일을 그 칸 대상으로 부모에 넘긴다", async () => {
+  const wrapper = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "LEFT", need: "REQUIRED", canEdit: true, asset: null, slot: { laterality: "LEFT", state: "NOT_PROVIDED" } } });
+  const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], "a.jpg", { type: "image/jpeg" });
+  const input = wrapper.find('input[type="file"]');
+  Object.defineProperty(input.element, "files", { value: [file] });
+  await input.trigger("change");
+  expect(wrapper.emitted("pick")![0]).toEqual([file]);   // 카드는 고르기까지만, 업로드는 부모
+  expect(wrapper.text()).toContain("기본 필요");
+});
+it("파일이 있으면 '촬영 불가·미제공 기록'을 숨기고, 없으면 접힌 보조 행동으로 보인다", async () => {
+  const withFile = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "RIGHT", need: "REQUIRED", canEdit: true, asset: readyAsset("RIGHT"), slot: { laterality: "RIGHT", state: "FILE" } } });
+  expect(withFile.text()).not.toContain("촬영 불가·미제공");
+  const empty = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "RIGHT", need: "REQUIRED", canEdit: true, asset: null, slot: { laterality: "RIGHT", state: "NOT_PROVIDED" } } });
+  expect(empty.find("details summary").text()).toBe("촬영 불가·미제공으로 기록");
+});
+it("교체로 고른 파일은 대상 파일 ID와 발가락 번호를 그대로 넘긴다", async () => {
+  const { wrapper } = await openWithFootprints(["LEFT"]);
+  const nail = syntheticMediaAsset({ id: "00000000-0000-4000-8000-0000000000e1", mediaType: "NAIL_PHOTO", laterality: "RIGHT", toeNumber: 1, status: "READY" });
+  api.listMedia.mockResolvedValue({ ...syntheticMediaList([nail]), slots: syntheticMediaList().slots });
+  await button(wrapper, "파일 목록 다시 확인").trigger("click"); await flushPromises();
+  await wrapper.get('[data-media-id="00000000-0000-4000-8000-0000000000e1"] [data-test="replace"]').trigger("click");
+  await chooseFile(wrapper.get('[data-media-id="00000000-0000-4000-8000-0000000000e1"] input[type="file"]'));   // 대상 카드의 입력
+  expect(api.prepareMediaUpload).toHaveBeenCalledWith(expect.any(File), { mediaType: "NAIL_PHOTO", laterality: "RIGHT", toeNumber: 1, replaceAssetId: "00000000-0000-4000-8000-0000000000e1" });
+});
+it("관리자는 서버가 canEdit=true를 주면 파일을 올리고 바꿀 수 있다(D30)", async () => {
+  const { wrapper, pinia } = await openWithFootprints(["LEFT"], true, "ADMIN");
+  expect(useSessionStore(pinia).isAdmin).toBe(true);   // 실제로 관리자 세션인지 확인
+  expect(wrapper.find('[data-test="replace"]').exists()).toBe(true);
+});
+it("조회 전용이면 올리기·교체·삭제·기록 행동이 없다", () => {
+  const wrapper = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "LEFT", need: "REQUIRED", canEdit: false, asset: readyAsset("LEFT"), slot: { laterality: "LEFT", state: "FILE" } } });
+  expect(wrapper.text()).not.toMatch(/올리기|교체|삭제|기록/);
+  expect(wrapper.text()).toContain("크게 보기");
+});
+// MediaPanel.test.ts
+it("다른 기기에서 바뀐 파일은 '목록 다시 확인' 뒤 반영하고 버전 충돌은 덮어쓰지 않는다", async () => {
+  const { wrapper, api } = await openWithFootprints(["LEFT"]);
+  api.assessMedia.mockRejectedValueOnce(versionConflict());
+  await assessUsable(wrapper);
+  expect(wrapper.text()).toContain("다른 변경이 먼저 반영되었습니다");
+  expect(api.assessMedia).toHaveBeenCalledTimes(1);
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/media` / Expected: FAIL
+
+- [ ] **Step 3: 구현**
+
+`MediaSlotCard.vue` 템플릿 구조: 제목(`L 왼쪽 발도장` / `R 오른쪽 발도장` / `전체 발 사진` / `발톱 사진`) + 필요 배지(`기본 필요`/`선택`/`유형 확인 후 결정`) → 파일 있으면 미리보기 버튼(`크게 보기`), 상태·품질 칩(`UiChoiceGroup` 3택: 품질 확인 필요/사용 가능/사용 불가, 사유 `UiField`, `[품질 기록 저장]`), `[교체]`(숨은 `input type=file accept="image/jpeg,image/png,image/webp"`), `[삭제…]`(위험) → 파일 없으면 `UiEmptyState`(“아직 올리지 않았습니다”) + `[사진 올리기]` + `[휴대폰으로 촬영 (QR)]`(Task 17 연결 전에는 촬영 경로 링크) + `details > summary “촬영 불가·미제공으로 기록”`(상태 `UiChoiceGroup` 2택 + 사유 + `[기록 저장]`).
+
+`MediaPanel.vue`(직원 모드): 상단 ‘사진 안내’ 상자 → 한 줄 도움말(“JPEG·PNG·WebP, 10MiB 이하. 좌우를 확인해 주세요.”). 좌우 발도장 2카드(`media-slots`), 전체 발·발톱 사진 카드, 그 밖의 등록 파일 목록(카드). 기존 ‘사진·발도장 추가’ 자유 업로드 폼과 직원 화면의 질문지 사진 목록 삭제. `@pick(file)` 처리는 **현재 코드의 업로드 절차를 그대로** 씁니다(2026-10-18 Codex 지적 1): 부모가 `chosenFile = file`과 **선택값 4개를 모두** 고정한 뒤(2026-10-18 Codex 지적 5: 실제 `MediaSelection`은 `mediaType`·`laterality`·`toeNumber`·`replaceAssetId`) — 신규는 `{ mediaType: kind, laterality, toeNumber: card.toeNumber ?? null, replaceAssetId: null }`(발톱 사진 카드는 발가락 지정 입력값), 교체는 현행 `replace(asset)`처럼 `{ mediaType: asset.mediaType, laterality: asset.laterality, toeNumber: asset.toeNumber, replaceAssetId: asset.id }` — `prepareMediaUpload(file, selection)`(로컬 검사·체크섬·요청 키 생성만, 네트워크 없음)으로 본문을 만들어 기존 `pending = { kind: "upload", file, body, stage: "reserve" }`에 넣고 `execute()`를 호출합니다. `execute()`는 `requestMediaUpload` → 응답 `transport`가 `NODE_JSON`이면 `transferMediaFile`, 아니면 `putMediaFile` → `completeMediaUpload` 순서이며, 결과 불명이면 같은 `pending`(같은 File·본문·요청 키)으로 재확인합니다. 재확인·재전송에서 `prepareMediaUpload`를 다시 부르지 않습니다(새 요청 키가 생기므로). 카드 단위 대표 버튼 문구만 바뀌고 `chosenFile`·`pending` 기반 이탈 확인(LeaveGuard)은 그대로 적용됩니다. 공개(환자) 모드는 기존 배치 유지 + Task 4 삭제 확인.
+
+- [ ] **Step 3a: 좌우 나란히 보기(설계 6절 ④·14절, 2026-10-18 Codex 지적 3·5 반영)** — 실패 테스트를 먼저 추가(하네스: `openWithFootprints`, mock 계층은 `fetchMediaBlob`):
+
+```ts
+it("좌우 발도장이 모두 있을 때만 버튼이 보이고, 각 칸의 slot.mediaId 파일을 그 쪽에 보여 준다", async () => {
+  api.fetchMediaBlob.mockImplementation(async (_access, id) => new Blob([id], { type: "image/png" }));
+  const { wrapper, ids } = await openWithFootprints(["LEFT", "RIGHT"]);
+  await wrapper.get('[data-test="side-by-side"]').trigger("click"); await flushPromises();
+  const calls = api.fetchMediaBlob.mock.calls.map(([access, id]) => [access, id]);
+  expect(calls).toEqual(expect.arrayContaining([[access, ids.LEFT], [access, ids.RIGHT]]));
+  const figures = bodyGet('[data-test="side-by-side-viewer"]').findAll("figure");   // 보기 창은 UiDialog라 Teleport(R7)
+  expect(figures.map((figure) => [figure.attributes("data-side"), figure.attributes("data-media-id")])).toEqual([["LEFT", ids.LEFT], ["RIGHT", ids.RIGHT]]);
+  expect(bodyGet('[data-test="side-by-side-viewer"]').text()).not.toMatch(/mm|점수|정상|평발|요족/);
+  const single = await openWithFootprints(["LEFT"]);
+  expect(single.wrapper.find('[data-test="side-by-side"]').exists()).toBe(false);
+});
+it("한쪽 조회가 실패하면 그쪽만 실패와 다시 시도를 보이고, 성공한 비교처럼 보이지 않는다", async () => {
+  const { wrapper, ids } = await openWithFootprints(["LEFT", "RIGHT"]);
+  api.fetchMediaBlob.mockImplementation(async (_access, id) => { if (id === ids.RIGHT) throw new ApiError(404, "NOT_FOUND"); return new Blob(["x"], { type: "image/png" }); });
+  await wrapper.get('[data-test="side-by-side"]').trigger("click"); await flushPromises();
+  const right = bodyGet('[data-test="side-by-side-viewer"] figure[data-side="RIGHT"]');
+  expect(right.find("img").exists()).toBe(false);
+  expect(right.text()).toContain("오른쪽 발도장을 불러오지 못했습니다");
+  api.fetchMediaBlob.mockResolvedValueOnce(new Blob(["y"], { type: "image/png" }));
+  await right.get("button").trigger("click"); await flushPromises();
+  expect(api.fetchMediaBlob).toHaveBeenLastCalledWith(access, ids.RIGHT, expect.any(AbortSignal));   // 다시 시도 = 새 권한 검사·URL 발급
+});
+it("닫기·상담 변경 때 진행 중 두 요청을 취소하고 만든 이미지 주소를 해제하며, 늦은 응답을 표시하지 않는다", async () => {
+  const left = deferred<Blob>(); const right = deferred<Blob>();
+  const { wrapper, ids, selected } = await openWithFootprints(["LEFT", "RIGHT"]);
+  const signals: AbortSignal[] = [];
+  api.fetchMediaBlob.mockImplementation((_access, id, signal) => { signals.push(signal!); return id === ids.LEFT ? left.promise : right.promise; });
+  await wrapper.get('[data-test="side-by-side"]').trigger("click");
+  selected.value = { ...selected.value, access: { kind: "staff", consultationId: "00000000-0000-4000-8000-000000000199" } }; await flushPromises();
+  expect(signals.every((signal) => signal.aborted)).toBe(true);
+  left.resolve(new Blob(["late"])); right.resolve(new Blob(["late"])); await flushPromises();
+  expect(bodyFind('[data-test="side-by-side-viewer"]')).toBeNull();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+});
+it("조회 전용 직원도 볼 수 있고(D30), 권한 거부는 빈 이미지가 아니라 오류로 보인다", async () => {
+  const { wrapper } = await openWithFootprints(["LEFT", "RIGHT"], false);
+  api.fetchMediaBlob.mockRejectedValue(new ApiError(403, "FORBIDDEN"));
+  await wrapper.get('[data-test="side-by-side"]').trigger("click"); await flushPromises();
+  expect(bodyGet('[data-test="side-by-side-viewer"]').findAll("img")).toHaveLength(0);
+  expect(bodyGet('[data-test="side-by-side-viewer"]').text()).toContain("불러오지 못했습니다");
+});
+```
+
+  구현(`MediaPanel.vue` 직원 모드):
+  - 좌우 카드 위에 `button.secondary-button[data-test="side-by-side"] “좌우 나란히 보기”`를 둡니다. 두 슬롯이 모두 `FILE`이고 각 `slot.mediaId`에 해당하는 READY 파일이 목록에 있을 때만 보입니다.
+  - 이미지는 **기존 단일 보기와 같은 경로**로 읽습니다: `fetchMediaBlob(access, slot.mediaId, signal)` + 화면 세대(`epoch`) 확인 → `URL.createObjectURL`. 저장소 요청의 인증정보·Referer 차단은 서비스에 이미 있습니다.
+  - 양쪽 상태를 따로 둡니다: `sideBySide = { LEFT: { status: "loading" | "ok" | "error", url?, message? }, RIGHT: {...}, abort: AbortController }`. 한쪽 실패는 그쪽 `figure`에 “{쪽} 발도장을 불러오지 못했습니다 · 다시 시도”로 표시하고, 성공한 쪽만 이미지를 보여 줍니다. 401은 기존 세션 종료 흐름, 403·404(삭제 상담 포함)는 오류 문장으로 표시하며 빈 이미지나 성공으로 바꾸지 않습니다.
+  - ‘다시 시도’는 그쪽만 `fetchMediaBlob`을 새로 호출합니다(서버 권한 재검사·새 서명 URL).
+  - 닫기·상담 변경(`access` watch)·세션 종료(`clearPrivate`)·언마운트 때 `abort.abort()`와 만든 URL 전부 `revokeObjectURL`, 상태를 비웁니다. 늦은 응답은 `epoch` 비교로 버립니다.
+  - `UiDialog` 안 `div[data-test="side-by-side-viewer"]`에 `figure[data-side][data-media-id] > img + figcaption`(왼쪽 → 오른쪽 순)을 2열로, 767px 이하 세로로 둡니다. 확대·회전은 각 이미지 보기 설정이며 원본은 바뀌지 않습니다. 이전 회차 파일은 읽지 않습니다.
+  - 60초는 서명 URL 유효기간이며, 이미 받은 이미지가 자동으로 사라지는 시간이 아닙니다(화면 문구에 시간 제한을 쓰지 않음).
+  - 조회 전용·종결 상담도 D30대로 볼 수 있습니다.
+
+- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(업로드 결과 불명·재시도·목록 재확인 기존 테스트 포함)
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 14: ⑤ 분석 단계 재구성
+
+**Files:**
+- Create: `apps/web/src/components/work/AnalysisStep.vue`, `AnalysisStep.test.ts`
+- Modify: `apps/web/src/components/work/FootprintJobsPanel.vue`, `AiJobsPanel.vue`, `AiAnalysisStatus.vue`, `FootprintAnalysisStatus.vue`
+- Modify: `apps/web/src/components/work/ConsultationWorkPanel.vue:233-234`(분석 탭 렌더 → `AnalysisStep`)
+
+**Interfaces:**
+- Consumes: workspace `work`·`steps`(Task 10), `UiEmptyState`
+- Produces: `jobStateLabel(status, currentness, fresh): { label: string; tone }` — 한국어 상태(‘현재 입력과 일치’/‘입력 변경됨 · 확정에 사용 불가’/‘실행 중’/‘실패 · 결과 확인 필요’/‘제공 예정(미구성)’/‘최신 여부 확인 필요’)
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("요청 전 확인 → 발도장 → AI 순서이고 버튼 이름이 구분된다", async () => {
+  const wrapper = await mountAnalysisStep({ footprint: "NOT_CONFIGURED", ai: "NONE", left: "FILE", right: "NOT_PROVIDED", visitComplete: true });
+  const headings = wrapper.findAll("h2").map((h) => h.text());
+  expect(headings).toEqual(["요청 전 확인", "발도장 분석", "AI 검토 초안"]);
+  expect(wrapper.text()).toContain("오른쪽 발도장 없음");
+  expect(wrapper.findAll("button").map((b) => b.text())).toEqual(expect.arrayContaining(["AI 검토 초안 요청"]));
+  expect(wrapper.text()).not.toContain("분석 요청");
+});
+it("미구성은 빈 상태로 보이고 미구성 기록 남기기는 보조 버튼이다", async () => {
+  const wrapper = await mountAnalysisStep({ footprint: "NOT_CONFIGURED" });
+  const card = wrapper.find('[data-test="footprint-card"]');
+  expect(card.text()).toContain("샘플 검증 후 제공 예정");
+  expect(card.find(".primary-button").exists()).toBe(false);
+  expect(card.find(".secondary-button").text()).toBe("미구성 기록 남기기");
+});
+it("상태는 한국어로 보이고 SUMMARY_ONLY·버전·CURRENT는 기술 정보 안에만 있다", async () => {
+  const wrapper = await mountAnalysisStep({ ai: "SUCCEEDED_CHANGED" });
+  const visible = wrapper.find('[data-test="ai-card"]').element.cloneNode(true) as HTMLElement;
+  visible.querySelectorAll("details").forEach((d) => d.remove());
+  expect(visible.textContent).toContain("입력 변경됨 · 확정에 사용 불가");
+  expect(visible.textContent).not.toMatch(/SUMMARY_ONLY|CURRENT|STALE|promptVersion/);
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/AnalysisStep.test.ts` / Expected: FAIL
+- [ ] **Step 3: 구현** — `AnalysisStep.vue`: ① `h2 “요청 전 확인”` 목록(방문 확인 완료 ✓/!, 왼쪽·오른쪽 발도장 ✓/! + 부족 시 `RouterLink` 해당 단계; “표시 기준이며 요청 가능 여부는 서버가 판단합니다” 보조 문장), ② `FootprintJobsPanel`(`data-test="footprint-card"`), ③ `AiJobsPanel`(`data-test="ai-card"`). 각 패널: 제목을 `h2`로, 대표 버튼 라벨을 `발도장 분석 요청`/`AI 검토 초안 요청`으로, `mockEligible`이 아니고 공급자 미구성이면 `UiEmptyState title="샘플 검증 후 제공 예정"` + 보조 `[미구성 기록 남기기]`(기존 요청 동작 그대로), 이력 `<select>` → 최근 5건 `ol.job-history`(버튼으로 선택, 나머지는 `details “이전 실행 N”`). `AiJobsPanel.vue:108`의 ‘실제 측정 아님’ → ‘실제 AI 분석 아님’. `AiAnalysisStatus.vue:16-17`의 `SUMMARY_ONLY · 버전` 줄과 오류 코드는 `details > summary “기술 정보”` 안으로, 상태 문장은 `jobStateLabel`.
+- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(기존 AI·발도장 패널 요청 유실·재진입·수동 재시도 테스트 포함)
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 15: ⑥ 최종결과 재구성(결론 먼저·조건부 칸·미리보기·확정 대화상자·조회 전용)
+
+**Files:**
+- Modify: `apps/web/src/components/work/FinalReportsPanel.vue`
+- Create: `apps/web/src/components/work/finalReportForm.ts`, `finalReportForm.test.ts`
+- Test: `apps/web/src/components/work/FinalReportsPanel.test.ts`
+
+**Interfaces:**
+- Consumes: `UiChoiceGroup`(Task 6), `UiConfirmDialog`(Task 4), workspace `work`(환자·회차·상담일), Task 3의 `EditContent`
+- Produces:
+  - `fieldsFor(decision: FinalDecision | null): ReadonlyArray<"summary" | "precautions" | "followUp" | "closureReason" | "sourceRunId" | "direction">`
+  - `blockerTarget(reason: FinalReportBlock): { label: string; to: "field" | "visit" | "analysis"; field?: string }`
+
+- [ ] **Step 1: 실패 테스트(규칙)**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { blockerTarget, fieldsFor } from "./finalReportForm";
+describe("최종결과 입력 규칙", () => {
+  it("결론별로 필요한 칸만 반환한다", () => {
+    expect(fieldsFor(null)).toEqual([]);
+    expect(fieldsFor("REFER_MEDICAL")).toEqual(["summary", "precautions", "followUp", "closureReason"]);
+    expect(fieldsFor("CARE_PLANNED")).toEqual(["summary", "precautions", "followUp", "sourceRunId", "direction"]);
+  });
+  it("확정 차단 사유를 해결 위치로 연결한다", () => {
+    expect(blockerTarget("SOURCE_STALE")).toMatchObject({ to: "analysis" });
+    expect(blockerTarget("REVISION_REASON_REQUIRED")).toMatchObject({ to: "field", field: "revisionReason" });
+  });
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/finalReportForm.test.ts` / Expected: FAIL
+
+- [ ] **Step 3: 규칙 구현**
+
+```ts
+// finalReportForm.ts — 서버 확정 조건을 대신하지 않습니다. 화면에 보일 칸과 안내만 정합니다.
+import type { FinalDecision, FinalReportBlock } from "@outfoot/contracts";
+type FieldKey = "summary" | "precautions" | "followUp" | "closureReason" | "sourceRunId" | "direction";
+export function fieldsFor(decision: FinalDecision | null): readonly FieldKey[] {
+  if (decision === null) return [];
+  if (decision === "REFER_MEDICAL" || decision === "ON_HOLD") return ["summary", "precautions", "followUp", "closureReason"];
+  return ["summary", "precautions", "followUp", "sourceRunId", "direction"];
+}
+const targets: Record<FinalReportBlock, { label: string; to: "field" | "visit" | "analysis"; field?: string }> = {
+  NO_DRAFT: { label: "초안을 먼저 저장해 주세요", to: "field" },
+  DRAFT_CONSUMED: { label: "확정된 초안입니다. 새 개정을 작성해 주세요", to: "field" },
+  SOURCE_STALE: { label: "입력이 바뀌었습니다. 분석을 다시 확인해 주세요", to: "analysis" },
+  AI_REQUIRED: { label: "일반 결론에는 최신 AI 검토 초안이 필요합니다", to: "analysis" },
+  AI_UNAVAILABLE: { label: "선택한 AI 결과를 근거로 쓸 수 없습니다", to: "field", field: "sourceRunId" },
+  REVIEW_FIELDS_REQUIRED: { label: "고객 요약·주의 안내·추후 확인·사유를 확인해 주세요", to: "field", field: "summary" },
+  REVISION_REASON_REQUIRED: { label: "새 개정에는 변경 사유가 필요합니다", to: "field", field: "revisionReason" },
+  SYNTHETIC_ONLY: { label: "일반 결론은 승인된 합성 상담에서만 검증합니다", to: "field" },
+  MOCK_BLOCKED: { label: "현재 환경에서 mock 근거로 확정할 수 없습니다", to: "analysis" },
+  SPECIAL_CLOSURE_CARE_BLOCKED: { label: "의료기관 우선·보류에는 관리 방향을 넣지 않습니다", to: "field", field: "direction" },
+  CONSULTATION_NOT_READY: { label: "방문상담 이후 작성할 수 있습니다", to: "visit" },
+  SOURCE_CHANGED: { label: "참조 근거가 바뀌었습니다", to: "field", field: "sourceRunId" },
+};
+export const blockerTarget = (reason: FinalReportBlock) => targets[reason];
+```
+
+Task 15 착수 시 `FinalReportBlock` 실제 enum과 대조해 누락 없이 맞춘다(타입 검사가 `Record`로 강제).
+
+- [ ] **Step 4: 실패 테스트(화면)**
+
+```ts
+it("관리 방향을 쓴 뒤 의료기관 우선으로 바꾸면 지울지 묻고, 취소하면 결론을 되돌리고, 확인하면 관리 방향을 비운다", async () => {
+  const { wrapper, api } = await mountPanel({ draft: savedDraft("CARE_PLANNED", { customer: { summary: "요약", direction: "합성 관리 방향", precautions: "주의", followUpDate: null, followUpReason: "사유" } }), blockingReasons: [] });
+  await wrapper.get('[data-test="decision"] input[value="REFER_MEDICAL"]').setValue(true);
+  const dialog = bodyGet('[role="alertdialog"]');                                          // 확인 창은 Teleport(R7)
+  expect(dialog.text()).toContain("관리 방향 입력을 지울까요?");
+  await dialog.get(".secondary-button").trigger("click");
+  expect(wrapper.get('[data-test="decision"] input[value="CARE_PLANNED"]').element).toHaveProperty("checked", true);
+  await wrapper.get('[data-test="decision"] input[value="REFER_MEDICAL"]').setValue(true);
+  await bodyGet('[role="alertdialog"] [data-test="confirm"]').trigger("click"); await flushPromises();
+  await wrapper.get('[data-test="save"]').trigger("click"); await flushPromises();
+  expect(api.saveFinalDraft.mock.calls[0]![1].content.customer.direction).toBe("");
+});
+it("저장된 초안에 결론과 맞지 않는 관리 방향이 남아 차단되면, 그 값을 보여 주고 바로 지울 수 있다", async () => {
+  const { wrapper } = await mountPanel({ draft: savedDraft("REFER_MEDICAL", { customer: { summary: "요약", direction: "남은 관리 방향", precautions: "주의", followUpDate: null, followUpReason: "사유" } }), blockingReasons: ["SPECIAL_CLOSURE_CARE_BLOCKED"] });
+  const blocker = wrapper.get('[data-test="blocker-SPECIAL_CLOSURE_CARE_BLOCKED"]');
+  expect(blocker.text()).toContain("남은 관리 방향");
+  await blocker.get("button").trigger("click");   // ‘관리 방향 지우기’
+  expect(wrapper.text()).toContain("저장하지 않은 변경");
+});
+it("결론을 고르기 전에는 작성 칸이 없고, 의료기관 우선을 고르면 사유 칸이 필수로 나온다", async () => {
+  const { wrapper } = await mountPanel({ draft: null, canEdit: true });
+  await flushPromises();
+  expect(wrapper.find('[data-test="final-fields"] textarea').exists()).toBe(false);
+  await wrapper.find('[data-test="decision"] input[value="REFER_MEDICAL"]').setValue(true);
+  expect(wrapper.find('[data-field="closureReason"]').text()).toContain("필수");
+  expect(wrapper.find('[data-field="direction"]').exists()).toBe(false);
+});
+it("확정 대화상자에 환자·회차·상담일·결론과 고객 안내 미리보기를 보여 주고 내부 ID는 접어 둔다", async () => {
+  const { wrapper } = await mountPanel({ draft: savedDraft("REFER_MEDICAL"), canEdit: true, blockingReasons: [] });
+  await flushPromises();
+  await wrapper.find('[data-test="finalize"]').trigger("click");
+  const dialog = bodyGet('[role="alertdialog"]');
+  for (const text of ["합성 환자 다", "1회", "의료기관 우선"]) expect(dialog.text()).toContain(text);
+  const visible = dialog.element.cloneNode(true) as HTMLElement;
+  visible.querySelectorAll("details").forEach((d) => d.remove());
+  expect(visible.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+});
+it("관리자·담당 외 직원에게는 입력 폼 대신 확정본과 담당 시술자 안내만 보인다", async () => {
+  const { wrapper } = await mountPanel({ draft: null, canEdit: false, blockingReasons: [] });
+  await flushPromises();
+  expect(wrapper.find('[data-test="final-fields"]').exists()).toBe(false);
+  expect(wrapper.text()).toContain("담당 시술자가 작성·확정합니다");
+  expect(wrapper.text()).not.toContain("먼저 초안을 저장해 주세요");
+});
+```
+
+- [ ] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/FinalReportsPanel.test.ts` / Expected: FAIL
+
+- [ ] **Step 6: 화면 구현** — `FinalReportsPanel.vue`를 `canEdit`이 거짓이면 `readonly` 보기(확정본 이력 목록 + 선택 개정 내용 + 고객 안내 인쇄 링크 + “담당 시술자가 작성·확정합니다(관리자 확정 권한은 결정 대기입니다)”)만 렌더. 편집 보기: (1) `UiChoiceGroup variant="card" data-test="decision"` 4택, (2) `div[data-test="final-fields"]` 안에 `fieldsFor(decision)` 칸만 `UiField`로(필수 표시: summary·precautions·followUp·closureReason), 내부 메모는 항상 선택 칸, 개정 중이면 `revisionReason` 필수, (3) `aside.customer-preview`(인쇄물과 같은 순서: 현재 상태 요약·관리 방향·주의 안내·추후 확인), (4) `blockingReasons`를 `blockerTarget`으로 “확정 전 확인할 항목” 목록(필드면 `#final-{field}` 포커스, 단계면 `RouterLink`). 대상 칸이 지금 결론에서 숨겨진 경우(예: `SPECIAL_CLOSURE_CARE_BLOCKED`의 관리 방향)는 링크 대신 남은 값과 `[관리 방향 지우기]`를 그 자리에서 보여 줍니다(`data-test="blocker-{코드}"`). 결론을 의료기관 우선·보류로 바꿀 때 관리 방향에 값이 있으면 `UiConfirmDialog`(“관리 방향 입력을 지울까요?”)로 묻고, 취소하면 이전 결론으로 되돌리며 확인하면 `customer.direction = ""`로 비웁니다(2026-10-18 Codex 지적 6, 서버 규칙 `reports.ts:26`과 일치). (5) `WorkActionBar`: 상태 문장(“초안 저장됨 15:20” 등), 보조 `[초안 저장]`, 대표 `[최종확정 검토…]`(비활성일 때 옆 문장 “저장하지 않은 변경이 있습니다. 먼저 초안을 저장해 주세요.”), (6) 확정은 `UiConfirmDialog tone="primary" confirm-label="검토한 작성본 확정" :confirm-disabled="!reviewed"` + `target`(환자·회차·상담일·결론) + 고객 안내 미리보기 + 체크 + `details “기술 정보”`(참조 AI·입력 버전·프롬프트/지식 버전). 참조 AI 선택지 표시는 `formatDateTime(createdAt) · jobStateLabel(...).label · 합성 mock 여부`.
+- [ ] **Step 6a: 화면 상태 구분, 인쇄 제외 안내와 확정 잠금 표시(설계 6절 ⑥·14절, 2026-10-18 Codex 지적 4·5 반영)**
+
+  먼저 편집 화면 상태를 `dirty`와 분리해 정의합니다(`finalReportForm.ts`에 추가, 순수 함수):
+
+```ts
+export type FinalPanelMode = "READ_ONLY" | "RECOVERY" | "DRAFT" | "NEW_REVISION" | "LOCKED" | "EMPTY";
+export function finalPanelMode(input: { canEdit: boolean; pending: boolean; draft: { consumedBy: string | null } | null; currentRevisionId: string | null; startingRevision: boolean }): FinalPanelMode {
+  if (!input.canEdit) return "READ_ONLY";                          // 관리자·담당 외: 확정본 조회만, 새 개정 버튼 없음
+  if (input.pending) return "RECOVERY";                            // 결과 불명 요청: 같은 요청으로 확인, 편집 고정
+  if (input.draft && input.draft.consumedBy === null) return "DRAFT";   // 저장된 미확정 초안(새 개정 초안 포함)은 이어서 작성
+  if (input.startingRevision) return "NEW_REVISION";               // ‘새 개정 작성’을 누른 직후
+  if (input.currentRevisionId) return "LOCKED";                    // 확정본만 있음(초안 없음 또는 소비됨)
+  return "EMPTY";                                                   // 첫 작성
+}
+```
+
+  실패 테스트(규칙):
+
+```ts
+it.each([
+  [{ canEdit: false, pending: false, draft: null, currentRevisionId: "r", startingRevision: false }, "READ_ONLY"],
+  [{ canEdit: true, pending: true, draft: null, currentRevisionId: "r", startingRevision: false }, "RECOVERY"],
+  [{ canEdit: true, pending: false, draft: { consumedBy: null }, currentRevisionId: "r", startingRevision: false }, "DRAFT"],
+  [{ canEdit: true, pending: false, draft: { consumedBy: "r" }, currentRevisionId: "r", startingRevision: false }, "LOCKED"],
+  [{ canEdit: true, pending: false, draft: { consumedBy: "r" }, currentRevisionId: "r", startingRevision: true }, "NEW_REVISION"],
+  [{ canEdit: true, pending: false, draft: null, currentRevisionId: null, startingRevision: false }, "EMPTY"],
+] as const)("%o → %s", (input, mode) => expect(finalPanelMode(input)).toBe(mode));
+```
+
+  실패 테스트(화면, 하네스 `mountPanel`·`finalReportFixtures`):
+
+```ts
+it("고객 안내 미리보기는 제외 항목을 밝히고, 고객용 주의 안내는 보이되 내부 메모·주의 후보·AI 원본은 없다", async () => {
+  const { wrapper } = await mountPanel({ draft: savedDraft("REFER_MEDICAL", { internalConclusion: "내부 합성 메모" }), blockingReasons: [] });
+  const preview = wrapper.get(".customer-preview");
+  expect(preview.text()).toContain("고객 안내에는 주의 후보 목록·내부 메모·AI 원본이 들어가지 않습니다");
+  expect(preview.text()).toContain("합성 고객 주의 안내");          // 고객용 주의 안내는 인쇄 대상
+  expect(preview.text()).not.toContain("내부 합성 메모");
+  expect(preview.find('[data-test="safety-list"]').exists()).toBe(false);
+  expect(preview.text()).not.toMatch(/SUMMARY_ONLY|합성 AI 초안 요약/);
+});
+it("확정본만 있으면 '확정 r2'로 잠그고 새 개정 작성만 안내한다", async () => {
+  const { wrapper } = await mountPanel({ ...withRevisions(2), draft: savedDraft("REFER_MEDICAL", {}, { version: 2, consumedBy: revision(2).id }), blockingReasons: ["DRAFT_CONSUMED"] });
+  expect(wrapper.text()).toContain("확정 r2");
+  expect(wrapper.text()).toContain("바꾸려면 새 개정을 작성합니다");
+  expect(wrapper.find('[data-test="final-fields"] textarea').exists()).toBe(false);
+});
+it("저장된 새 개정 초안이 있으면 잠그지 않고 그 초안으로 이어서 작성한다(확정본 내용으로 덮지 않음)", async () => {
+  const { wrapper } = await mountPanel({ ...withRevisions(2), draft: savedDraft("REFER_MEDICAL", { customer: { summary: "저장된 개정 초안", direction: "", precautions: "합성 고객 주의 안내", followUpDate: null, followUpReason: "합성 추후 확인 사유" }, revisionReason: "합성 개정 사유" }, { version: 3, baseRevisionId: revision(2).id }), blockingReasons: [] });
+  expect(wrapper.text()).not.toContain("바꾸려면 새 개정을 작성합니다");
+  expect((wrapper.get('[data-test="summary"]').element as HTMLTextAreaElement).value).toBe("저장된 개정 초안");
+  expect(wrapper.find('button[data-test="new-revision"]').exists()).toBe(false);
+});
+it("관리자·담당 외 직원에게는 새 개정 버튼도 없다", async () => {
+  const { wrapper } = await mountPanel({ ...withRevisions(1), canEdit: false, blockingReasons: [] });
+  expect(wrapper.find('button[data-test="new-revision"]').exists()).toBe(false);
+  expect(wrapper.text()).toContain("담당 시술자가 작성·확정합니다");
+});
+it("결과 불명 요청이 있으면 잠금 화면이 아니라 같은 요청으로 확인을 보인다", async () => {
+  vi.mocked(saveFinalDraft).mockRejectedValue(new Error("network"));
+  const { wrapper } = await mountPanel({ ...withRevisions(1), draft: savedDraft("REFER_MEDICAL", {}, { version: 2, baseRevisionId: revision(1).id }), blockingReasons: [] });
+  await wrapper.get('[data-test="summary"]').setValue("응답 유실 초안");
+  await wrapper.get('[data-test="save"]').trigger("click"); await flushPromises();
+  expect(wrapper.find('[data-test="recover"]').exists()).toBe(true);
+  expect(wrapper.text()).not.toContain("바꾸려면 새 개정을 작성합니다");
+});
+```
+
+  구현:
+  - `FinalReportsPanel.vue`에 `startingRevision = ref(false)`, `mode = computed(() => finalPanelMode({ canEdit: data.value?.canEdit ?? false, pending: !!pending.value, draft: data.value?.draft ?? null, currentRevisionId: data.value?.currentRevisionId ?? null, startingRevision: startingRevision.value }))`를 둡니다. 잠금 판단에 `dirty`를 쓰지 않습니다.
+  - `startRevision()`은 `mode === "LOCKED"`일 때만 동작하고 `startingRevision = true` + 확정본 내용 복사(현행 동작)를 합니다. 미소비 초안이 있으면(`DRAFT`) 버튼 자체를 보이지 않습니다. `resetEdit()`의 초안 우선 복원(`draft?.content ?? revisions[0]?.content`)은 유지합니다. 상담·세션 변경 watch와 저장 성공 뒤에는 `startingRevision = false`로 돌립니다.
+  - `LOCKED`: 작성 칸 대신 “현재 확정본 · 확정 r{n} · {확정자} · {확정 시각}” + “바꾸려면 새 개정을 작성합니다” + `button.secondary-button[data-test="new-revision"]`.
+  - `READ_ONLY`: 확정본 이력과 안내만(새 개정 버튼 없음).
+  - `RECOVERY`: 기존 `[같은 요청으로 결과 확인]`과 고정된 편집 값.
+  - `aside.customer-preview` 첫 줄: “고객 안내에는 주의 후보 목록·내부 메모·AI 원본이 들어가지 않습니다”. 고객용 주의 안내(`customer.precautions`)는 미리보기와 인쇄 모두에 나옵니다. 합성/mock·이전 개정·입력 변경 표시는 미리보기·인쇄에서 그대로 유지합니다.
+  - 단계 목록 상태 글자(Task 10 `stepStatusText`)는 ‘확정 r{revision}’ 표기입니다.
+
+- [ ] **Step 7: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(기존 저장·확정·응답 유실·이전 개정·인쇄 테스트 포함)
+- [ ] **Step 8: 검토 준비**
+
+---
+
+### Task 16: API — 내 작업함 건수와 묶음 목록
+
+**Files:**
+- Create: `packages/contracts/src/workQueue.ts`, `workQueue.test.ts`
+- Modify: `packages/contracts/src/index.ts`(export, `consultationSearchRequestSchema`에 `queue` 추가)
+- Modify: `packages/api-core/src/ports.ts:283-294,348-355`(`ConsultationSearchFilter.queue`, `ConsultationStore.queueCounts`)
+- Modify: `packages/api-core/src/modules/consultations/consultations.ts`(search에 queue, `queueSummary` 메서드), `routes.ts`(경로), `consultations.test.ts`
+- Modify: `supabase/functions/api/database.ts`(SQL 원본, Node 어댑터가 재수출 — Task 0의 `CONSULTATION_SQL`)와 기존 PostgreSQL 통합 검사
+- Create: `apps/web/src/services/workQueue.ts`
+
+**Interfaces:**
+- Produces:
+
+```ts
+// packages/contracts/src/workQueue.ts
+import { z } from "zod";
+import type { ConsultationStatus, QuestionnaireLinkState } from "./index.ts";
+export const workQueueKeySchema = z.enum(["LINK_NEEDED", "AWAITING_QUESTIONNAIRE", "READY_FOR_VISIT", "IN_VISIT", "ANALYSIS_REVIEW"]);
+export type WorkQueueKey = z.infer<typeof workQueueKeySchema>;
+/** 서버 SQL과 같은 규칙입니다. 종결은 작업함에 넣지 않습니다(null). */
+export function workQueueOf(status: ConsultationStatus, linkState: QuestionnaireLinkState | null): WorkQueueKey | null {
+  if (status === "FINALIZED") return null;
+  if (status === "ANALYSIS_REVIEW") return "ANALYSIS_REVIEW";
+  if (status === "IN_VISIT") return "IN_VISIT";
+  if (status === "QUESTIONNAIRE" && linkState === "SUBMITTED") return "READY_FOR_VISIT";
+  if (status === "QUESTIONNAIRE" && linkState === "ACTIVE") return "AWAITING_QUESTIONNAIRE";
+  return "LINK_NEEDED";
+}
+export const workQueueSummaryRequestSchema = z.strictObject({ scope: z.enum(["MINE", "ORGANIZATION"]) });
+export const workQueueSummarySchema = z.strictObject({ scope: z.enum(["MINE", "ORGANIZATION"]), counts: z.record(workQueueKeySchema, z.int().nonnegative()), total: z.int().nonnegative() });
+export type WorkQueueSummary = z.infer<typeof workQueueSummarySchema>;
+```
+
+  경로: `POST /consultations/queue-summary` 본문 `{ scope }`(직원, 관리자·시술자 모두. 기관은 요청자 기관, `MINE`은 요청자 담당). 목록은 기존 `POST /consultations/search`에 `queue?: WorkQueueKey` 추가.
+  포트: `ConsultationStore.queueCounts(organizationId: string, practitionerId: string | null): Promise<Record<WorkQueueKey, number>>`
+
+- [ ] **Step 1: 실패 테스트(규칙)**
+
+```ts
+import { describe, expect, it } from "vitest";
+import { workQueueOf } from "./workQueue.ts";
+describe("작업함 묶음", () => {
+  it.each([
+    ["INTAKE", null, "LINK_NEEDED"], ["QUESTIONNAIRE", "EXPIRED", "LINK_NEEDED"], ["QUESTIONNAIRE", "REVOKED", "LINK_NEEDED"],
+    ["QUESTIONNAIRE", "ACTIVE", "AWAITING_QUESTIONNAIRE"], ["QUESTIONNAIRE", "SUBMITTED", "READY_FOR_VISIT"],
+    ["IN_VISIT", "SUBMITTED", "IN_VISIT"], ["ANALYSIS_REVIEW", "SUBMITTED", "ANALYSIS_REVIEW"], ["FINALIZED", "SUBMITTED", null],
+  ] as const)("%s/%s → %s", (status, link, key) => expect(workQueueOf(status, link)).toBe(key));
+});
+```
+
+- [ ] **Step 2: 실패 확인 → 구현 → 통과** — Run: `npm run test --workspace @outfoot/contracts -- src/workQueue.test.ts` (FAIL → 위 코드 추가 → PASS)
+
+- [ ] **Step 3: 실패 테스트(서비스)**
+
+```ts
+// consultations.test.ts 추가
+it("작업함 요약은 요청자 기관에서 MINE이면 요청자 담당만 센다", async () => {
+  const store = fakeStore({ queueCounts: vi.fn(async () => ({ LINK_NEEDED: 1, AWAITING_QUESTIONNAIRE: 4, READY_FOR_VISIT: 3, IN_VISIT: 2, ANALYSIS_REVIEW: 2 })) });
+  const service = createConsultationService({ store, phone });
+  const result = await service.queueSummary(practitioner, { scope: "MINE" });
+  expect(store.queueCounts).toHaveBeenCalledWith(practitioner.organizationId, practitioner.appUserId);
+  expect(result).toEqual({ scope: "MINE", counts: { LINK_NEEDED: 1, AWAITING_QUESTIONNAIRE: 4, READY_FOR_VISIT: 3, IN_VISIT: 2, ANALYSIS_REVIEW: 2 }, total: 12 });
+});
+it("작업함 요약 본문은 scope만 받고 기관 ID 등 다른 값은 거부한다", async () => {
+  const service = createConsultationService({ store: fakeStore(), phone });
+  await expect(service.queueSummary(practitioner, { scope: "MINE", organizationId: "x" })).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" });
+});
+it("검색의 queue 조건은 저장소 필터로 그대로 전달한다", async () => {
+  const store = fakeStore();
+  await createConsultationService({ store, phone }).search(practitioner, { queue: "READY_FOR_VISIT", assignee: "MINE" });
+  expect(store.search).toHaveBeenCalledWith(expect.objectContaining({ queue: "READY_FOR_VISIT", practitionerId: practitioner.appUserId }));
+});
+```
+
+- [ ] **Step 4: 실패 확인** — Run: `npm run test --workspace @outfoot/api-core -- src/modules/consultations` / Expected: FAIL
+
+- [ ] **Step 5: 서비스·경로 구현**
+
+```ts
+// consultations.ts — ConsultationService에 추가
+queueSummary(principal: StaffPrincipal, body: unknown): Promise<WorkQueueSummary>;
+// 구현
+async queueSummary(principal, body) {
+  const input = parseBody(workQueueSummaryRequestSchema, body ?? {});
+  const counts = await deps.store.queueCounts(principal.organizationId, input.scope === "MINE" ? principal.appUserId : null);
+  return { scope: input.scope, counts, total: Object.values(counts).reduce((sum, value) => sum + value, 0) };
+},
+// search 안: if (input.queue) filter.queue = input.queue;
+```
+
+```ts
+// routes.ts — consultationRoutes에 추가
+{
+  name: "consultations.queueSummary", method: "POST", path: "/consultations/queue-summary", access: "staff",
+  handle: async ({ principal, services, readJson }) => ({ status: 200, body: { data: await consultations(services).queueSummary(principal, await readJson()) } }),
+},
+```
+
+`ports.ts`: `ConsultationSearchFilter`에 `queue?: WorkQueueKey`, `ConsultationStore`에 `queueCounts`. `app.test.ts` 경로 목록 고정값 갱신.
+
+- [ ] **Step 6: 실패 테스트(어댑터 SQL)** — `supabase/functions/api/database.ts`를 쓰는 기존 PostgreSQL 통합 검사(전환 후 README의 DB 검사 명령)에 다음 자료를 **서로 겹치지 않게** 구성합니다(재검토 F6).
+  - 정상 자료(요청자 담당, 기관 A): 5묶음 각 1건 — INTAKE(링크 없음)·QUESTIONNAIRE+ACTIVE·QUESTIONNAIRE+SUBMITTED·IN_VISIT·ANALYSIS_REVIEW. 링크 경계 2건 추가: QUESTIONNAIRE+EXPIRED, QUESTIONNAIRE+REVOKED(둘 다 LINK_NEEDED). 링크가 여러 개인 상담 1건(오래된 SUBMITTED + 최신 ACTIVE → AWAITING_QUESTIONNAIRE, 최신 기준 확인).
+  - 제외 자료(각각 별도 상담): 요청자 담당 FINALIZED 1건, 요청자 담당 논리삭제 1건, 다른 담당 IN_VISIT 1건, 기관 B의 IN_VISIT 1건.
+  - 기대: `queueCounts(A, me)` = LINK_NEEDED 3·AWAITING_QUESTIONNAIRE 2·READY_FOR_VISIT 1·IN_VISIT 1·ANALYSIS_REVIEW 1. `queueCounts(A, null)` = 위와 같되 IN_VISIT 2(다른 담당 포함). 종결·삭제·기관 B는 어느 경우에도 0. `search({ queue: "READY_FOR_VISIT", assignee: "MINE" })`는 정확히 그 1건. `workQueueOf`의 계약 테스트 표와 같은 기대값을 씁니다.
+
+- [ ] **Step 7: SQL 구현(2026-10-18 Codex 지적 10)** — SQL 원본은 `supabase/functions/api/database.ts` 하나입니다(Node 어댑터 `packages/server-adapters/src/postgres/stores.ts`가 재수출). 새 사본을 만들지 않고 이 파일 안에서 확장합니다.
+
+  1. 기존 검색 쿼리(`database.ts` 약 407행)의 최근 링크 lateral 조인을 **그대로** 공용 SQL 조각으로 뺍니다: `where l.organization_id = c.organization_id and l.consultation_id = c.id order by l.created_at desc, l.id desc limit 1`, 만료는 `(l.expires_at <= clock_timestamp())`. (계획 이전 초안의 `issued_at`·`now()`는 쓰지 않습니다 — 실제 열이 아니거나 기존과 다른 시각 기준.)
+  2. 같은 파일에 링크 상태와 작업함 묶음 SQL 식을 함수로 둡니다. 링크 상태의 우선순위(제출 > 폐기 > 만료 > 활성)는 `packages/api-core/src/modules/consultations/access.ts:24`의 `questionnaireLinkState()`(제출 > 폐기 > 만료 > 사용 가능)와 **같은 순서**입니다(2026-10-18 재검토에서 일치 확인). 착수 시 다시 대조하고, 다르면 그 함수의 순서를 따릅니다.
+
+```ts
+// supabase/functions/api/database.ts — 검색·건수 공용
+const linkStateSql = (tx: Transaction) => tx`case when ll.submitted_at is not null then 'SUBMITTED' when ll.revoked_at is not null then 'REVOKED' when ll.expired then 'EXPIRED' when ll.id is not null then 'ACTIVE' else null end`;
+const workQueueSql = (tx: Transaction) => tx`case
+  when c.status = 'ANALYSIS_REVIEW' then 'ANALYSIS_REVIEW'
+  when c.status = 'IN_VISIT' then 'IN_VISIT'
+  when c.status = 'QUESTIONNAIRE' and (${linkStateSql(tx)}) = 'SUBMITTED' then 'READY_FOR_VISIT'
+  when c.status = 'QUESTIONNAIRE' and (${linkStateSql(tx)}) = 'ACTIVE' then 'AWAITING_QUESTIONNAIRE'
+  else 'LINK_NEEDED' end`;
+```
+
+  3. 검색의 `queue` 조건은 기존 `where` 조립에 `and c.status <> 'FINALIZED' and (${workQueueSql(tx)}) = ${filter.queue}`를 더합니다(정렬·커서·기관 조건 `c.organization_id = ${organizationId}`·`c.deleted_at is null`은 기존 그대로).
+  4. `queueCounts`는 같은 `from consultations c … left join lateral (최근 링크) ll on true` 구성으로 `where c.organization_id = ${organizationId}::uuid and c.deleted_at is null and c.status <> 'FINALIZED' and (${practitionerId}::uuid is null or c.practitioner_id = ${practitionerId}::uuid) group by (${workQueueSql(tx)})`를 `withApiRole` 트랜잭션 안에서 실행합니다. 없는 묶음은 0으로 채웁니다.
+  5. 필요한 열(`questionnaire_links`의 `created_at`·`expires_at`·`revoked_at`·`submitted_at`, `consultations`의 `status`·`practitioner_id`·`deleted_at`)은 기존 SELECT 권한(`db/postgres/migrations/0001_business_baseline.sql` 약 643행)에 있어 GRANT·역할 변경이 필요 없습니다. 바뀌어야 하면 중단하고 보고합니다.
+  6. 계약 규칙과 SQL이 어긋나지 않도록 Step 6 DB 테스트의 6건 사례를 `workQueueOf`의 기대값과 같은 표로 둡니다.
+
+- [ ] **Step 8: 웹 서비스**
+
+```ts
+// apps/web/src/services/workQueue.ts
+import { workQueueSummarySchema } from "@outfoot/contracts";
+import { requestData } from "./http";
+export const getWorkQueueSummary = (scope: "MINE" | "ORGANIZATION") => requestData("/consultations/queue-summary", workQueueSummarySchema, { method: "POST", body: { scope } });
+```
+
+- [ ] **Step 9: 통과 확인** — Run: `npm run typecheck && npm test` + 어댑터 DB 테스트 명령(전환 후 README 기준) / Expected: PASS
+- [ ] **Step 10: 검토 준비**
+
+---
+
+### Task 17: QR 촬영 진입과 휴대폰 촬영 화면
+
+**Files:**
+- Modify: `package.json`(apps/web 의존성), `package-lock.json`
+- Create: `apps/web/src/components/media/CaptureQr.vue`, `CaptureQr.test.ts`
+- Create: `apps/web/src/pages/CapturePage.vue`, `CapturePage.test.ts`
+- Modify: `apps/web/src/router/index.ts`(경로 `/capture/:consultationId`, `requiresStaff`), `SummaryPanel.vue`·`MediaSlotCard.vue`·`CaptureSummaryCard.vue`의 QR 버튼
+
+**Interfaces:**
+- Consumes: `MediaSlotCard`(Task 13), 기존 직원 인증 라우터 가드
+- Produces: `<CaptureQr :consultation-id>` — 버튼 → `UiSidePanel` 안 QR + “휴대폰 카메라로 찍어 여세요. 직원 로그인이 필요합니다.” + 주소 텍스트. QR 내용: `${location.origin}/capture/${consultationId}`(토큰·권한 없음)
+
+- [ ] **Step 1: 라이브러리 확인(코드 전)** — `qrcode`(npm) 최신 안정 버전의 공식 저장소·라이선스(MIT 여부)·브라우저 ESM 지원·의존성 수를 확인해 결과를 이 계획 Task 17 아래에 기록. 조건(MIT 등 허용 라이선스, 런타임 의존성 최소, 2주 이상 된 버전) 불충족 시 중단하고 사용자에게 대안 보고.
+
+Run: `npm view qrcode version license dependencies repository.url --json`
+Expected: license `MIT`. 설치: `npm install qrcode@<확인한 정확한 버전> --workspace @outfoot/web --save-exact` (루트 lockfile 갱신 확인)
+
+- [ ] **Step 2: 실패 테스트**
+
+```ts
+// CaptureQr.test.ts
+vi.mock("qrcode", () => ({ default: { toDataURL: vi.fn(async (text: string) => `data:image/png;base64,${btoa(text)}`) } }));
+it("QR에는 촬영 경로만 담고 토큰·권한 값을 담지 않는다", async () => {
+  const wrapper = mount(CaptureQr, { attachTo: appRoot(), props: { consultationId: captureId } });   // QR 패널은 Teleport(R1·R7)
+  await wrapper.get("button").trigger("click"); await flushPromises();
+  const encoded = atob(bodyGet('[role="dialog"] img').attributes("src")!.split(",")[1]);   // QR은 Teleport된 패널 안
+  expect(encoded).toBe(`${location.origin}/capture/${captureId}`);
+  expect(bodyGet('[role="dialog"]').text()).toContain("직원 로그인이 필요합니다");
+});
+// CapturePage.test.ts
+it("촬영 화면은 그 상담의 좌우 발도장·사진 카드 4개만 보여 주고 조회 전용이면 올리기가 없다", async () => {
+  const { wrapper } = await mountCapture({ canEdit: true });
+  expect(wrapper.findAll(".media-slot-card")).toHaveLength(4);
+  const readOnly = await mountCapture({ canEdit: false });
+  expect(readOnly.wrapper.text()).not.toContain("사진 올리기");
+});
+it("로그인하지 않은 상태로 열면 로그인 후 같은 촬영 화면으로 돌아온다", async () => {
+  const { router } = await mountCapture({ authenticated: false });
+  expect(router.currentRoute.value.name).toBe("login");
+  expect(router.currentRoute.value.query.redirect).toBe(`/capture/${captureId}`);
+});
+```
+
+- [ ] **Step 3: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/media/CaptureQr.test.ts src/pages/CapturePage.test.ts` / Expected: FAIL
+- [ ] **Step 4: 구현** — `CaptureQr.vue`: `import QRCode from "qrcode"`, 클릭 시 `QRCode.toDataURL(url, { margin: 1, width: 240 })`, `UiSidePanel` 안 `img alt="상담 촬영 화면 QR 코드"`. `CapturePage.vue`: 상단 “환자 · 회차 · 발도장·사진 촬영”(기존 `getConsultationWork`), `listMedia({ kind: "staff", consultationId })`, `MediaSlotCard` 4개(2열 격자, `<768px`에서도 2열), 파일 선택 input에 `accept="image/*" capture="environment"`(휴대폰 카메라 바로 열기), 하단 “PC 화면에서 ‘목록 다시 확인’을 누르면 반영됩니다”. 라우터: `{ path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true } }`를 직원 레이아웃 children에 추가(작업 공간 밖, 메뉴 아이콘 막대 없이 단순 머리). 권한·업로드는 기존 서비스 그대로.
+- [ ] **Step 4a: 촬영 대상 재확인과 선택 파일의 수명(설계 6절 ④·14절, 2026-10-18 Codex 지적 1·2·5 반영)**
+
+  상태 소유: 확인 전 파일은 **부모 `MediaPanel`**이 `captureCandidate`로 보관합니다(카드는 `pick(file)`만 올림).
+
+```ts
+type CaptureCandidate = {
+  file: File; previewUrl: string; epoch: number;
+  consultationId: string; slotKey: "FOOTPRINT-LEFT" | "FOOTPRINT-RIGHT" | "FOOT_PHOTO" | "NAIL_PHOTO";
+  selection: MediaSelection; targetLabel: string;     // 예: "합성 환자 다 · 1회 · 왼쪽 발도장"
+};
+```
+
+  - **선택**(`confirmBeforeUpload`가 켜진 촬영 화면만): `pick(file)` → 파일·상담 ID·칸·선택값·대상 문장·현재 `epoch`를 함께 고정하고 `previewUrl = URL.createObjectURL(file)`. 이때는 네트워크 요청이 없습니다.
+  - **확인 전 취소**: `URL.revokeObjectURL(previewUrl)`, `captureCandidate = null`, 해당 `input.value = ""`.
+  - **확인**: `epoch`·상담 ID가 지금과 같은지 다시 확인한 뒤 `revokeObjectURL(previewUrl)`(미리보기만 해제)하고, `chosenFile = file`로 넘겨 Task 13의 업로드 절차(`prepareMediaUpload` 1회 → `pending` → `execute()`)를 시작합니다. 확인 뒤 결과 불명이면 기존 `pending`이 같은 File·본문·요청 키를 보관하며, 재확인에서 `prepareMediaUpload`를 다시 부르지 않습니다. **미리보기 URL 해제와 업로드용 File 폐기는 별개**입니다.
+  - **이탈과 무효화(2026-10-18 Codex 지적 12)** — 세 경우를 구분합니다.
+    1. 다른 화면·상담으로 이동하려 할 때: `guard`의 `isDirty`에 `!!captureCandidate.value`를 더해 기존 이탈 확인을 엽니다. **이동 취소 → 후보 보존**, **이탈 확인 → 이동 직후 후보 폐기**(미리보기 해제, 전송 없음).
+    2. 강제 세션 종료(`clearPrivate`)·언마운트(`disposed`): 확인 없이 즉시 폐기.
+    3. 새로고침·창 닫기: `beforeUnload`(현행 `MediaPanel.vue:211`)의 조건에 `captureCandidate`를 더해 브라우저 확인을 띄웁니다.
+
+  실패 테스트(하네스 `mountCapture`·`chooseFile`):
+
+```ts
+it("촬영 화면 맨 위에 환자·회차·상담일을, 카드마다 올릴 곳을 보여 준다", async () => {
+  const { wrapper } = await mountCapture();
+  expect(wrapper.get('[data-test="capture-target"]').text()).toMatch(/합성 환자 다 · 1회 · \d{4}\. \d{1,2}\. \d{1,2}\./);
+  expect(wrapper.get('[data-slot="FOOTPRINT-LEFT"]').text()).toContain("이 사진을 올릴 곳: 왼쪽 발도장");
+});
+it("고르면 미리보기와 대상 문장만 보이고, 확인 전에는 예약·전송·완료 호출이 0회다", async () => {
+  const { wrapper, api } = await mountCapture();
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] input[type="file"]'));
+  const confirm = bodyGet('[data-test="capture-confirm"]');                               // 확인 창은 Teleport(R7)
+  expect(confirm.text()).toContain("합성 환자 다 · 1회 · 왼쪽 발도장");
+  expect(confirm.find("img").attributes("src")).toBe("blob:synthetic-preview");
+  for (const fn of [api.requestMediaUpload, api.transferMediaFile, api.putMediaFile, api.completeMediaUpload]) expect(fn).not.toHaveBeenCalled();
+  await confirm.get('[data-test="confirm"]').trigger("click"); await flushPromises();
+  expect(api.prepareMediaUpload).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({ mediaType: "FOOTPRINT", laterality: "LEFT" }));
+  expect(api.requestMediaUpload).toHaveBeenCalledTimes(1);
+});
+it("확인 전 취소하면 전송하지 않고 파일 참조·입력값·미리보기 주소를 정리한다", async () => {
+  const { wrapper, api } = await mountCapture();
+  const input = wrapper.get('[data-slot="FOOTPRINT-LEFT"] input[type="file"]');
+  await chooseFile(input);
+  await bodyGet('[data-test="capture-confirm"] .secondary-button').trigger("click"); await flushPromises();
+  expect(api.prepareMediaUpload).not.toHaveBeenCalled();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:synthetic-preview");
+  expect((input.element as HTMLInputElement).value).toBe("");
+  expect(bodyFind('[data-test="capture-confirm"]')).toBeNull();
+});
+it("확인 뒤 응답이 유실되면 같은 File·요청 본문으로 재확인하고 prepareMediaUpload를 다시 부르지 않는다", async () => {
+  const { wrapper, api } = await mountCapture();
+  api.requestMediaUpload.mockResolvedValueOnce({ asset: syntheticMediaAsset({ status: "PENDING" }), uploadUrl: "https://storage.example.test/synthetic", expiresAt: "2026-10-13T01:00:00.000Z", transport: "NODE_JSON" });
+  api.transferMediaFile.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
+  const file = await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] input[type="file"]'));
+  await bodyGet('[data-test="capture-confirm"] [data-test="confirm"]').trigger("click"); await flushPromises();
+  await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
+  expect(api.prepareMediaUpload).toHaveBeenCalledTimes(1);
+  expect(api.transferMediaFile.mock.calls[0]![2]).toBe(file);
+  expect(api.completeMediaUpload).toHaveBeenCalledTimes(1);
+});
+it("확인 전 다른 상담으로 이동하면 이탈 확인이 열리고, 취소하면 후보를 보존한다", async () => {
+  const { wrapper, router } = await mountCapture();
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] input[type="file"]'));
+  await router.push("/capture/00000000-0000-4000-8000-000000000199").catch(() => undefined); await flushPromises();
+  expect(router.currentRoute.value.fullPath).toBe(`/capture/${captureId}`);
+  expect(bodyGet('[role="dialog"]').text()).toContain("확인하지 않은 파일 작업이 있습니다");   // MediaPanel의 현행 이탈 확인 제목(UiDialog, Teleport)
+  await bodyButton("계속 작성").trigger("click"); await flushPromises();
+  expect(bodyFind('[data-test="capture-confirm"]')).not.toBeNull();
+});
+it("이탈을 확인하면 이동 뒤 후보를 폐기하고 전송하지 않는다", async () => {
+  const { wrapper, router, api } = await mountCapture();
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] input[type="file"]'));
+  await router.push("/capture/00000000-0000-4000-8000-000000000199").catch(() => undefined); await flushPromises();
+  await bodyButton("저장하지 않고 이동").trigger("click"); await flushPromises();   // LeaveGuardDialog 현행 문구(맨 위 층의 버튼)
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:synthetic-preview");
+  expect(api.prepareMediaUpload).not.toHaveBeenCalled();
+});
+it("강제 세션 종료 시 확인 없이 즉시 폐기한다", async () => {
+  const { wrapper, api, pinia, auth } = await mountCapture();
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] input[type="file"]'));
+  useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken); await flushPromises();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:synthetic-preview");
+  expect(api.prepareMediaUpload).not.toHaveBeenCalled();
+});
+it("확인 전 후보가 있으면 새로고침 확인을 띄운다", async () => {
+  const { wrapper } = await mountCapture();
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] input[type="file"]'));
+  const event = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+});
+```
+
+  (`requestMediaUpload` 응답의 `transport`는 2026-10-18 기준 `packages/contracts/src/media.ts`의 `z.literal("NODE_JSON").optional()`이며 착수 시 다시 대조합니다. 결과 불명 재확인 버튼 문구 “같은 파일 요청 다시 확인”은 현행 `MediaPanel.vue` 문구입니다.)
+
+  구현:
+  - `CapturePage.vue` 맨 위에 `div[data-test="capture-target"]`(큰 글씨, `formatDate`)를 둡니다.
+  - `MediaPanel`에 `confirmBeforeUpload?: boolean` prop을 추가합니다. 촬영 화면만 true이고 PC 화면은 현행대로 고르면 바로 진행합니다.
+  - 확인 대화상자는 `UiConfirmDialog tone="primary" confirm-label="이 칸에 올리기" data-test="capture-confirm"`이며 미리보기 `img`와 대상 문장을 보여 줍니다.
+  - 카드 `targetLabel`은 부모가 `work.consultation`(환자·회차)과 칸 이름으로 만듭니다.
+  - 휴대폰 사진첩에 사진이 남는지는 화면에서 단정하지 않고 Task 23 실기기 관찰 항목으로 기록합니다.
+
+- [ ] **Step 5: 통과 확인** — Run: `npm run test --workspace @outfoot/web && npm run build` / Expected: PASS, 번들 비밀값 검사 통과
+- [ ] **Step 6: 검토 준비**
+
+---
+
+### Task 18: 메뉴 재구성과 홈(내 작업함)
+
+**Files:**
+- Create: `apps/web/src/pages/HomePage.vue`, `HomePage.test.ts`
+- Modify: `apps/web/src/router/index.ts`(`/` → `/home`, `home` 경로, 로그인 후 기본 이동 `/home`), `apps/web/src/app/redirect.ts`(기본값), `apps/web/src/layouts/StaffLayout.vue`, `StaffLayout.test.ts`
+
+**Interfaces:**
+- Consumes: `getWorkQueueSummary`(Task 16), `searchConsultations`(+`queue`), `defaultStepFor`·`workSteps`(Task 8), `safetyBadge`(Task 2)
+- Produces: 메뉴 `[+ 신규 접수] · 홈 · 상담 · 환자 · 관리(사용자·상담 기록·감사 기록)`
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("메뉴는 신규 접수 버튼과 홈·상담·환자, 관리자에게만 관리 3개를 보인다", async () => {
+  const practitioner = await mountLayout({ role: "PRACTITIONER" });
+  expect(practitioner.findAll(".side-nav a").map((a) => a.text())).toEqual(["홈", "상담", "환자"]);
+  expect(practitioner.find(".side-nav-new").text()).toBe("+ 신규 접수");
+  const admin = await mountLayout({ role: "ADMIN" });
+  expect(admin.findAll(".side-nav a").map((a) => a.text())).toEqual(["홈", "상담", "환자", "사용자", "상담 기록", "감사 기록"]);
+});
+it("홈은 검색·신규 접수·작업함 5묶음 건수를 보여 주고, 행을 누르면 단계에 맞게 연다", async () => {
+  const { wrapper, router } = await mountHome({ counts: { LINK_NEEDED: 1, AWAITING_QUESTIONNAIRE: 4, READY_FOR_VISIT: 3, IN_VISIT: 2, ANALYSIS_REVIEW: 2 } });
+  expect(wrapper.findAll('[data-test="queue-tab"]').map((t) => t.text())).toEqual(["링크 발급 필요 1", "질문지 대기 4", "방문 시작 가능 3", "방문·사진 작성 중 2", "분석·결과 작성 2"]);
+  await wrapper.find('[data-test="queue-row"]').trigger("click"); await flushPromises();
+  expect(router.currentRoute.value.name).toBe("consultation-visit");   // READY_FOR_VISIT 첫 행 → ③ 방문상담(설계 4절)
+});
+it("시술자는 '내 담당', 관리자는 '기관 전체'로 시작하고 범위를 바꾸면 다시 센다", async () => {
+  const { api } = await mountHome({ role: "ADMIN" });
+  expect(api.getWorkQueueSummary).toHaveBeenLastCalledWith("ORGANIZATION");
+});
+it("작업함 조회에 실패하면 건수를 0으로 보이지 않고 다시 시도를 보인다", async () => {
+  const { wrapper } = await mountHome({ fail: true });
+  expect(wrapper.text()).toContain("작업함을 불러오지 못했습니다");
+  expect(wrapper.find('[data-test="queue-tab"]').exists()).toBe(false);
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/pages/HomePage.test.ts src/layouts/StaffLayout.test.ts` / Expected: FAIL
+- [ ] **Step 3: 구현** — `HomePage.vue`: 인사(`session.displayName`) → 검색 폼(환자 이름·전화번호, 제출 시 `/patients?query=`가 아닌 **메모리 전달**로 환자 목록 검색 실행 — 기존 P32 원칙대로 URL에 검색어를 남기지 않음) + `RouterLink “신규 접수”` → `내 담당 | 기관 전체` 토글(`UiChoiceGroup` 칩) → 5개 `button[data-test="queue-tab"]`(선택 시 `searchConsultations({ queue, assignee, status: "OPEN", limit: 20 })`) → 행 목록(`data-test="queue-row"`: 환자·회차·유형·제출 시각·`safetyBadge`, 클릭 시 `defaultStepFor` 경로). 관리자는 오른쪽에 ‘관리 확인 필요’ 카드 자리(Task 21에서 연결). 767px 이하에서는 검색·작업함 묶음이 첫 화면에 들어오도록 인사 문장을 생략하고, 작업함 위에 “휴대폰 촬영: PC 화면의 QR을 휴대폰 카메라로 찍어 여세요” 한 줄과 ‘방문·사진 작성 중’ 묶음 행의 보조 링크 ‘촬영 화면 열기’(`/capture/:id`)를 둔다(앱 안 QR 스캐너는 만들지 않음 — 휴대폰 기본 카메라 사용). 테스트 추가: 360px 폭 마운트에서 `queue-tab`이 인사 문장보다 앞쪽 DOM 순서에 있고 ‘방문·사진 작성 중’ 행에 `/capture/` 링크가 있다. `StaffLayout.vue`: 메뉴를 위 구성으로(`side-nav-new`는 `primary-button` 모양 링크), 묶음 제목(상담 관리/환자 관리/운영 관리) 삭제, 관리 3개는 ‘관리’ 제목 아래. `redirect.ts` 기본 이동을 `/home`.
+- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(로그인 후 이동 기대값 `/home`으로 갱신)
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 19: 목록 공통(FilterBar·DataList)과 상담·환자 목록
+
+**Files:**
+- Create: `apps/web/src/components/lists/FilterBar.vue`, `DataList.vue`, `lists.test.ts`
+- Modify: `apps/web/src/components/consultations/ConsultationListPanel.vue`, `apps/web/src/components/patients/PatientListPanel.vue`, `PatientDetailPanel.vue`(회차 행 열기·‘최종결과’ 링크 조건)
+
+**Interfaces:**
+- Produces:
+  - `<FilterBar v-model:query :chips="Array<{ value: string; label: string }>" v-model:chip :more-count @submit>` + slot `more`(1024 이상 접힘 영역, 미만 `UiSidePanel side="bottom"`)
+  - `<DataList :rows :columns="Array<{ key: string; label: string; class?: string }>" :row-to="(row) => RouteLocationRaw" :next-action="(row) => { label: string; to: RouteLocationRaw } | null">` slot `cell-<key>`, slot `card`(767px 이하 카드)
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("DataList 행 전체가 열기 동작이고 다음 행동은 하나만 보인다", async () => {
+  const wrapper = mount(DataList, { global: { plugins: [router] }, props: { rows: [{ id: "1", name: "합성 환자 다" }], columns: [{ key: "name", label: "환자" }], rowTo: () => "/x", nextAction: () => ({ label: "다음: 방문상담", to: "/y" }) } });
+  expect(wrapper.find("tbody tr a.row-link").attributes("href")).toBe("/x");
+  expect(wrapper.findAll("tbody tr .next-action")).toHaveLength(1);
+});
+it("상담 목록은 단계에 맞는 단계로 열고, 건수가 없는 상담은 사유를 단정하지 않고 ‘판정 불가’로 표시한다(최종 검토 R4)", async () => {
+  // 미제출(링크 활성)과 미지원 버전(제출됨) 모두 서버가 null 건수를 보냅니다. 목록은 링크 상태로 사유를 추측하지 않습니다.
+  const { wrapper } = await mountConsultationList([
+    { status: "IN_VISIT", questionnaireLink: { state: "SUBMITTED" }, safetyFlagCount: null, unreviewedSafetyFlagCount: null },
+    { status: "QUESTIONNAIRE", questionnaireLink: { state: "ACTIVE" }, safetyFlagCount: null, unreviewedSafetyFlagCount: null }]);
+  expect(wrapper.find("tbody tr a.row-link").attributes("href")).toMatch(/\/visit$/);
+  expect(wrapper.findAll("tbody tr").map((row) => row.text())).toEqual([expect.stringContaining("판정 불가"), expect.stringContaining("판정 불가")]);
+  expect(wrapper.text()).not.toContain("원답 없음");
+  expect(wrapper.text()).not.toContain("지원하지 않는 질문지");
+  expect(wrapper.text()).not.toContain("상담 접수·목록은 실제 서버에 연결되어 있습니다");
+});
+it("필터 더보기에는 담당자·유형·주의를 두고 위쪽에는 검색과 상태 칩만 둔다", async () => {
+  const { wrapper } = await mountConsultationList([]);
+  expect(wrapper.findAll(".filter-chips [role='radio'], .filter-chips input[type='radio']")).toHaveLength(6);   // 전체·접수·사전질문·방문·분석·종결
+  expect(wrapper.find('.filter-bar > label select').exists()).toBe(false);
+});
+it("환자 상세 회차에서 접수 단계 상담에는 '최종결과' 링크가 없다", async () => {
+  const { wrapper } = await mountPatientDetail([{ status: "INTAKE" }]);
+  expect(wrapper.text()).not.toContain("최종결과");
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/lists src/components/consultations src/components/patients` / Expected: FAIL
+- [ ] **Step 3: 구현** — `FilterBar`: `form.filter-bar[role=search]` 안 검색 입력 + `[검색]`, `div.filter-chips`(`UiChoiceGroup` 칩, 선택 즉시 `submit`), `[필터 더보기 (N)]`(적용된 추가 조건 수). `DataList`: `>=1024px` 표(`table.data-table`, 각 행 첫 칸 `RouterLink.row-link`가 행 전체를 덮도록 `::after { position:absolute; inset:0 }`, 마지막 칸 `.next-action`), `768~1023px` 같은 표에서 `class: "compact"` 열은 보조 줄로 합침, `<768px` `ul.record-cards`(카드 전체 링크, 진한 버튼 없음). `ConsultationListPanel`: 위 안내 상자·장문 도움말 삭제(주의 도움말은 ‘필터 더보기’ 안 `field-help`), 상태 칩 6개, 담당자·유형·주의는 더보기로, `rowTo = workSteps.find(step => step.key === defaultStepFor(row.status, row.questionnaireLink?.state ?? null))!.path(row.id)`, `nextAction`은 ‘다음: {단계 라벨}’. 담당자 열은 ‘시술자 김 · 조회 전용’ 한 줄. `PatientListPanel` 같은 구조(검색 + 표/카드, 신규 환자 등록은 위쪽 보조 버튼). `PatientDetailPanel:367` 회차 행: `rowTo` 동일 규칙, ‘최종결과’ 링크는 `status === "FINALIZED"`일 때만.
+- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(필터 메모리 유지·더 보기·검색 결과 없음/데이터 없음 구분 기존 테스트 포함)
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 20: 환자 사전질문지 재배치
+
+**Files:**
+- Modify: `apps/web/src/components/questionnaire/PublicQuestionnaire.vue`, `apps/web/src/pages/QuestionnairePage.vue`(시안 경로도 같은 부품 사용), `apps/web/src/styles/global.css:379,385`
+- Test: `apps/web/src/components/questionnaire/PublicQuestionnaire.test.ts`
+
+**Interfaces:**
+- Consumes: `UiChoiceGroup`(card/chip)·`UiScoreSelect`·`UiToeSelect`(Task 6), `UiConfirmDialog`(Task 4)
+- Produces: 없음(화면)
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("상담 유형은 설명이 있는 선택 카드 3개이고 제목이 카드 안에 있다", async () => {
+  const wrapper = await openAtStep("상담 내용");
+  const group = wrapper.find('[data-question-id="C01"]');
+  expect(group.findAll(".choice-cards > .checkbox-row")).toHaveLength(3);
+  expect(group.text()).toContain("발톱 질문 3단계 + 사진(선택)");
+  expect(group.element.tagName).not.toBe("FIELDSET");      // 테두리 카드는 바깥 div, 질문 묶음은 안쪽 fieldset
+});
+it("불편한 발톱은 왼발/오른발 묶음, 불편 정도는 0~10 버튼이다", async () => {
+  const wrapper = await openAtStep("발톱 상태", { types: ["NAIL"] });
+  expect(wrapper.find('[data-field-id="N01"] .toe-side legend').text()).toBe("왼발");
+  expect(wrapper.findAll('[data-field-id="C04"] .score-button')).toHaveLength(0);   // C04는 상담 내용 단계
+  const content = await openAtStep("상담 내용");
+  expect(content.findAll('[data-field-id="C04"] .score-button')).toHaveLength(11);
+});
+it("점수는 고른 값을 ‘선택 해제’로 미응답으로 되돌릴 수 있고(현행 select와 같은 가능성), 0은 응답으로 남는다(최종 검토 R6)", async () => {
+  const wrapper = await openAtStep("상담 내용");
+  await wrapper.get('[data-field-id="C04"] input[value="0"]').setValue(true);
+  expect(wrapper.get('[data-field-id="C04"] input[value="0"]').element).toHaveProperty("checked", true);
+  await wrapper.get('[data-field-id="C04"] [data-test="clear-score"]').trigger("click");
+  expect(wrapper.findAll('[data-field-id="C04"] input:checked')).toHaveLength(0);
+  expect(wrapper.find('[data-field-id="C04"] [data-test="clear-score"]').exists()).toBe(false);
+});
+it("답변 확인은 필수 미응답을 글자로 표시하고 첫 미응답으로 이동한다", async () => {
+  const wrapper = await openAtStep("답변 확인");
+  expect(wrapper.find(".review-missing").text()).toContain("필수 · 미응답");
+  await wrapper.find('[data-test="first-missing"]').trigger("click");
+  expect(wrapper.find("h1").text()).not.toBe("답변 확인");
+});
+it("본문 전체를 실시간 알림 영역으로 두지 않고 문항 오류를 입력과 연결한다", async () => {
+  const wrapper = await submitWithServerFieldError("C02");
+  expect(wrapper.find(".questionnaire-body").attributes("aria-live")).toBeUndefined();
+  const textarea = wrapper.find('[data-field-id="C02"] textarea');
+  expect(textarea.attributes("aria-invalid")).toBe("true");
+  expect(textarea.attributes("aria-describedby")).toContain("error");
+});
+it("만료 화면은 제목을 한 번만 보이고 할 일 문장을 준다", async () => {
+  const wrapper = await openWithState("EXPIRED");
+  expect(wrapper.text().match(/링크 사용 기간이 지났습니다/g)).toHaveLength(1);
+  expect(wrapper.text()).toContain("상담 기관에 새 링크를 요청해 주세요");
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/questionnaire` / Expected: FAIL
+- [ ] **Step 3: 구현** — `PublicQuestionnaire.vue:259` `aria-live` 제거(제출 결과 `UiNotice live`만 유지). `:323-330` 상담 유형을 `div.surface-card > UiChoiceGroup variant="card"`(옵션 설명: 발톱 “발톱 질문 3단계 + 사진(선택)”, 통증·인솔 “통증·인솔 질문 3단계”, 둘 다 “공통 질문은 한 번만”). `:334-360` 필드 렌더(그룹 부품의 `id`는 `answer-{field.id}` — 현행 라디오 이름과 같은 접두사, R5): `kind === "score"` → `UiScoreSelect`(minLabel “불편 없음”, maxLabel “가장 심함”, `clearable` — 현행 `select`의 ‘선택하세요’로 되돌릴 수 있는 가능성 유지, R6. 필수 여부·검증 불변), `optionsFrom` 없는 복수 발가락(`N01`, 옵션 값 `/^[LR][1-5]$/`) → `UiToeSelect`, 그 밖의 복수 → `UiChoiceGroup multiple`, 현행 `asRadio`(`optionsFrom` 없는 단일·선택지 6개 이하) → `UiChoiceGroup`(현행 라디오처럼 해제 행동 없음 — 기능을 넓히지 않음), `optionsFrom` 단일(`N01_REP`·`P02`)·그 밖의 단일 → 기존 `select`, 그 외 기존 입력에 `id`·`aria-describedby`·`aria-invalid` 연결. 답변 확인 `:313-317`: `dd` 미응답이 필수면 `<span class="review-missing">필수 · 미응답</span>`, 묶음 제목 옆 `UiStatusBadge label="필수 미응답 N" tone="warning"`, 위쪽 경고 안 `button[data-test="first-missing"]`(첫 미응답 묶음 `goToStep`). 제출 실패 안내를 위쪽(제목 다음)으로 이동. 닫힘 상태 `:273-276`의 `UiNotice` 제목을 행동 문장으로(“새 링크를 요청해 주세요” 등)로 바꿔 h1과 중복 제거. 첫 단계에 “새로고침하면 처음부터 다시 작성해야 합니다.” 추가. `step === 0`에서 ‘이전’ 버튼 숨김. 사진 삭제는 Task 4 대화상자 사용. `global.css:379` `.surface-card.choice-fieldset` 규칙 삭제(테두리는 바깥 카드), `:385` `.review-missing`에 `font-weight: 600` 추가(글자 표시와 함께).
+- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(제출 키·결과 불명·버전 불일치·사진 차단 기존 테스트 포함)
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 21: API — 관리 확인 필요 요약 `GET /admin/attention`
+
+**Files:**
+- Create: `packages/contracts/src/adminAttention.ts`, `adminAttention.test.ts`
+- Create: `packages/api-core/src/modules/workspace/attention.ts`, `attention.test.ts`
+- Modify: `packages/api-core/src/modules/workspace/routes.ts`, `app.test.ts`
+- Create: `apps/web/src/services/adminAttention.ts`
+
+**Interfaces:**
+- Consumes: `services.accountAdmin.list(principal)`(기존 관리자 계정 목록, 관리자 권한 검사 포함), `services.consultations.search(principal, { assignee: <id>, status: "OPEN", limit: 50 })`
+- Produces:
+
+```ts
+// packages/contracts/src/adminAttention.ts
+import { z } from "zod";
+export const adminAttentionSchema = z.strictObject({
+  authSyncRequired: z.int().nonnegative(),
+  inactiveAssignees: z.array(z.strictObject({ userId: z.uuid(), displayName: z.string().min(1), openConsultations: z.int().nonnegative(), atLeast: z.boolean() })),
+});
+export type AdminAttention = z.infer<typeof adminAttentionSchema>;
+```
+
+  `atLeast: true`는 50건 이상(“50건 이상”으로 표시). 자동 재배정·변경 없음(조회만).
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("관리자만 들어오고, 사용 중지 계정별 진행 상담 수와 로그인 차단 확인 필요 수를 기존 서비스로 센다", async () => {
+  const accountAdmin = { list: vi.fn(async () => ({ users: [
+    { id: A, displayName: "시술자 최", status: "INACTIVE", role: "PRACTITIONER", authSyncRequired: true },
+    { id: B, displayName: "시술자 김", status: "ACTIVE", role: "PRACTITIONER", authSyncRequired: false }] })) };
+  // 실제 ConsultationService.search 반환형 { data, logDetail }(routes.ts의 consultations.search 처리기와 같음)
+  const consultations = { search: vi.fn(async () => ({ data: { mode: "ALL", consultations: Array.from({ length: 2 }), nextCursor: null }, logDetail: undefined })) };
+  const result = await summarizeAdminAttention(admin, { accountAdmin, consultations } as never);
+  expect(consultations.search).toHaveBeenCalledWith(admin, { assignee: A, status: "OPEN", limit: 50 });
+  expect(result).toEqual({ authSyncRequired: 1, inactiveAssignees: [{ userId: A, displayName: "시술자 최", openConsultations: 2, atLeast: false }] });
+});
+it("경로는 ADMIN 역할로 제한되고 시술자는 403", async () => {
+  const route = apiRoutes.find((item) => item.name === "admin.attention");
+  expect(route).toMatchObject({ method: "GET", access: "staff", roles: ["ADMIN"] });
+});
+```
+
+  `accountAdmin.list` 응답 필드명은 착수 시 `packages/api-core/src/modules/admin/accounts.ts`의 실제 목록 응답(`adminUserListResponseSchema`)과 대조해 테스트 입력을 맞춘다.
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/api-core -- src/modules/workspace/attention.test.ts` / Expected: FAIL
+- [ ] **Step 3: 구현**
+
+```ts
+// attention.ts
+import type { AdminAttention } from "@outfoot/contracts";
+import { RouteError } from "../../errors.ts";
+import type { RouteServices } from "../../app.ts";
+import type { StaffPrincipal } from "../../ports.ts";
+export async function summarizeAdminAttention(principal: StaffPrincipal, services: RouteServices): Promise<AdminAttention> {
+  if (!services.accountAdmin || !services.consultations) throw new RouteError(500, "CONFIG_INVALID", { detail: "admin_attention:not_configured" });
+  const { users } = await services.accountAdmin.list(principal);
+  const inactive = users.filter((user) => user.status === "INACTIVE" && user.role === "PRACTITIONER");
+  const inactiveAssignees = await Promise.all(inactive.map(async (user) => {
+    const { data } = await services.consultations!.search(principal, { assignee: user.id, status: "OPEN", limit: 50 });
+    return { userId: user.id, displayName: user.displayName, openConsultations: data.consultations.length, atLeast: data.nextCursor !== null };
+  }));
+  return { authSyncRequired: users.filter((user) => user.authSyncRequired).length, inactiveAssignees: inactiveAssignees.filter((item) => item.openConsultations > 0) };
+}
+```
+
+  (`search`의 반환 형태 `{ data, logDetail }`는 기존 `consultations.search` 경로 처리기와 같음 — 착수 시 대조.) `workspaceRoutes`에 `{ name: "admin.attention", method: "GET", path: "/admin/attention", access: "staff", roles: ["ADMIN"], handle: async ({ principal, services }) => ({ status: 200, body: { data: await summarizeAdminAttention(principal, services) } }) }`. 웹: `export const getAdminAttention = () => requestData("/admin/attention", adminAttentionSchema);`
+
+- [ ] **Step 4: 통과 확인** — Run: `npm run typecheck && npm run test --workspace @outfoot/api-core` / Expected: PASS
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 22: 관리자 화면 재구성
+
+**Files:**
+- Modify: `apps/web/src/pages/AdminPage.vue`(탭 삭제, 경로별 제목·경로 안내), `apps/web/src/components/admin/AdminUsersPanel.vue`, `AdminRecordsPanel.vue`, `AdminHistoryView.vue`
+- Modify: `apps/web/src/pages/HomePage.vue`(관리 확인 필요 카드)
+- Test: `AdminUsersPanel.test.ts`, `AdminRecordsPanel.test.ts`, `HomePage.test.ts`
+
+**Interfaces:**
+- Consumes: `FilterBar`·`DataList`(Task 19), `UiSidePanel`(Task 7), `UiConfirmDialog`(Task 4), `getAdminAttention`(Task 21), 기존 관리자 서비스
+- Produces: 없음(화면)
+
+- [ ] **Step 1: 실패 테스트**
+
+```ts
+it("관리자 화면은 중복 탭 없이 화면별 제목과 경로 안내를 갖는다", async () => {
+  for (const [path, title] of [["/admin/users", "사용자"], ["/admin/records/consultations", "상담 기록"], ["/admin/records/audit", "감사 기록"]] as const) {
+    const { wrapper } = await mountAdmin(path);
+    expect(wrapper.find("h1").text()).toBe(title);
+    expect(wrapper.find(".breadcrumb").text()).toContain("관리");
+    expect(wrapper.find(".local-tabs").exists()).toBe(false);
+  }
+});
+it("사용자 행을 누르면 오른쪽 패널에서 관리하고, 동기화 필요는 할 일 문장으로 보인다", async () => {
+  const { wrapper } = await mountAdmin("/admin/users");
+  await wrapper.find('tbody tr a.row-link').trigger("click"); await flushPromises();
+  expect(bodyGet('[role="dialog"]').text()).toContain("로그인 차단 다시 맞추기");   // UiSidePanel은 Teleport(R7)
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain("동기화 필요");
+});
+it("상담 기록 행 행동은 '상담 열기'와 ⋯ 메뉴이고 삭제는 사유 필수 확인 대화상자를 거친다", async () => {
+  const { wrapper, api } = await mountRecords();
+  const row = wrapper.find("tbody tr");
+  expect(row.findAll("button:not([class])")).toHaveLength(0);
+  await row.find('[data-test="row-menu"] summary').trigger("click");
+  await row.find('[data-test="delete-open"]').trigger("click");
+  await flushPromises();
+  const dialog = bodyGet('[role="alertdialog"]');
+  expect(dialog.text()).toContain("필수");
+  expect(dialog.find('[data-test="confirm"]').attributes("disabled")).toBeDefined();
+  expect(api.deleteConsultation).not.toHaveBeenCalled();
+});
+it("삭제 응답이 유실되면 확인 창은 결과 확인 대기로 남고(취소 비활성·Esc로 닫히지 않음) ‘닫고 나중에 확인’만 닫는다(재검토 N5, 현행 동작 유지)", async () => {
+  const { wrapper, api } = await mountRecords();
+  api.deleteConsultation.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
+  await wrapper.get('tbody tr [data-test="row-menu"] summary').trigger("click");
+  await wrapper.get('tbody tr [data-test="delete-open"]').trigger("click"); await flushPromises();
+  await bodyGet('[role="alertdialog"] textarea').setValue("합성 삭제 사유");
+  await bodyGet('[role="alertdialog"] [data-test="confirm"]').trigger("click"); await flushPromises();
+  const dialog = bodyGet('[role="alertdialog"]');
+  expect(dialog.text()).toContain("같은 요청으로 결과 확인");
+  expect(bodyButton("취소").attributes("disabled")).toBeDefined();
+  expect(dialog.get("textarea").attributes("disabled")).toBeDefined();          // 입력 고정
+  dialog.element.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); await flushPromises();
+  expect(bodyFind('[role="alertdialog"]')).not.toBeNull();
+  await bodyButton("닫고 나중에 확인").trigger("click"); await flushPromises();
+  expect(bodyFind('[role="alertdialog"]')).toBeNull();
+  expect(wrapper.text()).toContain("삭제 결과 확인 필요");                          // 대기 줄과 같은 요청 보관 유지
+  expect(api.deleteConsultation).toHaveBeenCalledTimes(1);
+});
+it("삭제가 409로 거부되면 대기 없이 창이 닫히고 다시 조회를 안내한다(현행 4xx 처리)", async () => {
+  const { wrapper, api } = await mountRecords();
+  api.deleteConsultation.mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT"));
+  await wrapper.get('tbody tr [data-test="row-menu"] summary').trigger("click");
+  await wrapper.get('tbody tr [data-test="delete-open"]').trigger("click"); await flushPromises();
+  await bodyGet('[role="alertdialog"] textarea').setValue("합성 삭제 사유");
+  await bodyGet('[role="alertdialog"] [data-test="confirm"]').trigger("click"); await flushPromises();
+  expect(bodyFind('[role="alertdialog"]')).toBeNull();
+  expect(wrapper.text()).toContain("다른 변경이 먼저 반영됐습니다");
+  expect(wrapper.text()).not.toContain("삭제 결과 확인 필요");
+});
+it("감사 기록 기본 분류는 '직원 업무'이고 기존 필터(actorType=STAFF)로만 조회하며, 총건수 없이 위치를 보인다", async () => {
+  const { wrapper, api } = await mountAdmin("/admin/records/audit");
+  expect(wrapper.find('.filter-chips input:checked').element.parentElement?.textContent).toContain("직원 업무");
+  expect(api.searchAuditRecords).toHaveBeenLastCalledWith(expect.objectContaining({ actorType: "STAFF" }));
+  expect(wrapper.text()).toMatch(/1–\d+번째 기록/);
+  expect(wrapper.text()).not.toMatch(/\/ \d+건/);
+});
+it("분류 칩을 바꾸면 이전 칩의 조건이 남지 않는다(재검토 F7)", async () => {
+  const { wrapper, api } = await mountAdmin("/admin/records/audit");
+  await wrapper.get('.filter-chips input[value="LOGIN_FAILED"]').setValue(true); await flushPromises();
+  const last = api.searchAuditRecords.mock.calls.at(-1)![0];
+  expect(last).toMatchObject({ action: "LOGIN_FAILED" });
+  expect(last).not.toHaveProperty("actorType");
+  await wrapper.get('.filter-chips input[value="QUESTIONNAIRE_SUBMITTED"]').setValue(true); await flushPromises();
+  expect(api.searchAuditRecords.mock.calls.at(-1)![0]).toEqual(expect.objectContaining({ action: "QUESTIONNAIRE_SUBMITTED" }));
+  expect(api.searchAuditRecords.mock.calls.at(-1)![0]).not.toHaveProperty("actorType");
+});
+it("관리자 홈에 관리 확인 필요 카드가 보이고 자동 변경 버튼은 없다", async () => {
+  const { wrapper } = await mountHome({ role: "ADMIN", attention: { authSyncRequired: 1, inactiveAssignees: [{ userId: A, displayName: "시술자 최", openConsultations: 2, atLeast: false }] } });
+  const card = wrapper.find('[data-test="attention"]');
+  expect(card.text()).toContain("로그인 차단 확인 필요 1");
+  expect(card.text()).toContain("시술자 최 · 진행 상담 2");
+  expect(card.findAll("button")).toHaveLength(0);
+});
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/admin src/pages` / Expected: FAIL
+- [ ] **Step 3: 구현** — `AdminPage.vue`: 경로별 `UiBreadcrumb [관리, 화면]` + `h1`(사용자/상담 기록/감사 기록) + 한 줄 설명(Task 5 문구), `local-tabs` 삭제. `AdminUsersPanel`: `FilterBar`(검색 + 칩 전체·사용 중·사용 중지·확인 필요) + `DataList`(767px 이하 카드) + 행 클릭 시 `UiSidePanel title="{이름} 계정"` 안에 기존 계정 관리 대화상자 내용(정보 dl, `[로그인 차단 다시 맞추기]`(문구 변경), 역할 변경, 비밀번호 초기화, 사용 중지/다시 사용 — 기존 2단계 확인 유지)과 “담당 진행 상담 N건”(기존 `searchConsultations({ assignee: id, status: "OPEN", limit: 50 })`, 50 이상이면 “50건 이상”). 배지 ‘로그인 차단 동기화 필요’ → ‘로그인 차단 확인 필요’. `[사용자 등록]`만 대표 버튼. `AdminRecordsPanel`: 이중 `fieldset` 삭제, `FilterBar`(검색 + 칩 전체·일반·삭제됨, 더보기: 담당자·상태·유형 칩·기간), 행 = `RouterLink “상담 열기”` + `details[data-test="row-menu"] > summary “⋯”` 안 `button.secondary-button “개정 이력”` · `hr` · `button.danger-button[data-test="delete-open"] “상담 삭제…”`, 삭제는 `UiConfirmDialog`(대상: 환자·회차·상담일, 본문: 영향 문장 + `UiField label="삭제 사유" required` textarea, `confirm-disabled`=사유 공백), 결과 확인 대기 줄은 기존 동작 유지. **결과 불명 대기 유지(재검토 N5)** — 현행 `AdminRecordsPanel.vue:81`의 조건을 그대로 옮깁니다: `:busy="busy"`, `:cancel-disabled="!!requests.pending[selected.id]"`, `:confirm-disabled="!reason.trim() || !fresh || !!requests.pending[selected.id]"`, 사유 `textarea :disabled="busy || !!requests.pending[selected.id]"`, 대기 중이면 본문에 `[같은 요청으로 결과 확인]`(`data-test="delete-recover"`, `remove(selected.id)`, `:disabled="busy"`)·`[닫고 나중에 확인]`(`selected = null`, `:disabled="busy"`), `@cancel="!busy && !requests.pending[selected.id] && (selected = null)"`(현행 `@close`와 같은 조건), `@confirm="remove()"`. `remove()`·`fail()`의 오류 처리(4xx면 `requests.clear`·`selected = null`로 창 닫힘, 네트워크·5xx면 대기 유지)와 `requests.pending` 보관은 바꾸지 않습니다. 감사(2026-10-18 Codex 지적 14 — **기존 `auditSearchSchema`만 사용, 서버·계약 변경 없음**): 빠른 분류 칩은 기존 단일 값 필터의 조합으로만 만듭니다 — `직원 업무(기본)` = `actorType: "STAFF"`, `로그인 성공` = `action: "LOGIN_SUCCEEDED"`, `로그인 실패` = `action: "LOGIN_FAILED"`, `계정 관리` = `actorType: "STAFF", entityType: "APP_USER"`, `질문지 제출` = `action: "QUESTIONNAIRE_SUBMITTED"`(재검토 F7: 공개 링크 행위자에는 질문지 사진 업로드 기록도 섞이므로 행위로 거름), `전체` = 조건 없음. 현재 페이지 결과를 화면에서 다시 거르지 않습니다. 기간·행위자·결과는 더보기. 위치 표시는 총건수 없이 `“{start}–{end}번째 기록”` + `[이전] [다음]`(다음은 `nextCursor`가 있을 때만, 이전은 화면이 기억한 커서 스택). 상세는 `UiSidePanel`, 수집 범위 설명은 `details data-tech “수집 범위 안내”`. 모든 버튼에 `primary-button|secondary-button|danger-button` 중 하나. `HomePage`: 관리자면 `getAdminAttention()` 카드(`data-test="attention"`, 각 줄은 `RouterLink`로 사용자 화면·상담 목록 필터 이동).
+- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(계정관리 결과 불명·FAILED 동기화·삭제 재전송 기존 테스트 포함)
+- [ ] **Step 5: 검토 준비**
+
+---
+
+### Task 23: 문서 갱신·4개 폭 시각 확인·전체 회귀
+
+**Files:**
+- Modify: `docs/04_SCREENS.md`(메뉴·경로·단계 6개·홈·촬영 경로), `docs/07_DESIGN_SYSTEM.md`(상태 색·버튼·피드백·공통 컴포넌트·반응형), `docs/18_FRONTEND_SCREEN_CONTENT_PLAN.md`(화면별 구성 갱신 절), `docs/10_API_CONTRACT.md`(`/consultations/:id/steps`, `/consultations/queue-summary`, `queue` 검색 조건, `/admin/attention`), `docs/14_ACCEPTANCE_TESTS.md`(UI 재설계 확인 항목), `docs/15_TASKS.md`(작업 행·기록), `docs/02_DECISIONS.md`(새 구현 제안 P번호: 작업 공간·단계 6개·작업함 묶음 규칙·QR 진입), `README.md`(상태 줄)
+- Modify: `docs/plans/2026-10-16-ui-flow-layout-redesign.md`(구현 결과 표시)
+
+- [ ] **Step 1: 전체 검사**
+
+Run: `npm run typecheck && npm run lint && npm test && npm run build` + 전환 후 서버·DB 검사 명령(README 기준)
+Expected: 모두 통과. 실패는 그대로 기록하고 통과로 바꾸지 않음.
+
+- [ ] **Step 2: 4개 폭 캡처 비교(조회만)**
+
+Task 0과 같은 방법·경로로 캡처(+ `/home`, `/capture/:id`). 확인 표를 `docs/15_TASKS.md` 작업 기록에 남김:
+
+| 확인 | 기준 |
+| --- | --- |
+| 첫 화면 첫 할 일 | 고정 화면 크기에서 확인: 1440×900, 1024×768, 768×1024, 360×800, 배율 1. 각 크기의 첫 화면(스크롤 0) 안에 대표 행동 또는 첫 입력이 보임 |
+| 방문상담 높이 | 1440×900·배율 1, Task 0의 기준선 합성 상담(발톱+통증·인솔, 고정 응답), 방문 기록 없음(초기 상태), 접힘 영역 기본값 그대로에서 페이지 높이 ≤ 약 3,500px (같은 조건의 Task 0 기준선 약 12,200px) |
+| 가로 스크롤 | 모든 폭에서 `scrollWidth === clientWidth` |
+| 문구 | `uiCopy.test.ts` 통과 + 캡처에 코드·시스템 용어 없음 |
+| 경계 폭 | 정수 폭 767·768·1023·1024·1279·1280과 **경계 바로 아래 소수 CSS 폭 767.5·1023.5·1279.5**에서 단계 목록·가로 막대·선택 메뉴 중 정확히 하나만 보이고 겹침·빈 영역이 없음. 소수 폭은 브라우저 확대 200%에서 창 폭 1535·2047·2559px처럼 만들고, 그때의 `window.innerWidth`·`visualViewport.width`·`matchMedia` 결과를 **실제 측정값으로 기록**합니다(배율 계산 추정값만 쓰지 않음). 만들 수 없으면 ‘미검증’으로 남깁니다(재검토 F10) |
+| 입력 높이 | 실제 렌더링에서 `getBoundingClientRect().height`로 측정: **직원 화면**(최종결과·관리자 필터 등)의 버튼·입력·선택 상자는 44px 이상, **환자 질문지**의 선택 행·입력·버튼은 48px 이상(전역 제약·설계 9절, 재검토 F10) |
+| 공개 질문지 | 시안(`/q/preview-form`)과 별도로, Task 0의 **상담 B(미제출) 발급 링크**(`/q#…`)로 360·768에서 유형 선택·발가락·점수·사진·답변 확인 화면 확인. 제출·사진 업로드는 하지 않고, 토큰은 기록·보고에 남기지 않음(재검토 F9) |
+| 모달 층(실제 브라우저, 최종 검토 R1) | JSDOM은 inert의 차단을 구현하지 않으므로 Chrome(headless 또는 일반)에서 확인합니다. 대상: 관리자 사용자 패널(`UiSidePanel`) → 사용 중지 확인(`UiConfirmDialog`)의 중첩, 파일 삭제 확인, 이탈 확인(`UiDialog`). 확인 항목: ① 맨 위 층에서 Tab·Shift+Tab이 그 층 안에서만 돎 ② 아래 층·배경을 클릭해도 반응 없음 ③ Esc는 맨 위 층만 닫음 ④ 닫은 뒤 초점이 연 버튼으로 돌아옴 ⑤ 마지막 층을 닫으면 배경 조작이 다시 됨(`#app.inert === false`) ⑥ 표시 순서(재검토 N1) ⑦ 처리 중 확인 창(재검토 N3) — ⑥·⑦은 표 아래 **‘모달 층 실제 브라우저 절차(⑥·⑦)’**대로 실행합니다(재검토 보완 N5). 기록: 브라우저 버전, 각 항목의 `document.activeElement`·`inert`·`z-index`·`data-modal-depth`. 공통 원칙은 **실제 업무 변경 요청을 서버에 보내지 않음**이며, 확인 창을 닫는 방법은 검사마다 다릅니다: 일반 확인 검사(①~⑥·⑦-1)는 `취소` 또는 Esc, ⑦-2는 서버로 전달하지 않은 409 오류 대역 응답으로 창이 닫힘, ⑦-3은 결과 불명 대기를 유지한 채 `[닫고 나중에 확인]`으로 닫음. 409 대역은 클라이언트의 현행 4xx 처리 확인용이며 성공 응답 조작이나 실제 서버의 충돌 검증이 아닙니다. JSDOM 테스트(Task 4·7)는 DOM·속성·이벤트 차단·focus 호출까지만 검증하므로 이 행은 생략할 수 없는 필수 검사입니다 |
+| 휴대폰 촬영(실기기) | iOS Safari·Android Chrome 각 1대에서 QR 진입·촬영·대상 재확인·취소·업로드. 기록 항목: 기종·OS 버전·브라우저 버전, 카메라 촬영/사진첩 선택 여부, 확인/취소 여부, 촬영 사진이 기기 사진첩에 남는지(관찰만, 정책은 O07). 네이티브 앱 연구(CliniCam)는 브라우저 동작 근거로 쓰지 않음 |
+
+**모달 층 실제 브라우저 절차(⑥·⑦, 재검토 보완 N5)** — 실제 브라우저·서버로 실행하는 것은 구현 후 Task 23 단계이며, 이 문서 작성 시점에는 실행하지 않았습니다.
+
+*증거 구분(⑥).* 같은 ‘역순 표시’라도 증거의 종류를 섞어 기록하지 않습니다.
+
+| 종류 | 무엇으로 | 판정에 쓰는 범위 |
+| --- | --- | --- |
+| (가) 부품 검사 | Task 7 `panels.test.ts`의 형제 패널 사례(JSDOM, 열기를 **상태로 직접 변경**) | 역순 회귀의 기본 증거. DOM 순서·`data-modal-depth`·인라인 `z-index`·inert·`bodyButton` 선택까지. 실제 겹침 표시는 판정하지 않음 |
+| (나) 실제 화면 검사 | 앱 화면에서 **사용자 행동(클릭·키보드)만**으로 모달을 엶 | 그 화면에서 실제로 생기는 순서의 표시 확인. 역순 조건이 성립했을 때만 ‘역순 화면 검사’로 기록 |
+| (다) 검증 전용 브라우저 하네스 | (나)에서 역순 조건을 만들 수 없을 때만 사용. 저장소 밖 임시 디렉터리(작업 tmp)의 `index.html`·`main.ts`에서 실제 `UiSidePanel` 두 개를 미리 마운트하고, 위 층 안의 버튼을 **클릭**해 DOM 앞쪽 패널을 엶. Vite는 임시 설정(`root`·`cacheDir` = 임시 디렉터리, `resolve.alias`로 `apps/web/src`, `server.fs.allow`에 저장소)으로 실행 | 역순 조건에서의 실제 겹침 표시(`elementFromPoint`). 저장소 파일·`package.json`·lockfile·앱 라우트·production 빌드에 아무것도 추가하지 않고, 검사 후 임시 디렉터리 삭제 |
+
+*⑥ 절차.*
+1. (나) 대상 화면별로 모달을 실제 사용자 행동으로 엽니다: 관리자 사용자 패널 → 사용 중지 확인, 상담 기록 행 메뉴 → 삭제 확인, 작업 공간(1024px) ‘요약·주의’ 패널 → 그 안의 QR 패널, 이탈 확인이 열린 패널 위에 뜨는 경우.
+2. 열 때마다 콘솔에서 읽기 전용으로 기록합니다: `[...document.querySelectorAll("#modal-root > .modal-layer")].map((layer) => ({ name: layer.querySelector('[role="dialog"],[role="alertdialog"]')?.getAttribute("aria-label") ?? layer.querySelector("h2")?.textContent, depth: layer.dataset.modalDepth, z: layer.style.zIndex, inert: layer.inert }))` — **DOM 순서와 깊이를 먼저 기록**합니다.
+3. 역순 조건 판정: DOM에서 앞에 있는 층의 `data-modal-depth`가 뒤에 있는 층보다 큰 쌍이 있으면 ‘역순 성립’입니다. 성립할 때만 다음 단계를 ‘역순 화면 검사’로 기록하고, 성립하지 않으면(일반 중첩·정순) **‘정순 중첩 표시 확인’으로 따로 기록**하며 역순 회귀 통과로 적지 않습니다.
+4. 표시 확인: 최상위 층(가장 큰 `data-modal-depth`) 패널의 중앙과, 아래 층 패널과 겹치는 지점 각각에서 `document.elementFromPoint(x, y)`가 최상위 층 안의 요소인지 확인합니다. 아래 층·배경 지점을 클릭해도 반응이 없는지(②)도 같은 상태에서 확인합니다.
+5. (나)의 어떤 화면에서도 역순이 성립하지 않으면 그 사실을 기록하고, (다) 하네스로 같은 3~4단계를 실행합니다. 이때도 상태를 코드로 바꾸지 않고 하네스 화면의 버튼 클릭으로만 엽니다. 앱에 테스트 경로·임의 상태 변경 옵션을 추가하지 않습니다.
+
+*⑦ 공통 준비 — 가로채기와 미전송 증거.*
+- 환경: M06 로컬 통합(웹·API **같은 출처**) 구성, 합성 관리자 계정, 기준선 A·B가 아닌 합성 상담. 다른 출처 구성은 사전 요청(preflight)이 서버에 갈 수 있으므로 이 절차를 쓰지 않습니다.
+- 가로채기는 **관리자 화면을 열기 전에** 설치합니다(CDP `Fetch.enable({ patterns: [{ urlPattern: "*", requestStage: "Request" }] })`). 요청 단계에서 멈춘 요청은 `continueRequest` 전에는 서버로 전송되지 않습니다. 처리 규칙: `GET`·`HEAD`와 조회용 `POST`(목록·감사 검색 — 착수 시 실제 경로를 확인해 목록에 적음)만 `continueRequest`, `DELETE /consultations/:id`는 **보류**(요청 ID·URL·본문 기록), 그 밖의 변경 요청은 `failRequest`하고 해당 회차를 무효로 기록합니다. 로그아웃(`POST /api/v1/auth/logout` — `apps/web/src/services/nodeAuth.ts`의 `call('logout', …)`)도 변경 요청이므로 측정 구간에서는 하지 않으며, 로그아웃을 허용하려고 이 규칙을 넓히지 않습니다.
+- 미전송 증거: 모든 `DELETE`에 대해 `requestPaused`가 기록되고, 그 요청 ID마다 `continueRequest`를 부르지 않았으며 처리는 `failRequest` 또는 ⑦-2의 409 오류 `fulfillRequest` 중 **한 번만** 했음(성공 응답 없음)을 CDP 기록으로 남깁니다. 서버 쪽 확인은 아래 ‘⑦ 종료 절차’ 7단계의 읽기 전용 확인으로 합니다.
+- 성공 응답은 만들지 않으며 실제 삭제도 실행하지 않습니다. `requests.pending` 삭제, 취소 조건·오류 처리 변경 같은 앱 상태 조작도 하지 않습니다.
+
+*⑦-1 일반 상태의 Tab 순환(실패 없음, 새 페이지에서 먼저).* 행 메뉴 → `상담 삭제…`로 확인 창을 엽니다. 기대: 초점은 `취소`, Tab·Shift+Tab이 창 안의 조작 요소(사유 입력·`취소`, 사유 입력 뒤에는 `상담 삭제`까지)만 순환, 아래 층·배경으로 나가지 않음. `취소` 또는 Esc로 닫고 연 버튼으로 초점이 돌아오는지 확인합니다. 이 단계의 `DELETE` 보류 건수는 0이어야 합니다.
+
+*⑦-2 (선택) 4xx 거부 — 창이 닫히는 현행 동작.* 새로 고친 페이지에서 사유를 입력하고 `상담 삭제` → 보류된 `DELETE`를 `Fetch.fulfillRequest`로 **409 오류**(계약의 오류 본문 `{ error: { code: "VERSION_CONFLICT", message, requestId } }`)로 응답합니다(서버 미전송, 성공 응답 아님). 기대: 현행 `remove()`의 4xx 처리대로 `requests.clear`·`selected = null` → **확인 창이 닫히고** 대기 줄 없이 ‘다른 변경이 먼저 반영됐습니다. 다시 조회하고 대상과 사유를 확인해 주세요.’ 표시, 목록은 다시 조회 전까지 새 삭제를 열 수 없음(`fresh = false`). 창이 닫히므로 이 회차에서는 처리 중·Tab 검사를 하지 않고, 닫힌 뒤 `document.activeElement`만 기록합니다.
+
+*⑦-3 처리 중 초점 → 네트워크 실패 → 결과 불명 대기(마지막에 실행 — 대기 상태가 남음).*
+1. 새로 고친 페이지에서 사유를 입력하고 `상담 삭제` → `DELETE`가 보류되어 처리 중(`busy`)이 됩니다. 기대: `취소`·`상담 삭제`가 비활성, 초점은 패널(`tabindex="-1"`), Tab·Shift+Tab을 여러 번 눌러도 `document.activeElement`가 패널에 머묾(매번 기록), Esc로 닫히지 않음.
+2. 보류한 요청을 `Fetch.failRequest(requestId, "ConnectionFailed")`로 실패시킵니다(웹은 `NETWORK_ERROR`). 기대(현행 `remove()`·`fail()`): `busy = false`, `requests.pending`에 **같은 요청(같은 idempotencyKey·version·reason)**이 남음, 오류 문장 ‘삭제 결과 확인 필요 · 같은 요청으로 다시 확인해 주세요.’, 사유 입력 비활성(입력 고정), `취소`·`상담 삭제` 비활성, `[같은 요청으로 결과 확인]`·`[닫고 나중에 확인]` 활성, Esc로 닫히지 않음. 초점은 창 안 첫 조작 요소(`같은 요청으로 결과 확인`)로 오고 Tab은 두 버튼 사이에서만 순환 — 이것은 **실패 복구 상태의 순환**이며 ⑦-1의 일반 순환과 따로 기록합니다.
+3. (재확인 요청) `[같은 요청으로 결과 확인]` → 두 번째 `DELETE`도 보류되는지, 본문이 첫 요청과 같은지 비교한 뒤 같은 방식으로 실패시킵니다. 기대: 2와 같은 대기 상태.
+4. 대기 확인: 아래 ‘⑦ 종료 절차’ 1단계로 이어집니다.
+
+*⑦ 종료 절차(⑦-1~⑦-3 공통, 이 순서로).* 브라우저 컨텍스트를 닫아 클라이언트 메모리가 정리되는 것을 서버 세션 폐기 성공으로 기록하지 않습니다.
+1. 열린 확인 창이 결과 불명 대기면 `[닫고 나중에 확인]`으로 닫고, 목록 위에 ‘삭제 결과 확인 필요 · {환자} {회차}회’와 `[같은 요청으로 결과 확인]`이 남는지(필터 비활성, 현행) 확인합니다. 이 대기 기록(`requests.pending`)은 지우지 않습니다.
+2. 아직 처리하지 않은 보류 요청이 있으면 `Fetch.failRequest`로 끝냅니다. 이미 `failRequest` 또는 ⑦-2의 409 `fulfillRequest`로 끝낸 요청 ID는 다시 처리하지 않습니다(요청 ID별 처리 기록으로 확인).
+3. 보류 중인 요청이 0건임을 확인합니다.
+4. `Fetch.disable`로 가로채기를 해제합니다. 해제 뒤에는 `[같은 요청으로 결과 확인]`을 누르지 않습니다.
+5. 검증 전용 브라우저 컨텍스트·프로필을 닫습니다. 메모리 저장소의 대기 기록은 이때 함께 사라집니다(클라이언트 정리일 뿐 서버 세션 폐기가 아님). 로그아웃은 이 종료 방법에 포함하지 않습니다.
+6. `requests.pending`을 직접 지우거나 성공 응답을 만들어 정리하지 않습니다.
+7. 별도 단계: 새 브라우저 컨텍스트에서 필요한 인증을 준비한 뒤, 읽기 전용으로 상담 기록 검색에서 대상의 삭제 여부(삭제 안 됨)·버전(변경 없음)과 감사 기록에 대상의 삭제 행위가 없음을 확인합니다.
+
+로그아웃 동작(이탈 확인·세션 정리) 검사가 필요하면 ⑦의 측정 구간과 분리한 별도 회차로 실행하고 ⑦ 결과와 섞어 기록하지 않습니다.
+
+- [ ] **Step 3: 문서 갱신** — 위 문서를 실제 구현 범위로 갱신(구현 제안·고객 미확정 표시 유지, T04B 확인 항목은 설계 11절 그대로).
+
+- [ ] **Step 4: Codex 검토 요청문 작성** — 변경 범위, 실행한 검사·미실행 검사, Review Focus 5항목, 권한·원본·확정 조건 불변 확인 요청을 한국어로 작성해 사용자에게 전달. 커밋·푸시는 사용자 요청 시.
+
+---
+
+## 실행 순서와 의존 관계
+
+```text
+Task 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 → 12 → 13 → 14 → 15 → 16 → 17 → 18 → 19 → 20 → 21 → 22 → 23
+         (1~7: 공통 기반·즉시 수정)  (8~10: 작업 공간 틀)  (11~15: 단계 화면)  (16~19: 작업함·QR·홈·목록)  (20: 환자)  (21~22: 관리자)
+```
+
+- Task 2·3·4는 단독으로도 배포 가치가 있는 안전·실수 방지 수정입니다.
+- Task 4는 공통 모달 층(`modalStack`)을 만들고 기존 `UiDialog`와 그 소비 테스트를 옮깁니다(R1·R7). Task 4가 끝날 때 웹 테스트 전체가 기대값 변경 없이 통과해야 Task 5로 넘어가며, Task 7·10·13·15·17·22는 이 층과 하네스(`appRoot`·`bodyGet`·`bodyFind`·`bodyButton`)를 그대로 씁니다.
+- Task 6의 그룹 부품 `id`·`clearable`(R5·R6)은 Task 12(방문)·Task 20(환자)이 소비합니다. Task 2의 `workSafetyBadge`(R4)는 Task 10의 정보 줄·요약 패널이 소비합니다.
+- 서버 변경은 Task 9·16·21뿐이며 SQL 추가는 Task 16(기존 원본 `supabase/functions/api/database.ts` 확장)뿐입니다. 감사 기록(Task 22)은 기존 계약만 씁니다. Task 5는 서버가 아니라 Node 웹 빌드 설정(`vite.node.config.ts`)에 공개 표시값 하나를 더합니다.
+- Task 17은 새 패키지가 필요해 Step 1의 라이선스 확인이 막히면 QR 대신 ‘주소 복사’ 버튼으로 축소하고 사용자 결정을 받습니다.

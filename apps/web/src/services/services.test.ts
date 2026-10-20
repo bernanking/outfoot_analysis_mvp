@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { readWebConfig, WebConfigError } from "./config";
+import { readWebConfig, readAuthConfig, WebConfigError } from "./config";
 import { z } from "zod";
 import { ApiError, onAuthFailure, requestData } from "./http";
 import { getMe } from "./me";
@@ -10,6 +10,12 @@ const config = { apiBaseUrl: "http://127.0.0.1:54321/functions/v1/api/v1" };
 const respond = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
 
 describe("web service boundary", () => {
+  it("uses only same-origin API in Node mode and refuses legacy Auth configuration", () => {
+    const env = { VITE_PLATFORM: "node" as const, VITE_API_BASE_URL: "https://old.example/api", VITE_SUPABASE_URL: "https://old.example", VITE_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_synthetic", VITE_AUTH_EMAIL_DOMAIN: "staff.test" };
+    expect(readWebConfig(env)).toEqual({ apiBaseUrl: "/api/v1" });
+    expect(() => readAuthConfig(env)).toThrow(/NODE_AUTH_NOT_CONNECTED/);
+  });
+
   it("reports a missing or invalid API base URL clearly", () => {
     expect(() => readWebConfig({})).toThrow(WebConfigError);
     expect(() => readWebConfig({ VITE_API_BASE_URL: "not a url" })).toThrow(/VITE_API_BASE_URL/);

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ApiRoute, RouteServices } from "../../app.ts";
 import { RouteError } from "../../errors.ts";
 import type { MediaService } from "./media.ts";
+import {mediaTransferMaxBodyBytes} from '@outfoot/contracts';
 function media(services: RouteServices): MediaService {
   const service = services.media;
   if (!service) throw new RouteError(500, "CONFIG_INVALID", { detail: "media:not_configured" });
@@ -31,4 +32,11 @@ export const mediaRoutes: readonly ApiRoute[] = [
   { name: "publicMedia.complete", method: "POST", path: "/public/questionnaire/media/complete", access: "questionnaire", handle: async ({ services, readJson, requestId }) => response(await media(services).publicComplete(await readJson(), requestId)) },
   { name: "publicMedia.remove", method: "POST", path: "/public/questionnaire/media/remove", access: "questionnaire", handle: async ({ services, readJson, requestId }) => response(await media(services).publicRemove(await readJson(), requestId)) },
   { name: "publicMedia.download", method: "POST", path: "/public/questionnaire/media/download", access: "questionnaire", handle: async ({ services, readJson }) => response(await media(services).publicDownload(await readJson())) },
+];
+/** Node-only bounded ingress. The legacy Supabase route table does not expose these paths. */
+export const mediaTransferRoutes: readonly ApiRoute[] = [
+ {name:'media.transfer',method:'POST',path:'/consultations/:consultationId/media/transfer',access:'staff',maxBodyBytes:mediaTransferMaxBodyBytes,
+  handle:async({services,principal,params,readJson,signal})=>{const s=media(services);if(!s.transfer)throw new RouteError(503,'CONFIG_INVALID');return response(await s.transfer(principal,id(params,'consultationId'),await readJson(),signal));}},
+ {name:'publicMedia.transfer',method:'POST',path:'/public/questionnaire/media/transfer',access:'questionnaire',maxBodyBytes:mediaTransferMaxBodyBytes,
+  handle:async({services,readJson,signal})=>{const s=media(services);if(!s.publicTransfer)throw new RouteError(503,'CONFIG_INVALID');return response(await s.publicTransfer(await readJson(),signal));}},
 ];

@@ -1,6 +1,7 @@
+import {createNodeStaffAuth} from './nodeAuth';
 import { AuthClient, isAuthRetryableFetchError, type SupportedStorage } from "@supabase/auth-js";
 import { loginIdSchema, loginIdToAuthEmail, normalizeLoginId } from "@outfoot/contracts";
-import { readAuthConfig, type AuthConfig } from "./config";
+import { isNodeWeb, WebConfigError, readAuthConfig, type AuthConfig } from "./config";
 
 // 직원 로그인 연동(Supabase Auth). 화면·스토어는 이 모듈의 StaffAuthService만 쓰고 SDK를 직접 쓰지 않습니다.
 // - Supabase SDK는 로그인·로그아웃·세션 복원·토큰 갱신에만 씁니다. 업무 데이터(Data API)·Storage 클라이언트는 만들지 않습니다(@supabase/auth-js만 사용).
@@ -15,6 +16,8 @@ export type SignInFailure = "INVALID_CREDENTIALS" | "ACCOUNT_DISABLED" | "RATE_L
 
 /** 하나의 로그인 세션. accessToken은 그 시점의 토큰이며 갱신되면 바뀝니다(같은 세션 여부는 sameSession으로 비교). */
 export interface SessionRef {
+  /** Cookie transport carries no JS-accessible authentication credential. */
+  transport?: "cookie";
   accessToken: string;
   authUserId: string;
   sessionId: string | null;
@@ -403,6 +406,10 @@ let current: StaffAuthService | null = null;
 
 /** 앱의 직원 인증 연동. 처음 쓸 때 공개 설정을 읽어 만들며, 설정이 없으면 WebConfigError를 던집니다. */
 export function staffAuth(): StaffAuthService {
+  if(isNodeWeb()) {
+    if(!current){if(!navigator.locks)throw new WebConfigError("NODE_BROWSER_LOCKS_REQUIRED");current=createNodeStaffAuth({storage:window.localStorage,channel:new BroadcastChannel('outfoot-node-auth')});}
+    return current;
+  }
   if (!current) current = createStaffAuth(readAuthConfig(), { storage: window.localStorage }).service;
   return current;
 }

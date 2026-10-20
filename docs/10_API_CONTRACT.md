@@ -1,17 +1,83 @@
 # API 계약 초안
 
+## M06C 복원 후 API 검증 · 2026-10-18
+
+공개 복원/수입 HTTP 경로와 새 업무 DTO는 추가하지 않는다. 복원 gate는 로컬 관리 도구 책임이며 기존 live/health/ready의 의미와 businessReady=false를 바꾸지 않는다. 복원된 기존 계정의 새 로그인·현재 권한·전화번호·파일·현재/이전 최종 DTO·삭제 이력·STALE 차단을 실제 Node API로 확인했다. 파일/키 누락을 정상 빈 자료로 바꾸지 않는다. [실제 검사와 기존 증거 구분](36_RESTORE_LOCAL.md).
+
+## M06A 생존 확인과 컨테이너 연결
+
+Node 전용 GET `/api/v1/live`는200 `{data:{alive:true,runtime:"node"}}`, no-store다. 의존성을 조회하지 않으며 컨테이너 내부 authority에서도 사용할 수 있다. 이 예외는 GET의 정확한 경로만 적용하며 `/me`, `/auth/*`, `/health`, `/ready`, 업무 쓰기의 고정 Origin/Host 검사에는 적용하지 않는다. 기존 오류 DTO/메서드/본문 제한은 유지한다. Docker healthcheck는 설정된 PORT의 live를 사용하고 `/ready`는503/businessReady=false 그대로다.
+
+S3 서버 설정의 선택적 `publicEndpoint`는 브라우저 서명용 HTTPS 주소다. 기존 미설정 시 endpoint 사용과 호스트 loopback 예외는 유지한다. 웹/API DTO로 endpoint/key를 받지 않고 서명 뒤 주소를 바꾸지 않는다. Node 업로드/권한/READY/불변 참조 계약은 M04B 그대로다. [TLS/권한/검증](34_DOCKER_LOCAL.md).
+
+## M05 Node 작업 실행 연결 · 2026-10-17
+
+기존 발도장/AI 생성·조회·수동 재시도 DTO와 상태 코드는 유지하며 API 요청이 끝난 뒤 별도 Worker가 처리한다. Node API의 `FOOTPRINT_MOCK_ENABLED`/`AI_MOCK_ENABLED`는 기본false, 명시 설정과 서버 합성 승인만으로 mock을 허용한다. 실제 공급자 없음의 NOT_CONFIGURED와 저장된 mock의 CONFIG_BLOCKED를 구분한다. production mock은 거부한다.
+
+새 실행 HTTP endpoint는 없다. 기존 `/internal/*-jobs/run`은 Node에서 직원·익명 모두 거부한다. Worker 시작만으로 `/ready`가 정상/전체 업무 준비가 되지 않으며 별도 프로세스 상태를 집계하지 않는다. 입력·결과의 MOCK·UNREVIEWED_DRAFT·CURRENT/STALE·UNKNOWN과 원본 재시도 이력을 유지한다. [실행·검증](33_NODE_WORKER_LOCAL.md).
+
+## M04B Node 파일 전송 계약 · 2026-10-17
+
+Node 전용 POST `/consultations/:id/media/transfer`는 `{mediaId,base64}`, POST `/public/questionnaire/media/transfer`는 `{token,mediaId,base64}`를 strict 계약으로 받는다(`/api/v1` 기준). 예약 응답 `transport?: NODE_JSON`은 Node일 때 명시한다. URL은 기존 응답 호환용이며 Node 웹은 자체 경로로만 전송한다. 원래 Supabase route table에는 전송 경로를 추가하지 않았다.
+
+14MiB wire/10MiB 실제 디코딩/20초/동시2건 제한과 기존 쿠키·Origin/공개 body 토큰 경계를 적용한다. 전송 응답은 PENDING 파일이며 기존 complete API가 검증·READY를 확정한다. 크기/형식/체크섬 오류는400, 닫힌 예약/상태는 기존 오류 의미, 저장소/DB 장애는 오류로 반환하고 빈 파일·미저장으로 단정하지 않는다. 조회·동일 키 재확인도 현재 권한을 검사한다. 최종 signed GET은60초 이내다. [불변 참조·오류/복구·health 의미](32_NODE_MEDIA_LOCAL.md).
+
+## M04A S3 포트 검사 · production API 변경 없음
+
+S3 어댑터의 서버 전용 반환 타입은 기존 url/expiresAt 외 `method:PUT`, `headers:{if-none-match:*}`를 포함한다. 조건부 헤더가 실제 서명 대상이며 브라우저가 그대로 보내야 한다. **공용 media 응답·웹 업로드는 아직 변경하지 않았으므로 기존 경로에 바로 주입하지 않는다.** M04B에서 필요한 최소 DTO/전송 확장을 검증한다. URL2시간과 예약30분은 다른 의미다. MIME/checksum/10MiB는 완료 시 실제 바이트 검사이며 서명 PUT의 사전 크기 제한은 미충족이다. final 읽기는1~60초, 권한 판단은 향후 업무 API 책임이다. 현재 production 파일 경로·분석 참조 계약은 그대로다. [포트·오류·M04B 설계](31_S3_STORAGE_LOCAL.md).
+
+## M03D 과거 감사 DTO · 2026-10-17
+
+기존 관리자 audit/search에 AUTH_ARCHIVE source와 strict archive provenance DTO를 추가한다. cursor는 발생시각/내부 ID/source, 직접 원문 metadata/targetAuthId는 반환하지 않는다. 과거 coverage는 당시 사건 범위이고 native authenticationCoverage와 구분한다. 최근 로그인은 NODE_LOGIN_AUDIT만 유지한다. 공개 수입 API는 없다. [계약·HTTP 검증](30_AUTH_ARCHIVE_LOCAL.md).
+
+## M03C Node 관리자 변경·조회 계약
+
+기존 `/api/v1/admin/users` 및 사용자별 변경/`password-reset`/`provisioning` 경로를 재사용한다. Node 변경 요청에는 UUID `Idempotency-Key`가 필수다. 같은 기관·행위자·키/정규화 내용은 완료 결과 재전송, 다른 내용은409 REQUEST_KEY_REUSED이며 현재 관리자 권한을 다시 확인한다. 최초 credential 응답은 기존 문자열, 완료 replay는 `temporaryPassword:null, credentialDelivery:"NOT_REDELIVERABLE"`이다. UPDATE replay는 `replayed:true`로 현재 상태 재조회를 요구한다. 원래 Supabase는 키를 필수화하지 않는다.
+
+`/admin/records/audit/search`와 `/admin/recent-logins`의 새 출처는 NODE_BETTER_AUTH/NODE_LOGIN_AUDIT다. audit cursor에 source를 포함해 시각/UUID 충돌을 구분한다. PASSWORD_FAILURES/UNVERIFIED는 D31 제한 범위이고 실패0건·상시 전달 보장이 아니다. 이벤트별 허용 DTO·현재 관리자 검사·발생 당시 기관을 유지한다. [세부 오류/재전송·검증](29_NODE_ACCOUNTS_LOCAL.md). 아래 M03B의 관리 미연결 설명은 당시 기록이다.
+
+## M03B 같은 출처 인증 계약 · D33
+
+Node 정식 경로는 `/api/v1/auth/login` POST, `/api/v1/auth/session` GET, `/api/v1/auth/logout` POST다. login strict DTO는 P24 loginId/password, 응답은 `{data:{ok:true}}`와 HttpOnly cookie다. session은 null 또는 authUserId/sessionId/expiresAt/lastLoginAt/authenticationCoverage만 반환한다. 토큰·내부 인증 이메일·해시는 반환하지 않는다. logout의 선택 sessionId는 다른 새 세션을 지우지 않는 비교값이다. `/me`는 기존 DTO와 현재 업무 권한을 유지한다.
+
+비밀번호·사용 불가/매핑 거부는 일반401, Auth/DB/필수 감사 장애는503이며 실패0건/익명 정상으로 바꾸지 않는다. 현재 인증 후 업무 상태 부족은 기존403이다. 미연결 Auth 설정은503, 비허용 Auth 경로404/메서드405, 잘못된 JSON·strict 필드400(4KiB), admission 제한429, 출처 거부403이다. 응답은 no-store이고 안전한 code/requestId만 오류에 남긴다. 실제 쿠키+서버 DB 확인 뒤 `x-outfoot-session` 비교만 허용하며 해당 헤더는 인증 수단이 아니다. 기존 Bearer 토큰을 Node에서 대체 인증으로 받지 않는다.
+
+health의 Auth CONFIGURED는 실제 연결 검사 결과이며 Storage/Worker 또는 전체 업무 준비를 뜻하지 않는다. 기존 `/api/auth` 후보 경로는 채택하지 않았다. 관리자 계정관리·전체 audit/logins 조회는 M03 후속이며 0건으로 대체하지 않는다. [설정·Origin·CSRF·쿠키·검증](28_NODE_AUTH_LOCAL.md).
+
+## D32 호출 경계 전환 · M01 HTTP 기반 / M02A 독립 DB
+
+현행 기준 주소/직원 Bearer 인증/공개 링크·내부 실행 계약은 아래 기록대로 유지 중입니다. 목표는 Node 웹 서비스의 같은 출처 `/api/v1` 업무 API와 별도 인증 경로(`/api/auth` 후보)입니다. Zod 업무 DTO·오류/요청 ID·버전/idempotency·권한·입력 최신성 규칙은 보존합니다. 라우트별 migration 전후 계약 비교가 필요하며 URL만 바꿔 인증 전환을 완료하지 않습니다.
+
+M03의 DB 세션 쿠키 후보는 CSRF·Origin·안전한 쿠키/프록시 검사와 매 요청의 현재 업무 사용자 확인을 요구합니다. 공개 질문지 토큰은 기존처럼 본문/fragment 경계를 유지하고 직원 인증 쿠키로 대체하지 않습니다. 관리자 Auth 기능은 업무 권한을 거친 서버 호출로 제한합니다. 과거 `source=AUTH_HOOK`는 보존하고 새 인증 사건은 실제 수집 출처로 버전된 허용 DTO를 정의합니다. D31 제한 범위·미확인 상태를 전체 성공/실패 수집 완료로 바꾸지 않습니다.
+
+M05 이후 작업 실행은 비공개 Worker에서 호출하고 기존 HMAC/nonce 내부 경로를 무인증 Node URL로 옮기지 않습니다. M01의 health는 미연결 설정을 표시하며 생존과 준비 상태를 구분합니다. 정적 SPA fallback은 `/api/*` 오류를 가리지 않아야 합니다. [전환 영향](24_RAILWAY_TRANSITION.md#현재-구현과-전환-영향)·[인증 게이트](24_RAILWAY_TRANSITION.md#인증-후보와-선택-전-검증).
+
+## M01 Node 실행 상태 (업무 미연결)
+
+별도 loopback 기준 주소 `http://127.0.0.1:5181/api/v1`입니다. 공유 `ApiRuntime`은 `supabase-edge | node | test`이고 기존 health 필드/오류 DTO는 유지합니다. 유효한 기본 설정에서 `GET /health`의 `data.runtime=node`, `auth/database/storage=NOT_CONNECTED`입니다. `ok:true`와 AI 모드 값은 응답/설정의 의미이며 실제 연결·업무 준비·공급자 성공이 아닙니다.
+
+설정 누락/형식 오류는 기존 CORS 검사 순서에 따라 500 CONFIG_INVALID입니다. 직원 경로/공개 질문지·파일 등은 서비스 미연결로 거부하고, `POST /internal/{ai-jobs,footprint-jobs}/run`은 인증 처리기를 주입하지 않아 403 FORBIDDEN입니다. Node는 기존 Supabase로 proxy/fallback하지 않습니다. 404/405/Allow·본문 제한·서버 생성 requestId·no-store를 보존합니다. HTTP 변환/파싱 오류도 400 VALIDATION_ERROR 또는 500 INTERNAL_ERROR DTO이며 입력·예외 원문을 내보내지 않습니다. 본문 검사 전 미연결 거부가 우선인 기존 업무 경로를 테스트 편의로 열지 않습니다. [P71/실제 HTTP 검증](24_RAILWAY_TRANSITION.md#m01-node-진입점-구현검증--2026-10-16).
+
+M02A는 SQL 기반만 추가했으며 위 Node health/미연결 거부 동작은 바꾸지 않았습니다. 새 DB의 admin_records audit/logins는 M03 전까지 SQLSTATE0A000 AUTH_NOT_CONNECTED이며 HTTP에 연결하지 않았습니다. 이후 M02B는 DB 연결 확인과 인증/업무 readiness를 분리했으며 기존 오류 DTO를 유지합니다. [DB 경계](25_POSTGRES_LOCAL.md).
+
+## M02B Node 관측/준비 상태
+
+`GET /api/v1/health`는 기본 설정 유효 시200 liveness이며 선택적 `data.runtimeChecks`를 추가합니다. database는 `{state,checkedAt}`으로 실제 identity/역할/schema·권한 probe를 보고하고 미설정/무효/연결/장애/timeout/권한/schema/대상 불일치를 구분합니다. auth/storage는 NOT_CONNECTED, businessReady=false입니다. 기존 integrations=CONFIGURED는 설정 존재 의미로 실제 연결 성공과 구분합니다. 기본 설정 오류는 기존500 CONFIG_INVALID입니다.
+
+Node 전용 `GET /api/v1/ready`는 `{data:runtimeChecks}`, 현재503/no-store입니다. 기존 Supabase/test health의 필수 필드는 바꾸지 않았습니다. 직원 인증 미구성500·내부 실행403·공개/파일 미주입을 유지하며 테스트 principal은 production에 없습니다. 정적 fallback은 API404/405/오류를 덮지 않습니다. 자세한 상태값/제한은 [실행 계약](26_NODE_POSTGRES_LOCAL.md#상태-계약과-production-차단)을 따릅니다.
+
 ## T16 현재 연결 · 2026-10-16
 
 T16 POST /admin/records/consultations/search, /admin/records/audit/search, /admin/records/consultations/:id/history, GET /admin/recent-logins와 DELETE /consultations/:id를 연결했습니다. 삭제 본문은 version/idempotencyKey/reason, 조회는 허용 DTO와 시각+UUID cursor입니다. 같은 키 최초 응답 재생에도 현재 ADMIN 권한을 확인하고 다른 요청409 REQUEST_KEY_REUSED, 이미 삭제된 다른 키409 INVALID_STATE입니다. history itemId/visitVersion은 지정 상담 소속과 현재 관리자 권한 아래 정확한 개정을 반환합니다.
 
-D31 감사 응답의 `authenticationCoverage=PASSWORD_FAILURES`는 제한된 비밀번호 실패 조회 범위입니다. `passwordFailureCollection={runtimeStatus:UNVERIFIED,lastCollectedAt:null|ISO시각}`를 필수로 동반합니다. 현재 훅 활성/건강 상태를 주장하지 않으며 SUCCESS_ONLY 응답에는 이 필드가 없습니다. LOGIN_FAILED는 source=AUTH_HOOK/result=FAILED/actorType=UNVERIFIED, actorId/actorName/consultationId=null, entityType=APP_USER·entityId=대상 업무 사용자입니다. 허용 요약은 고정 reason=PASSWORD_MISMATCH와 collectedAt뿐입니다. 수집 RPC는 업무 API로 공개하지 않으며 최근 로그인은 기존 Auth login 성공 근거만 사용합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. 다음 작업은 대기하며 아래 과거 단계 기록은 당시 근거로 보존합니다.
+D31 감사 응답의 `authenticationCoverage=PASSWORD_FAILURES`는 제한된 비밀번호 실패 조회 범위입니다. `passwordFailureCollection={runtimeStatus:UNVERIFIED,lastCollectedAt:null|ISO시각}`를 필수로 동반합니다. 현재 훅 활성/건강 상태를 주장하지 않으며 SUCCESS_ONLY 응답에는 이 필드가 없습니다. LOGIN_FAILED는 source=AUTH_HOOK/result=FAILED/actorType=UNVERIFIED, actorId/actorName/consultationId=null, entityType=APP_USER·entityId=대상 업무 사용자입니다. 허용 요약은 고정 reason=PASSWORD_MISMATCH와 collectedAt뿐입니다. 수집 RPC는 업무 API로 공개하지 않으며 최근 로그인은 기존 Auth login 성공 근거만 사용합니다. 상태는 **DONE(로컬 구현·검증, D31 범위)**이며 [구현·API·검증·제한](23_ADMIN_RECORDS_LOCAL.md#d31-결정-후-종료-검증--2026-10-16)을 따릅니다. T16 종료 당시 다음 작업을 대기했으며, 현재 전환 M02 완료 뒤 M03은 대기합니다. 아래 과거 단계 기록은 당시 근거로 보존합니다.
 
 
 T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consultations/:id/final-report-draft`, `POST /consultations/:id/final-reports`, `GET /consultations/:id/print-view`, `GET /consultations/:id/print-view/:revisionId`를 연결했습니다. 요청에 idempotencyKey·version·draftVersion·baseRevisionId, 확정에 reviewed=true가 필요하며 확정 본문에 편집 내용을 주입할 수 없습니다. 동일 요청 재전송은 기존 응답, 내용 재사용/CAS 충돌은409, 권한은 현재 DB로 재검사합니다. 클라이언트 hash/dataOrigin/확정자/시각을 신뢰하지 않습니다. 인쇄는 고객 전용 strict DTO입니다. [계약·상태·권한 상세](22_FINAL_REPORTS_LOCAL.md).
 
 업무 API는 Supabase Edge Function `api` 하나가 처리하며(D25·P18) 기준 주소는 `<SUPABASE_URL>/functions/v1/api/v1`입니다(웹 설정 `VITE_API_BASE_URL`). 아래 경로는 이 기준 주소 뒤에 붙습니다. JSON 응답은 `{ data, meta }`, 오류는 `{ error: { code, message, fieldErrors?, requestId } }` 형태이며 공용 Zod 계약(`packages/contracts`)으로 서버·웹이 함께 검증합니다. 목록은 cursor 또는 page 기반 중 하나로 초기 구현에서 통일합니다(T05에서 커서 방식으로 정함, P32).
 
-현재 구현은 `GET /health`(공개), `GET /me`·관리자·환자·상담·원답/방문(T03~T08, 직원), 공개 질문지 open/submit(T07, 링크 토큰), T09 직원 파일·공개 질문지 파일 경로와 T10A 발도장 및 T13 AI 작업 생성/조회·내부 실행 경로입니다(아래 각 절). 상태 확인의 인증·DB·Storage `CONFIGURED`는 필요한 설정이 주입됐다는 뜻이며 실연결 점검은 아닙니다. Storage는 로그 보호 설정까지 확인돼야 CONFIGURED이고 그렇지 않으면 NOT_CONNECTED, AI는 mock/disabled입니다. AI·보완·최종확정 등 미구현 경로는 계획입니다.
+현재 구현은 `GET /health`(공개), `GET /me`·관리자·환자·상담·원답/방문(T03~T08, 직원), 공개 질문지 open/submit(T07, 링크 토큰), T09 직원 파일·공개 질문지 파일 경로와 T10A 발도장 및 T13 AI 작업 생성/조회·내부 실행 경로입니다(아래 각 절). 상태 확인의 인증·DB·Storage `CONFIGURED`는 필요한 설정이 주입됐다는 뜻이며 실연결 점검은 아닙니다. Storage는 로그 보호 설정까지 확인돼야 CONFIGURED이고 그렇지 않으면 NOT_CONNECTED, AI는 mock/disabled입니다. T13 AI mock·T15 최종확정·T16 관리자 경로도 위 구현 기록대로 연결돼 있습니다. 실제 AI·시술자 보완 편집 등 미구현 범위는 작업표를 따릅니다.
 
 ### GET /me (T03 1단계 구현)
 

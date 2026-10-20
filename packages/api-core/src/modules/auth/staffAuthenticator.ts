@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { accountStatusSchema, loginIdSchema, meResponseSchema, staffRoleSchema, type MeResponse } from "@outfoot/contracts";
-import type { AccessTokenVerifier, StaffAuthenticator, StaffDirectory, StaffPrincipal } from "../../ports.ts";
+import type { AccessTokenVerifier, StaffAuthenticator, StaffDirectory, StaffPrincipal, StaffRecord, StaffAuthResult } from "../../ports.ts";
 import { readBearerToken } from "./accessToken.ts";
 
 // 직원 인증의 업무 규칙(T03). 토큰 검증 결과의 인증 사용자 ID로 업무 사용자를 찾고,
@@ -41,27 +41,7 @@ export function createStaffAuthenticator(deps: { verifier: AccessTokenVerifier; 
       const verified = await deps.verifier.verify(token);
       if (!verified.ok) return { ok: false, code: "AUTH_INVALID", reason: "INVALID_TOKEN", detail: verified.detail };
 
-      const found = await deps.directory.findByAuthUserId(verified.authUserId);
-      if (found === null) return { ok: false, code: "AUTH_INVALID", reason: "UNMAPPED" };
-      const parsed = staffRecordSchema.safeParse(found);
-      if (!parsed.success || parsed.data.authUserId.toLowerCase() !== verified.authUserId) throw new StaffRecordInvalid();
-      const record = parsed.data;
-
-      if (record.status === "PENDING") return { ok: false, code: "ACCOUNT_DISABLED", reason: "USER_PENDING" };
-      if (record.status !== "ACTIVE") return { ok: false, code: "ACCOUNT_DISABLED", reason: "USER_INACTIVE" };
-      if (record.organizationStatus !== "ACTIVE") return { ok: false, code: "ACCOUNT_DISABLED", reason: "ORGANIZATION_INACTIVE" };
-
-      const principal: StaffPrincipal = {
-        authUserId: verified.authUserId,
-        appUserId: record.appUserId,
-        organizationId: record.organizationId,
-        organizationName: record.organizationName,
-        role: record.role,
-        loginId: record.loginId,
-        displayName: record.displayName,
-        passwordChangeRequired: record.passwordChangeRequired,
-      };
-      return { ok: true, principal };
+      return authenticateStaffRecord(await deps.directory.findByAuthUserId(verified.authUserId),verified.authUserId);
     },
   };
 }
@@ -79,4 +59,28 @@ export function toMeResponse(principal: StaffPrincipal): MeResponse {
     },
     organization: { id: principal.organizationId, name: principal.organizationName },
   });
+}
+
+/** Shared current-business checks, after a runtime has verified a token or cookie session. */
+export function authenticateStaffRecord(found:StaffRecord|null,authUserId:string):StaffAuthResult {
+      if (found === null) return { ok: false, code: "AUTH_INVALID", reason: "UNMAPPED" };
+      const parsed = staffRecordSchema.safeParse(found);
+      if (!parsed.success || parsed.data.authUserId.toLowerCase() !== authUserId) throw new StaffRecordInvalid();
+      const record = parsed.data;
+
+      if (record.status === "PENDING") return { ok: false, code: "ACCOUNT_DISABLED", reason: "USER_PENDING" };
+      if (record.status !== "ACTIVE") return { ok: false, code: "ACCOUNT_DISABLED", reason: "USER_INACTIVE" };
+      if (record.organizationStatus !== "ACTIVE") return { ok: false, code: "ACCOUNT_DISABLED", reason: "ORGANIZATION_INACTIVE" };
+
+      const principal: StaffPrincipal = {
+        authUserId: authUserId,
+        appUserId: record.appUserId,
+        organizationId: record.organizationId,
+        organizationName: record.organizationName,
+        role: record.role,
+        loginId: record.loginId,
+        displayName: record.displayName,
+        passwordChangeRequired: record.passwordChangeRequired,
+      };
+      return { ok: true, principal };
 }

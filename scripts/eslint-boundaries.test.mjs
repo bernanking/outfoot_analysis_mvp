@@ -31,6 +31,52 @@ const webToCore = "../../../../packages/api-core/src/app";
 const webToFunction = "../../../../supabase/functions/api/index.ts";
 
 describe("platform boundary lint rules", () => {
+  it("keeps container bootstrap and fixture tools out of production",async()=>{
+    for(const f of [core,contracts,page,service,"apps/api/src/probe.ts","apps/worker/src/probe.ts","packages/server-adapters/src/auth/probe.ts"])
+      await assertBlocked(f,'export * from "../../../tools/container-local/target.ts";');
+  });
+  it("keeps storage SDK and local storage tools out of core and web", async () => {
+    for (const file of [core, contracts, page, service]) for (const path of ["@aws-sdk/client-s3", "@smithy/core", "@outfoot/storage-local", "../../../tools/storage-local/src/target.ts"]) await assertBlocked(file, `export * from "${path}";`);
+    await assertAllowed("packages/server-adapters/src/storage/probe.ts", 'export * from "@aws-sdk/client-s3";');
+  });
+
+  it("keeps local S3 harness out of production server entrypoints", async () => {
+    for (const file of ["apps/api/src/probe.ts", "packages/server-adapters/src/auth/probe.ts", "supabase/functions/api/probe.ts"]) {
+      await assertBlocked(file, 'export * from "@outfoot/storage-local";');
+      await assertBlocked(file, 'export const run = () => import("../../../tools/storage-local/src/target.ts");');
+    }
+  });
+  it("keeps the isolated experiment out and permits only the formal auth adapter", async () => {
+    for (const file of [core, contracts, page, service, "apps/api/src/probe.ts", "packages/server-adapters/src/probe.ts", "supabase/functions/api/probe.ts"]) {
+      for (const path of ["@outfoot/auth-poc", "../../../tools/auth-poc/src/experiment.ts", "better-auth", "better-auth/vue", "@better-auth/kysely-adapter", "pg", "bcryptjs"]) {
+        await assertBlocked(file, `export * from "${path}";`);
+        await assertBlocked(file, `export const load = () => import("${path}");`);
+      }
+    }
+    for (const path of ["better-auth", "@better-auth/kysely-adapter", "pg"]) await assertAllowed("packages/server-adapters/src/auth/probe.ts", `export * from "${path}";`);
+    for (const path of ["@outfoot/auth-poc", "../../../../tools/auth-poc/src/experiment.ts", "bcryptjs"]) await assertBlocked("packages/server-adapters/src/auth/probe.ts", `export * from "${path}";`);
+    await assertAllowed("tools/auth-poc/src/probe.ts", 'export * from "better-auth";');
+    await assertAllowed("tools/auth-poc/ui/probe.ts", 'export * from "better-auth/vue";');
+  });
+  it("blocks server adapters and SQL drivers in shared and web imports", async () => {
+    for (const file of [core, contracts, page, service]) for (const path of ["@outfoot/server-adapters", "../../../../packages/server-adapters/src/index.ts", "../../../server-adapters/src/index.ts", "postgres"]) {
+      await assertBlocked(file, `export * from "${path}";`);
+      await assertBlocked(file, `export const load = () => import("${path}");`);
+    }
+    await assertAllowed("packages/server-adapters/src/probe.ts", 'import postgres from "postgres"; export const make = postgres;');
+  });
+  it("keeps Node entrypoints and HTTP adapters out of shared and web code", async () => {
+    for (const file of [core, contracts, page, service]) {
+      for (const specifier of ["@outfoot/api", "../../../apps/api/src/server.ts", "../../../api/src/server.ts", "../../../api/dist/index.js", "@hono/node-server"]) {
+        await assertBlocked(file, `import * as entry from "${specifier}"; export const a = entry;`);
+        await assertBlocked(file, `export * from "${specifier}";`);
+        await assertBlocked(file, `export const a = () => import("${specifier}");`);
+        await assertBlocked(file, `export const a = () => import(\`${specifier}\`);`);
+      }
+    }
+    await assertAllowed("apps/api/src/probe.ts", 'import { createApiHandler } from "@outfoot/api-core"; import { createServer } from "node:http"; export const a = [createApiHandler, createServer, process.env.PORT];');
+  });
+
   it("blocks platform dependencies in the runtime-neutral core", async () => {
     for (const code of [
       'import { readFileSync } from "fs"; export const a = readFileSync;',

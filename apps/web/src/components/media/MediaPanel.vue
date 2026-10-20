@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue";
 import { mediaAssetSchema, mediaLimits, mediaSlotSchema, type MediaAsset, type MediaLaterality, type MediaListResponse, type MediaQuality, type MediaSlotRequest, type MediaType, type MediaUploadRequest } from "@outfoot/contracts";
-import { assessMedia, completeMediaUpload, fetchMediaBlob, listMedia, prepareMediaUpload, putMediaFile, removeMedia, requestMediaUpload, saveMediaSlot, type MediaAccess } from "../../services/media";
+import { assessMedia, completeMediaUpload, fetchMediaBlob, listMedia, prepareMediaUpload, putMediaFile, transferMediaFile, removeMedia, requestMediaUpload, saveMediaSlot, type MediaAccess } from "../../services/media";
 import { ApiError } from "../../services/http";
 import { useSessionStore } from "../../stores/session";
 import { useUnsavedGuard } from "../../composables/useUnsavedGuard";
@@ -16,6 +16,8 @@ const session = useSessionStore();
 const data = ref<MediaListResponse | null>(null);
 const loading = ref(false);
 const busy = ref(false);
+let transferAbort: AbortController | undefined;
+let viewAbort: AbortController | undefined;
 const loadError = ref("");
 const message = ref("");
 const uncertain = ref(false);
@@ -27,7 +29,7 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const excludedIds = ref<string[]>([]);
 const assessments = reactive<Record<string, { version: number; quality: MediaQuality; reason: string }>>({});
 const slots = reactive<Record<string, { version: number; state: "NOT_PROVIDED" | "CAPTURE_UNAVAILABLE"; reason: string }>>({});
-type UploadJob = { kind: "upload"; file: File; body: MediaUploadRequest; stage: "reserve" | "put" | "complete"; asset?: MediaAsset; url?: string };
+type UploadJob = { kind: "upload"; file: File; body: MediaUploadRequest; stage: "reserve" | "put" | "complete"; asset?: MediaAsset; url?: string; transport?: "NODE_JSON" };
 type ChangeJob = { kind: "change"; run: () => Promise<unknown>; label: string };
 const pending = shallowRef<UploadJob | ChangeJob | null>(null);
 const viewer = ref<{ url: string; asset: MediaAsset; zoom: number; rotation: number } | null>(null);
@@ -57,6 +59,8 @@ const ownerCurrent = (owner: number) => !disposed && owner === epoch && (isPubli
 async function mayApply(owner: number): Promise<boolean> { return ownerCurrent(owner) && (isPublic.value || await guard.settleLeave()) && ownerCurrent(owner); }
 function closeViewer(): void { if (viewer.value) URL.revokeObjectURL(viewer.value.url); viewer.value = null; }
 function clearPrivate(): void {
+  transferAbort?.abort(); transferAbort=undefined;
+  viewAbort?.abort(); viewAbort=undefined;
   epoch++; closeViewer(); data.value = null; chosenFile.value = null; pending.value = null; uncertain.value = false;
   busy.value = false; loading.value = false; viewing.value = false; listNeedsConfirmation.value = false; message.value = ""; loadError.value = ""; excludedIds.value = [];
   for (const key of Object.keys(assessments)) delete assessments[key];
@@ -143,13 +147,15 @@ async function execute(reupload = false): Promise<void> {
         if (reserved.asset.status === "READY") job.stage = "complete";
         else {
           if (!reserved.uploadUrl) throw new ApiError(0, "INVALID_RESPONSE");
-          job.url = reserved.uploadUrl; job.stage = "put";
+          job.url = reserved.uploadUrl; job.transport = reserved.transport; job.stage = "put";
         }
       }
       if (job.stage === "put") {
         // 전송 응답이 유실돼도 완료 확인부터 재시도합니다. 원본 재전송은 별도 버튼으로 명시합니다.
         job.stage = "complete";
-        await putMediaFile(job.url!, job.file);
+        transferAbort = new AbortController();
+        if(job.transport === "NODE_JSON") await transferMediaFile(access,job.asset!.id,job.file,transferAbort.signal);
+        else await putMediaFile(job.url!, job.file,transferAbort.signal);
         if (!await mayApply(owner)) return;
       }
       result = await completeMediaUpload(access, job.asset!.id);
@@ -190,7 +196,8 @@ async function view(asset: MediaAsset, download = false): Promise<void> {
   if (viewing.value) return;
   const owner = epoch; const access = { ...props.access }; viewing.value = true;
   try {
-    const blob = await fetchMediaBlob(access, asset.id);
+    viewAbort=new AbortController();
+    const blob = await fetchMediaBlob(access, asset.id, viewAbort.signal);
     if (!ownerCurrent(owner)) return;
     const url = URL.createObjectURL(blob);
     if (download) {

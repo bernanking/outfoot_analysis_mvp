@@ -7,6 +7,7 @@ import "vue-router";
 // (유출 방지는 VITE_ 이름 규칙과 scripts/check-web-bundle.mjs 검사).
 declare global {
   interface ImportMetaEnv {
+    readonly VITE_PLATFORM?: "supabase" | "node";
     readonly VITE_APP_NAME?: string;
     readonly VITE_API_BASE_URL?: string;
     /** Supabase 프로젝트 주소(로그인·세션 갱신에만 사용). */

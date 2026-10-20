@@ -12,6 +12,19 @@ import {
 } from "./index";
 
 describe("shared contracts", () => {
+  it("rejects contradictory runtime readiness instead of stripping the new checks", () => {
+    const health = { ok: true, service: "outfoot-api", runtime: "node", integrations: { database: "CONFIGURED", auth: "NOT_CONNECTED", storage: "NOT_CONNECTED", ai: "disabled" },
+      runtimeChecks: { database: { state: "CONNECTED", checkedAt: "2026-10-16T00:00:00.000Z" }, auth: "NOT_CONNECTED", storage: "NOT_CONNECTED", businessReady: false } };
+    expect(healthResponseSchema.parse(health)).toEqual(health);
+    expect(healthResponseSchema.safeParse({ ...health, runtimeChecks: { ...health.runtimeChecks, businessReady: true } }).success).toBe(false);
+    expect(healthResponseSchema.safeParse({ ...health, runtimeChecks: { ...health.runtimeChecks, database: { state: "CONNECTED", checkedAt: null } } }).success).toBe(false);
+  });
+  it.each(["node", "supabase-edge", "test"])("accepts %s health without implying business connectivity", (runtime) => {
+    const health = { ok: true, service: "outfoot-api", runtime, integrations: { database: "NOT_CONNECTED", auth: "NOT_CONNECTED", storage: "NOT_CONNECTED", ai: "disabled" } };
+    expect(healthResponseSchema.safeParse(health).success).toBe(true);
+    expect(healthResponseSchema.safeParse({ ...health, runtime: "unknown" }).success).toBe(false);
+  });
+
   it("does not model BOTH as a third concern type", () => {
     expect(concernTypeSchema.safeParse("BOTH").success).toBe(false);
   });

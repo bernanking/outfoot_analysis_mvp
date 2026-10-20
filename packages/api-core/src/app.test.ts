@@ -45,6 +45,17 @@ describe("server config", () => {
 });
 
 describe("api handler", () => {
+  it("reports a DB observation separately from configuration and business readiness", async () => {
+    const checkHealth = async () => ({ database: { state: "CONNECTED" as const, checkedAt: "2026-10-16T00:00:00.000Z" }, auth: "NOT_CONNECTED" as const, storage: "NOT_CONNECTED" as const, businessReady: false });
+    const { handler } = setup(validEnv, { checkHealth });
+    const response = await handler(new Request("http://localhost/api/v1/health"));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.data.runtimeChecks).toEqual(await checkHealth());
+    expect(body.data.integrations.database).toBe("CONFIGURED");
+    expect(body.data.integrations.auth).toBe("NOT_CONNECTED");
+    expect((await handler(new Request("http://localhost/api/v1/me"))).status).toBe(500);
+  });
   it("permits the requested method for every registered route in CORS preflights, including PUT slots", async () => {
     const { handler } = setup();
     expect(apiRoutes.some(route => route.name === "media.slot" && route.method === "PUT")).toBe(true);

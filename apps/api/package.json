@@ -1,0 +1,27 @@
+{
+  "name": "@outfoot/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && vitest run --config vitest.config.ts",
+    "prebuild": "node ../../scripts/patch-postgres.mjs --check",
+    "prestart": "node ../../scripts/patch-postgres.mjs --check"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.5",
+    "@outfoot/api-core": "*",
+    "@outfoot/contracts": "*",
+    "@outfoot/server-adapters": "*"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.6",
+    "vite": "^8.3.0"
+  }
+}
