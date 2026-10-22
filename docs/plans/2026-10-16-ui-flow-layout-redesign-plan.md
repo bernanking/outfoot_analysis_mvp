@@ -20,8 +20,11 @@
 - 조작 영역 44px 이상(환자 질문지 48px), `:focus-visible` 3px 청록 유지, 대표 버튼은 화면·패널마다 1개.
 - 모달(기존 `UiDialog`·`UiConfirmDialog`·`UiSidePanel`)은 모두 `#app` 밖의 공통 모달 층(`#modal-root`)에만 렌더하고, 맨 위 모달만 키보드·포인터로 조작합니다(Task 4·7, 최종 검토 R1). 표시 순서(z-index)·inert·키 처리·테스트의 최상위 판단은 DOM 순서가 아니라 모달 순서 하나를 기준으로 합니다(재검토 N1).
 - 반응형 경계: `>=1280px` 3열 작업 공간 / `1024~1279px` 가로 단계 막대 + 요약 패널 / `768~1023px` 같은 구조·표 압축 / `<=767px` 한 열·단계 선택 메뉴·카드 목록. 경계는 `(width >= Npx)` 범위 문법으로 한 경계만 사용.
+- 기기별 대상(2026-10-20 사용자 결정, 설계 2·5·8절): 위 네 구간을 모두 맞추는 것은 **시술자 화면**입니다. 태블릿은 `768~1023px` 구간이며 **세로 820px**을 기준 폭으로 확인합니다(글자 붙은 메뉴 막대 72px·6칸 단계 막대·한 열 본문, Task 10). **관리자 화면**(관리 메뉴 3개·관리자 홈의 ‘관리 확인 필요’ 카드)은 PC 최적화로, `<768px` 카드 전환·아래 필터 패널을 만들지 않고 표는 자기 영역 안에서만 가로 스크롤합니다(Task 19·22).
+- 사진 올리기 행동은 화면 폭이 아니라 **입력 방식**으로 고릅니다(설계 2·9절): 터치 기기 `(hover: none) and (pointer: coarse)`는 `[사진 촬영]`·`[이미지 업로드]`, 그 밖(PC)은 `[이미지 업로드]`·`[휴대폰으로 촬영 (QR)]`. 판별은 `useTouchInput()`(Task 13) 하나로만 하고, 컴포넌트가 각자 `matchMedia`·사용자 에이전트로 추측하지 않습니다.
+- 디자인 캔버스 시안(설계 15절)은 확인용 정적 시안입니다. 시안의 가상 예시 이름(김서연 등)·주소는 코드·테스트에 옮기지 않고 테스트는 기존 합성 자료(‘합성 환자 다’ 등)를 씁니다. 시안에서 숨긴 검수 환경 띠·‘합성 mock’ 표시는 실제 앱에서 그대로 표시합니다(Task 5·14).
 - 새 패키지는 공식 문서·라이선스·호환성 확인 후 루트 lockfile 1개에 반영(AGENTS.md). 커밋·푸시는 사용자 요청 시에만. 구현은 Claude, 검토는 Codex(동시 수정 금지).
-- 완료 확인: 화면마다 360·768·1024·1440 캡처를 설계와 비교, 1440·360 첫 화면에 첫 할 일, 방문상담 1440 높이 약 3,500px 이하, 가로 스크롤 없음.
+- 완료 확인: 시술자 화면 360·768·820·1024·1440, 관리자 화면 1024·1440 캡처를 설계·시안과 비교, 1440·820·360 첫 화면에 첫 할 일, 방문상담 1440 높이 약 3,500px 이하, 페이지 전체 가로 스크롤 없음(2026-10-20 갱신).
 
 ## Review Focus
 
@@ -30,6 +33,7 @@
 3. **저장하지 않은 변경이 있는 채 단계 목록·홈·로그아웃으로 이동** — 기존 이탈 확인 대화상자가 그대로 열려야 함(단계 이동도 라우터 이동). 작업 공간은 단계 경로마다 새로 마운트하므로, **다른 단계에서 방문상담으로 이동한 뒤** 편집·저장·이동하는 경우도 같은 보호를 받아야 합니다(최종 검토 R2). → Task 10에 테스트 추가.
 4. **1024/1280 경계 폭(1023.5px·1279.5px 등)** — 단계 목록과 가로 막대가 동시에 보이거나 둘 다 숨지 않아야 함. → Task 10에 테스트 추가(클래스 기준) + Task 23 캡처.
 5. **PC와 휴대폰(QR)에서 같은 상담의 파일을 동시에 바꿀 때** — PC 화면은 ‘목록 다시 확인’ 후 반영, 버전 충돌은 기존 409 안내로 표시하고 덮어쓰지 않음. → Task 13·17에 테스트 추가.
+6. **입력 방식 판별이 작업 중에 바뀔 때(2026-10-20)** — 태블릿에 키보드·트랙패드를 붙이거나 떼면 `(hover: none) and (pointer: coarse)` 결과가 바뀝니다. 버튼 구성은 즉시 따라 바뀌되, 이미 고른 파일의 **올리기 전 확인 창은 그대로 남고 확인 전 전송은 0회**여야 합니다(확인 여부는 고른 순간에 정해짐). PC로 판별된 기기에서도 `[이미지 업로드]`로 올리기는 막히지 않습니다. → 테스트 담당을 둘로 나눕니다(V3-B): **Task 13** — 입력 방식 판별·변경 구독·언마운트 시 해제(`useTouchInput.test.ts`), 기기별 버튼·입력 구성(`MediaSlotCard.test.ts`), 판별 변경 시 카드 행동 전환(`MediaPanel.test.ts` ‘판별값에 따라 카드의 행동을 바꾸고…’). **Task 17 Step 4a** — 고른 순간의 확인 여부 고정, 판별이 바뀐 뒤에도 후보·확인 창 유지, 확인 전 전송 0회(`MediaPanel.test.ts` 터치 ④ 두 사례). Task 13은 확인 창을 만들지 않으며, 같은 검사를 두 Task에서 중복해 완료 처리하지 않습니다.
 
 ---
 
@@ -69,6 +73,65 @@ N1~N3 보완분에 대한 Codex 재검토(판정 ‘수정 후 착수’: N2 해
 
 **Task 23 실행 전 문서 정합성 보완(2026-10-19)** — 최종 검토(‘바로 착수’)의 P3 문서 충돌 2건입니다. 코드 결함이나 서비스 장애 수정이 아닙니다. ① Task 23 ‘모달 층(실제 브라우저)’ 표의 ‘취소로만 닫고’ 문장을 상세 ⑦ 절차와 맞춤(일반 검사 `취소`·Esc / ⑦-2 서버 미전송 409 오류 대역 / ⑦-3 `[닫고 나중에 확인]`). ② ⑦ 종료에서 차단 중 로그아웃을 빼고(Node 로그아웃은 `POST /api/v1/auth/logout`이라 변경 요청 차단 규칙과 충돌), ‘⑦ 종료 절차’ 7단계로 정리. 미전송 증거 문장도 409 `fulfillRequest`와 일치하게 고침.
 
+## 사용자 결정 반영 기록 (U1~U5, 2026-10-20~21) — 반영 완료, 재검토 대기
+
+디자인 캔버스 시안(설계 15절)을 검토한 사용자 결정 5건입니다. 앞의 R·N 기록은 그대로 두고 잇습니다. 화면 배치·버튼 구성·표시 문구를 바꾸며 권한·업무 규칙·서버 계약·원본 보존 규칙은 바꾸지 않습니다. U5의 신규 합성 초안 문구 1건은 Task 5·V3-A에 한정합니다. 새 패키지도 없습니다. 이 기록은 구현 착수 승인이 아닙니다.
+
+| 번호 | 사용자 결정 | 계획 반영 | 위치 |
+| --- | --- | --- | --- |
+| U1 | 시술자 화면은 PC·휴대폰에 더해 **태블릿**도 대응(세로 820px 우선) | `768~1023px`: 글자 붙은 메뉴 막대 72px(모든 직원 화면), 6칸 단계 막대(짧은 이름 + 상태 글자), 한 열 본문, 요약·주의 오른쪽 패널, 한 줄 하단 행동 바, ⑥ 미리보기를 작성 칸 아래로. 홈 작업함 3열, 목록 4열 압축 표 | Global Constraints, Task 8(`shortLabel`), Task 10, Task 15, Task 18, Task 19, Task 23(820×1180) |
+| U2 | **관리자 화면은 PC 최적화** | 관리 메뉴 3개는 `DataList :cards="false"`(카드 전환 없음, 표 영역 안 가로 스크롤)·`FilterBar more-layout="inline"`(아래 패널 없음). 캡처 비교는 1024·1440만. 관리자가 여는 홈·상담·환자 화면은 시술자와 같은 반응형 | Global Constraints, Task 19, Task 22, Task 23 |
+| U3 | 발도장·사진 올리기: **휴대폰·태블릿은 사진 촬영 + 이미지 업로드, PC는 이미지 업로드 + QR** | 입력 방식 판별 `useTouchInput()`(Task 10의 `useMediaQuery` 위). `MediaSlotCard`에 `touch`·`qr` 속성: 터치는 `capture="environment"` 입력과 일반 입력 두 개, PC는 일반 입력 + QR. 두 입력 모두 `accept="image/jpeg,image/png,image/webp"`. 올리기 전 확인은 촬영 화면과 **터치 기기의 ④**에 적용(PC ④는 현행대로 바로 진행). QR 버튼(요약 패널·촬영 요약 카드·카드)은 PC에서만, 터치 기기는 ④ 이동 링크 | Global Constraints, Review Focus 6, Task 12·13·17·18·23 |
+| U4 | 시안 예시 자료는 실제처럼(‘합성 환자’ 같은 말 없이), 검수 환경 띠·mock 표시는 **시안에서만** 숨김 | 시안 자료를 코드·테스트에 옮기지 않음. 실제 앱의 띠·‘합성 mock’ 표시·합성 테스트 자료 유지 | Global Constraints, 설계 2·9·15절 |
+| U5 (2026-10-21) | 사용자 유형은 **시술자·관리자·환자**뿐 — 화면에 ‘직원’이라는 말이 없어야 함(감사 기록 ‘직원 업무’ 지적) | 감사 빠른 분류 ‘직원 업무’ → ‘시술자·관리자 업무’(조건 `actorType: "STAFF"` 그대로 — 현행 감사 계약에는 시술자/관리자를 나누는 조건이 없음). 문구 검사기에 ‘직원’ 추가(템플릿 + 스크립트·라벨 문자열), 현행 화면 문구 교체 목록. 문서·코드의 내부 용어 `STAFF`·‘직원 화면’은 유지 | Task 5, Task 17, Task 22, 설계 2·8·9·15절 |
+
+## U1~U5 재검토 보완 기록 (V1~V3, 2026-10-22) — 보완 완료, 재검토 대기
+
+U1~U5 반영분에 대한 Codex 재검토에서 확인된 3건입니다. 앞의 R·F·N·U 기록은 그대로 두고 잇습니다. 모두 **아직 구현하지 않은 계획의 테스트·검수 기준·작업 책임 설명의 결함**이며 실제 서비스 장애 수정이 아니고, Codex의 최종 승인도 아닙니다. 설계 문서·제품 코드·테스트·설정은 바꾸지 않았습니다.
+
+| 번호 | 지적 | 보완 | 위치 |
+| --- | --- | --- | --- |
+| V1 (P2) | 조회 전용 촬영 화면 테스트가 화면 전체 문자열에 `/사진 촬영\|이미지 업로드/`가 없기를 요구했으나, 같은 Task가 요구하는 제목 “환자 · 회차 · 발도장·사진 촬영”의 ‘사진 촬영’과 겹쳐 올리기 행동을 정확히 숨겨도 실패 | 문자열 부정 검사를 없애고 정확한 버튼 이름(`사진 촬영`·`이미지 업로드`·`휴대폰으로 촬영 (QR)`)과 Task 13 선택자(`capture-input`·`upload-input`, 조회 전용은 모든 `input[type="file"]`)로 셈. 터치·PC × 편집 가능·조회 전용 4사례를 하나의 표로 정리(편집 가능 사례가 선택자의 대조군). 제목은 `h1[data-test="capture-title"]`로 조회 전용에서도 유지 확인. 제목 문구·`canEdit` 기준은 바꾸지 않음 | Task 17 Step 2(`CapturePage.test.ts`), Step 4(`capture-title`) |
+| V2 (P3) | Task 23 ‘입력 방식’ 행이 ④·요약 패널·촬영 요약 카드 모두에 `[사진 촬영]`·`[이미지 업로드]`를 요구했으나, 요약 두 곳은 업로드 입력이 아니라 ④ 이동 링크(터치)·QR 진입(PC)을 두는 설계 | 화면별 기준으로 분리: ④ 올리기 가능한 카드 / 요약 패널 / 촬영 요약 카드 / 촬영 전용 화면. 행동 표시는 기존 조건(파일 유무·서버 권한값)을 따름. 단일 판별 조건·실제 `matchMedia` 값 기록·‘미검증’ 규칙, 촬영 화면은 기기와 관계없이 확인, ④는 고른 순간 터치일 때만 확인, 후보·확인 창 유지를 그대로 두고, 쓰기 없이 확인하도록 PC ④ 파일 선택은 브라우저 검수에서 제외(단위 테스트로 확인). 요약 패널에 업로드 기능을 추가하지 않음 | Task 23 Step 2 표 ‘입력 방식(U3, V2 화면별 기준)’ |
+| V3-A (P3) | 실행 순서 설명이 “서버 변경은 Task 9·16·21뿐”, “Task 5는 서버가 아니라 Node 웹 빌드 설정”이라 했으나 U5에서 Task 5에 api-core 합성 초안 문구 변경이 추가됨 | Task 5의 서버 쪽 변경을 신규 합성 결과 문구 1건과 그 테스트 기대값으로 한정한 예외로 명시. 저장된 AI 원본·결과·해시·확정본 불변, 계약·권한·업무 규칙·SQL 추가 없음, Task 9·16·21 책임과 Node 웹 빌드 설정 유지 | ‘실행 순서와 의존 관계’ |
+| V3-B (P3) | Review Focus 6이 “Task 13에 테스트 추가”로만 연결됐으나 확인 창 관련 검사는 Task 17 Step 4a에 있음 | Task 13(판별·구독 해제·버튼 구성 전환)과 Task 17 Step 4a(고른 순간 확인 여부 고정·후보/확인 창 유지·확인 전 전송 0회)로 나눠 연결. Task 17 Step 4a 테스트에 있던 버튼 구성 검사 한 줄은 Task 13 검사와 중복이라 주석으로 바꿈 | Review Focus 6, Task 17 Step 4a(`MediaPanel.test.ts` 터치 ④ 사례) |
+
+검증 구분(V1~V3): ① **계획 원문 실행** — 없음(대상 컴포넌트·테스트 파일이 아직 없어 계획의 Vitest 사례는 실행할 수 없음). ② **검증용 대역** — 기존 설치 패키지(JSDOM)로 파일 없이 메모리에서: 옛 정규식이 제목 문자열과 겹치는 것을 문자열로 재현하고, 새 검사 논리(정확한 버튼 이름·입력 선택자·제목 선택자)를 4사례 DOM 대역과 일부러 틀리게 만든 대역(조회 전용인데 버튼이 남은 경우 등)에 적용해 기대대로 통과·실패하는지 확인. 실제 컴포넌트 테스트 통과로 기록하지 않습니다. ③ **추가 하네스** — 없음.
+
+## Task 23 검증 절차 분리 기록 (V4, 2026-10-22) — 보완 완료, 재검토 대기
+
+V1~V3 재검토(판정 ‘바로 착수’, V1·V2·V3-A·V3-B 해소) 뒤 남은 P3 문서 경계 1건입니다. **검증 절차의 분리**이며 코드 결함 수정·서비스 장애 수정·운영 승인이 아닙니다. 설계 문서·제품 코드·테스트·설정은 바꾸지 않았습니다.
+
+| 번호 | 지적 | 보완 | 위치 |
+| --- | --- | --- | --- |
+| V4 (P3) | Task 23 Step 2는 ‘폭별 캡처 비교(조회만)’이고 Task 0의 쓰기 차단을 재사용하는데, 같은 표의 ‘휴대폰 촬영(실기기)’·‘태블릿(실기기)’ 행이 실제 업로드를 요구함. 그대로면 차단 때문에 업로드를 검증하지 못하거나, 차단을 풀어 기준선 자료를 바꿀 수 있음 | Step 2 머리에 쓰기 차단 유지(업로드 예약·전송·완료 경로 포함, 풀지 않음)를 명시. ‘입력 방식’ 행은 선택 → 미리보기·대상 확인 → 취소까지와 업로드 요청 0건 증거로 한정(PC ④ 선택 제외 유지). 실기기 두 행은 조회 표에서 빼고 연결 행으로 바꾼 뒤, **Step 2b 실기기 쓰기 검증**을 별도 절로 신설: 실행 당시 승인된 로컬 합성 쓰기 범위만, 기준선 A·B와 다른 검증 전용 합성 상담·계정, 사람 신체가 아닌 합성 검증 대상만, 준비·관찰(쓰기 없음)·업로드 확인·소유 확인과 논리제거 정리·기록의 책임, 실기기 관찰과 서버 업로드 결과 구분, 미실행 사유 기록(흉내·단위 테스트로 대신하지 않음). 물리삭제·버킷 비우기·기존 자료 삭제는 정리 방법에서 제외 | Task 23 Step 2(머리 문단·‘입력 방식’ 행·실기기 연결 행), Step 2b(신설), Task 17 Step 4a 참조 문장 |
+
+유지: ⑥·⑦ 모달 검증의 가로채기·미전송 증거·대기 보존·종료 절차는 바꾸지 않았습니다. V1 4사례와 `capture-title`·`capture-target` 구분, V2 화면별 기준과 PC ④ 선택 제외, V3 Task 5 예외와 Task 13·17 분담은 그대로입니다. Task 13의 조회 전용 카드 테스트(문자열 부정 검사)는 현재 확인된 결함이 아니므로 이번 보완 범위에 넣지 않았고, 구현 중 행동 버튼·입력 선택자로 정리할 수 있는 개선 가능 사항으로만 남깁니다.
+
+---
+
+## 실기기 검증 경계 보완 기록 (V5·V6, 2026-10-22) — 보완 완료, 재검토 대기
+
+V4 재검토는 ‘바로 착수’이며 조회·쓰기 회차 분리는 해소됐습니다. 아래는 Task 23 실행 전에 정리할 P3 문서 항목으로, 사용자 요청에 따라 Codex가 보완했습니다. 제품 코드·계약 변경이나 실제 서비스 장애 수정·실기기 검증 통과·운영 승인이 아닙니다. 기존 R·F·N·U·V1~V4 기록과 모달 ⑥·⑦ 절차는 보존합니다.
+
+| 번호 | 남은 문제 | 보완 | 위치 |
+| --- | --- | --- | --- |
+| V5 (P3) | ‘서버 쓰기 없음’ 관찰 단계에 세션·감사를 저장하는 로그인이 포함됨. PC로 판별된 태블릿 ④에서 파일을 고르면 확인 없이 업로드가 시작됨 | 로그인은 준비 단계로 이동. 관찰은 ‘인증 준비 후 파일 업무 쓰기 없음’으로 한정. 매 선택 직전 실제 판별값이 true일 때만 ④에서 선택하고, false면 선택하지 않거나 항상 확인하는 촬영 전용 화면으로 이동. 열린 후보의 판별 전환 검사는 새 파일 선택 없이 수행 | Task 23 Step 2b ①·②·③ |
+| V6 (P3) | 파일 목록에서 상담 ID·기관을 직접 확인하도록 읽힐 수 있으나 현행 `MediaAsset`·목록 DTO에는 해당 필드가 없음 | 기관은 `/me.organization.id`, 상담은 조회 응답·요청 경로, 파일은 예약 응답의 `asset.id`와 같은 상담의 목록에서 대조. 종류·좌우·상태·MIME은 현행 파일 DTO를 사용. 기록한 생성 근거로 논리제거하며 계약 확장·DB 직접 조회는 하지 않음 | Task 23 Step 2b ①·③·④·⑤ |
+
+함께 정리한 문서 표기: U 기록 제목·기간·건수를 U1~U5·2026-10-20~21·5건으로 맞추고 표를 U1→U5 순으로 정렬했습니다. 사용자 결정 내용은 바꾸지 않았습니다. 이번 확인은 문서·현행 서비스/계약의 읽기 대조이며, 테스트·빌드·DB·서버·브라우저·실기기 실행은 하지 않습니다.
+
+## 실기기 검증 실행 전 정리 기록 (V7·V8, 2026-10-22) — 보완 완료, 재검토 대기
+
+Codex가 보완한 V5·V6에 대한 Claude 검토(사용자 요청, 판정 ‘바로 착수’, V5·V6 해소, 회귀 없음)에서 Task 23 Step 2b 실행 전에 정리하라고 한 P3 두 건입니다. 실기기 검증 절차의 실행 가능성을 보완한 것이며 코드 결함·서비스 장애 수정이나 실기기 검증 통과·운영 승인이 아닙니다. 설계 문서·제품 코드·계약은 바꾸지 않았고, 선택 제안 두 건(감사 기록의 `consultationId`를 소유 근거로 추가, 상담 응답 필드 경로 표기)은 이번에 반영하지 않았습니다.
+
+| 번호 | 지적 | 보완 | 위치 |
+| --- | --- | --- | --- |
+| V7 (P3) | ③이 기기 3대에서 `[사진 촬영]`·`[이미지 업로드]` 각 1회 이상(6회 이상)을 요구했으나, 발도장은 좌우마다 활성 파일 하나만 허용(`footprint_slot_occupied`)되고 채워진 칸은 `[교체]`만 보임. 예시대로 두 휴대폰이 같은 쪽에 올리면 교체로 이어져 이전 파일이 REPLACED가 되고, REPLACED는 논리제거 대상이 아니라(`not_removable`) ④로 정리할 수 없는 잔여가 생김 | 실행 전 고정하는 칸 배정표(발도장 좌우는 서로 다른 휴대폰 1회씩, 나머지는 여러 장 가능한 전체 발 사진·발톱 사진). 이 회차에서 `[교체]` 사용 금지. 배정 칸이 이미 찬 경우·PENDING 점유(30분) 처리. 실수로 생긴 REPLACED는 예상된 잔여로 기록하고 다른 방법으로 지우지 않음 | Task 23 Step 2b ③·④·⑤ |
+| V8 (P3) | ①·②가 실제 `matchMedia` 값 기록과 ‘고르기 직전 판별값이 true일 때만’ 선택을 요구했으나, 실기기에서 그 값을 읽는 방법이 없음 | 판별 근거를 (가) 원격 검사 도구로 읽은 값, (나) 올리기 가능한 카드의 행동 구성(`[사진 촬영]` 있음 = `useTouchInput()` 참)으로 명시하고 쓴 근거를 기록. 고르기 직전 재확인, 근거가 없으면 ④ 대신 촬영 전용 화면. 판별 전환 관찰 중 버튼 변화는 확인 창을 취소한 뒤 카드에서 확인 | Task 23 Step 2b ①·②·⑤ |
+
+검증: 읽기 대조만 했습니다(현행 api-core `media.ts`의 `active`·`footprint_slot_occupied`·`remove()`, `packages/contracts/src/media.ts`의 `mediaLimits`). 테스트·빌드·메모리 실행·DB·서버·브라우저·실기기 실행은 하지 않았습니다.
+
 ---
 
 ## 파일 구조
@@ -94,6 +157,7 @@ N1~N3 보완분에 대한 Codex 재검토(판정 ‘수정 후 착수’: N2 해
 | `apps/web/src/components/workspace/*` | ContextBar · StepRail · SummaryPanel · WorkActionBar · ConsultationWorkspace | 신규 |
 | `apps/web/src/components/work/*` | 단계 화면(사전답변·방문·촬영·분석·최종) 재배치 | 수정 |
 | `apps/web/src/components/media/MediaSlotCard.vue` | 좌우 발도장·사진 카드 | 신규 |
+| `apps/web/src/app/useMediaQuery.ts`, `useTouchInput.ts` | 화면 조건 구독(해제 포함) · 터치 입력 판별(사진 촬영/QR 선택, U3) | 신규(Task 10·13) |
 | `apps/web/src/components/lists/FilterBar.vue`, `DataList.vue` | 목록 공통 | 신규 |
 | `apps/web/src/pages/HomePage.vue`, `CapturePage.vue` | 홈, 휴대폰 촬영 | 신규 |
 | `apps/web/src/layouts/StaffLayout.vue`, `router/index.ts` | 메뉴·경로 재구성 | 수정 |
@@ -1032,7 +1096,7 @@ const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
 });
 // 합성 시안 화면은 별도 검토 대상이라 제외합니다.
 const excluded = /(Preview|QuestionnaireTab|VisitTab|MediaTab|AnalysisTab|ResultTab)\.vue$/;
-const forbidden = [/\b[OPT]\d{2}\b/, /업무 DB/, /\bAPI\b/, /\bAuth\b/, /SUMMARY_ONLY/, /\bCURRENT\b/, /\bSTALE\b/, /실제 서버 연결/, /제안값/];
+const forbidden = [/\b[OPT]\d{2}\b/, /업무 DB/, /\bAPI\b/, /\bAuth\b/, /SUMMARY_ONLY/, /\bCURRENT\b/, /\bSTALE\b/, /실제 서버 연결/, /제안값/, /직원/];   // U5: 사용자 유형은 시술자·관리자·환자뿐
 // 기술 정보 접힘은 반드시 <details data-tech>로 표시합니다(예외 대상 식별).
 // 2026-10-18 Codex 지적 15: 보이는 문자열과 접근성 라벨을 모두 검사하고, ‘기술 정보’ 본문만 예외로 둡니다.
 // - 예외: <details data-tech> … </details>의 summary 뒤 본문(summary 자체는 보이므로 검사)
@@ -1096,12 +1160,41 @@ describe("화면 문구 규칙", () => {
     for (const pattern of forbidden) expect(text, `${pattern}`).not.toMatch(pattern);
   });
 });
+
+// U5(2026-10-21): 템플릿 밖에서 화면으로 나가는 문자열(라벨 표·오류 문장)도 ‘직원’을 쓰지 않습니다.
+// 주석은 AST 문자열이 아니므로 검사하지 않고, 테스트 파일·src/test(합성 자료)는 제외합니다.
+const scriptFiles = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+  const path = join(dir, name);
+  if (statSync(path).isDirectory()) return name === "test" ? [] : scriptFiles(path);
+  return /\.(ts|vue)$/.test(path) && !/\.(test|d)\.ts$/.test(path) ? [path] : [];
+});
+const scriptStrings = (file: string): string[] => {
+  const source = readFileSync(file, "utf8");
+  const descriptor = file.endsWith(".vue") ? parse(source).descriptor : null;
+  // .vue의 <script>와 <script setup>은 따로 파싱합니다(합치면 같은 이름 선언이 충돌할 수 있음).
+  const blocks = descriptor ? [descriptor.script?.content, descriptor.scriptSetup?.content].filter((block): block is string => !!block) : [source];
+  const found: string[] = [];
+  const visit = (node: any): void => {
+    if (!node || typeof node.type !== "string") return;
+    if (node.type === "StringLiteral") found.push(node.value);
+    if (node.type === "TemplateLiteral") found.push(...node.quasis.map((quasi: any) => quasi.value.cooked ?? ""));
+    for (const [key, child] of Object.entries(node)) {
+      if (["loc", "start", "end", "extra", "leadingComments", "trailingComments", "innerComments"].includes(key)) continue;
+      if (Array.isArray(child)) child.forEach(visit); else if (child && typeof child === "object") visit(child);
+    }
+  };
+  for (const code of blocks) visit(babelParse(code, { sourceType: "module", plugins: ["typescript"] }).program);
+  return found;
+};
+it.each(scriptFiles(root))("%s의 화면 문자열에 ‘직원’이 없다", (file) => {
+  expect(scriptStrings(file).filter((text) => text.includes("직원"))).toEqual([]);
+});
 ```
 
 - [ ] **Step 2: 실패 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/app/uiCopy.test.ts`
-Expected: FAIL — StaffLayout(‘실제 서버 연결’), IntakeDetail(‘P42’, ‘제안값’), IntakeNew(‘O07’, ‘업무 DB’), Admin(‘업무 DB’, ‘API’) 등이 목록에 나옴
+Expected: FAIL — StaffLayout(‘실제 서버 연결’, ‘직원용 메뉴’), IntakeDetail(‘P42’, ‘제안값’, ‘다른 직원이’), IntakeNew(‘O07’, ‘업무 DB’), Admin(‘업무 DB’, ‘API’, ‘직원 행위자’) 등이 목록에 나오고, 스크립트 문자열 검사에서 `adminLabels.ts`·`consultationFormat.ts`·`ConsultationIntakeDetailPanel.vue`·`MediaPanel.vue`·`PatientDetailPanel.vue`의 ‘직원’이 나옴(U5. 2026-10-21 이 검사 방식을 현행 `apps/web/src` 90개 파일에 읽기 전용으로 실행 — 파싱 오류 0, 위 5개 파일만 검출)
 
 - [ ] **Step 3: 환경 띠 구현**
 
@@ -1134,7 +1227,18 @@ const shown = isSyntheticEnvironment();
 - `ConsultationListPanel.vue:121` 안내 상자 삭제.
 - `ConsultationIntakeNewPanel.vue` 안내 상자 → 삭제.
 - `ConsultationIntakeDetailPanel.vue`: ‘제출 가능 횟수 1회 · 제안값’ 행 삭제, ‘(… 구현 제안 P42)’ 괄호 삭제, ‘유효 72시간·제출 1회는 운영 확정 전 제안값…’ → ‘링크는 72시간 동안 한 번 제출할 수 있습니다. 재발급하면 이전 링크는 쓸 수 없습니다. 링크는 직접 전달해 주세요.’, 하단 ‘사진·분석·최종결과는 이후 연결 예정입니다’ 문단 삭제.
-- 관리자 패널 상단 설명 → ‘기관 직원 계정을 등록하고 사용 상태를 관리합니다.’(사용자), ‘기관의 전체 상담과 삭제 기록을 조회합니다.’(상담 기록), ‘주요 업무 행위와 로그인 기록을 조회합니다.’(감사 기록).
+- 관리자 패널 상단 설명 → ‘기관의 시술자·관리자 계정을 등록하고 사용 상태를 관리합니다.’(사용자, U5), ‘기관의 전체 상담과 삭제 기록을 조회합니다.’(상담 기록), ‘주요 업무 행위와 로그인 기록을 조회합니다.’(감사 기록).
+
+- **‘직원’ 문구 교체(U5, 2026-10-21 현행 코드 대조)** — 사용자 유형은 시술자·관리자·환자뿐입니다. 저장 값·API 식별자(`STAFF`, `REVOKED_BY_STAFF`)는 그대로 두고 **보이는 글자만** 바꿉니다.
+  - `components/admin/adminLabels.ts:4-5`: `STAFF:'직원'` → `'시술자·관리자'`(감사 기록에는 그때의 역할이 없으므로 둘을 함께 표시), `QUESTIONNAIRE_LINK:'질문지 링크'` → `'환자(질문지 링크)'`, `APP_USER:'직원 계정'` → `'사용자 계정'`.
+  - `components/admin/AdminRecordsPanel.vue:67` ‘직원 행위자’ → ‘행위자(시술자·관리자)’, `:71` ‘직원 필터 목록을 불러오지 못했습니다’ → ‘행위자 목록을 불러오지 못했습니다’(Task 22에서 화면을 다시 짜도 같은 문구).
+  - `components/admin/AdminHistoryView.vue:23` ‘직원 내부 결론’, `components/work/FinalReportsPanel.vue:115` ‘내부 결론 · 직원 전용’ → ‘내부 결론 · 고객 안내에 나오지 않음’.
+  - `components/work/AiAnalysisStatus.vue:30` ‘고객 안내 초안 · 직원 검토 전용’ → ‘고객 안내 초안 · 시술자 검토용’.
+  - `components/consultations/consultationFormat.ts:19` ‘직원이 폐기’ → ‘직접 폐기’. `ConsultationIntakeDetailPanel.vue:131,159`·`PatientDetailPanel.vue:218`·`media/MediaPanel.vue:70`의 ‘다른 직원이 먼저 …’ → ‘다른 사용자가 먼저 …’. `ConsultationIntakeDetailPanel.vue:320`의 ‘복사한 링크를 직원이 전달합니다’는 위 문단 교체로 사라짐.
+  - `layouts/StaffLayout.vue:88` `aria-label="직원용 메뉴"` → `"주 메뉴"`, `:115` 전환 검증 문단은 위 삭제 대상. `pages/LoginPage.vue:85` Node 안내의 ‘직원 인증은’ → ‘로그인은’.
+  - 서버 쪽 화면 노출 문자열: `packages/api-core/src/modules/ai/input.ts:101` 합성 초안의 ‘상담 내용을 직원이 검토 중입니다’ → ‘상담 내용을 시술자가 검토 중입니다’. **새로 만드는 합성 결과에만** 적용되며 이미 저장된 AI 원본은 바꾸지 않습니다(원본 보존). 이 문자열을 고정한 기존 테스트가 있으면 같은 Task에서 기대값만 갱신합니다. 로그 전용 문자열(`app.ts:326` ‘직원 인증 설정 없음’)은 화면에 나가지 않으므로 대상이 아닙니다.
+  - 위 문구를 기대값으로 고정한 기존 테스트(예: ‘다른 직원이 먼저 수정했습니다’)는 같은 Task에서 새 문구로 기대값만 갱신합니다. 동작 기대값은 바꾸지 않습니다.
+  - 착수 시 `grep -rn "직원" apps/web/src packages/*/src`로 이 목록 밖의 화면 문자열이 생겼는지 다시 확인하고, 생겼으면 같은 규칙으로 바꿉니다.
 
 - [ ] **Step 5: 통과 확인**
 
@@ -1567,9 +1671,9 @@ describe("패널과 빈 상태", () => {
     expect(openModalCount()).toBe(0);
   });
   it("빈 상태는 무엇이 없는지와 다음 행동을 보여 준다", () => {
-    const wrapper = mount(UiEmptyState, { props: { title: "등록된 파일이 없습니다", description: "왼쪽 발도장부터 올려 주세요." }, slots: { action: "<button>사진 올리기</button>" } });
+    const wrapper = mount(UiEmptyState, { props: { title: "등록된 파일이 없습니다", description: "왼쪽 발도장부터 올려 주세요." }, slots: { action: "<button>이미지 업로드</button>" } });
     expect(wrapper.text()).toContain("등록된 파일이 없습니다");
-    expect(wrapper.find("button").text()).toBe("사진 올리기");
+    expect(wrapper.find("button").text()).toBe("이미지 업로드");
   });
 });
 ```
@@ -1665,7 +1769,7 @@ defineProps<{ title: string; description?: string }>();
 **Interfaces:**
 - Produces:
   - `type WorkStepKey = "intake" | "questionnaire" | "visit" | "capture" | "analysis" | "result"`
-  - `workSteps: ReadonlyArray<{ key: WorkStepKey; number: number; label: string; routeName: string; path: (id: string) => string }>` — 라벨: 접수·질문지 링크 / 사전답변 / 방문상담 / 발도장·사진 촬영 / 분석 / 최종결과. 경로: `/consultations/:id/{intake,questionnaire,visit,media,analysis,result}`(기존 경로 유지, `media`는 ‘capture’ 단계)
+  - `workSteps: ReadonlyArray<{ key: WorkStepKey; number: number; label: string; shortLabel: string; routeName: string; path: (id: string) => string }>` — 라벨: 접수·질문지 링크 / 사전답변 / 방문상담 / 발도장·사진 촬영 / 분석 / 최종결과. 짧은 이름(가로 단계 막대용, U1): 접수 / 사전답변 / 방문상담 / 촬영 / 분석 / 최종결과. 경로: `/consultations/:id/{intake,questionnaire,visit,media,analysis,result}`(기존 경로 유지, `media`는 ‘capture’ 단계)
   - `defaultStepFor(status: ConsultationStatus, linkState: QuestionnaireLinkState | null): WorkStepKey`
   - `stepFromRouteName(name: string): WorkStepKey | null`
 
@@ -1679,6 +1783,7 @@ describe("상담 단계 모델", () => {
   it("6단계를 업무 순서로 정의하고 기존 경로를 쓴다", () => {
     expect(workSteps.map((step) => `${step.number}.${step.label}`)).toEqual(["1.접수·질문지 링크", "2.사전답변", "3.방문상담", "4.발도장·사진 촬영", "5.분석", "6.최종결과"]);
     expect(workSteps[3].path("abc")).toBe("/consultations/abc/media");
+    expect(workSteps.map((step) => step.shortLabel)).toEqual(["접수", "사전답변", "방문상담", "촬영", "분석", "최종결과"]);   // U1 가로 단계 막대
   });
   it.each([
     ["INTAKE", null, "intake"], ["QUESTIONNAIRE", "ACTIVE", "intake"], ["QUESTIONNAIRE", "EXPIRED", "intake"],
@@ -1705,9 +1810,10 @@ import type { ConsultationStatus, QuestionnaireLinkState } from "@outfoot/contra
 export type WorkStepKey = "intake" | "questionnaire" | "visit" | "capture" | "analysis" | "result";
 const segment: Record<WorkStepKey, string> = { intake: "intake", questionnaire: "questionnaire", visit: "visit", capture: "media", analysis: "analysis", result: "result" };
 export const workSteps = ([
-  ["intake", "접수·질문지 링크"], ["questionnaire", "사전답변"], ["visit", "방문상담"], ["capture", "발도장·사진 촬영"], ["analysis", "분석"], ["result", "최종결과"],
-] as const).map(([key, label], index) => ({
-  key, label, number: index + 1, routeName: `consultation-${segment[key]}`, path: (id: string) => `/consultations/${id}/${segment[key]}`,
+  ["intake", "접수·질문지 링크", "접수"], ["questionnaire", "사전답변", "사전답변"], ["visit", "방문상담", "방문상담"],
+  ["capture", "발도장·사진 촬영", "촬영"], ["analysis", "분석", "분석"], ["result", "최종결과", "최종결과"],
+] as const).map(([key, label, shortLabel], index) => ({
+  key, label, shortLabel, number: index + 1, routeName: `consultation-${segment[key]}`, path: (id: string) => `/consultations/${id}/${segment[key]}`,
 }));
 
 export function defaultStepFor(status: ConsultationStatus, linkState: QuestionnaireLinkState | null): WorkStepKey {
@@ -2157,7 +2263,8 @@ defineProps<{ consultationId: string; current: WorkStepKey | null; work: Consult
     </li></ol>
   </nav>
   <nav class="step-bar narrow-only" data-test="step-bar" aria-label="상담 단계">
-    <RouterLink v-for="step in workSteps" :key="step.key" :to="step.path(consultationId)" :aria-current="current === step.key ? 'step' : undefined">{{ step.number }} {{ step.label }}</RouterLink>
+    <!-- U1: 짧은 이름 + 상태 글자. 화면에 보이는 이름은 짧게, 보조기술에는 전체 이름을 줍니다. -->
+    <RouterLink v-for="step in workSteps" :key="step.key" :to="step.path(consultationId)" :aria-current="current === step.key ? 'step' : undefined" :aria-label="`${step.number} ${step.label} · ${stepStatusText(step.key, work, steps, definitionSupported)}`"><span class="step-bar-label">{{ step.number }} {{ step.shortLabel }}</span><small>{{ stepStatusText(step.key, work, steps, definitionSupported) }}</small></RouterLink>
   </nav>
 </template>
 ```
@@ -2205,7 +2312,7 @@ defineProps<{ statusText: string; tone?: "info" | "success" | "warning" | "dange
 </template>
 ```
 
-`SummaryPanel.vue`: 주호소(`work.visit?.fields.V02 ?? submission.answers.C02`), 불편 점수(`C04` → `V04`), 대표 부위, 주의 표시(`workSafetyBadge(work)` — 정보 줄과 같은 근거, R4), `data-test="safety-list"`(각 후보: 라벨·답·확인 상태 + `RouterLink` `${base}/visit#confirmation-${questionId}`), `[휴대폰으로 촬영 (QR)]`(Task 17 컴포넌트 자리, 이 Task에서는 `RouterLink` to 촬영 단계). `>=1280px`에서는 오른쪽 열에 고정, 미만에서는 `UiSidePanel`로 연다.
+`SummaryPanel.vue`: 주호소(`work.visit?.fields.V02 ?? submission.answers.C02`), 불편 점수(`C04` → `V04`), 대표 부위, 주의 표시(`workSafetyBadge(work)` — 정보 줄과 같은 근거, R4), `data-test="safety-list"`(각 후보: 라벨·답·확인 상태 + `RouterLink` `${base}/visit#confirmation-${questionId}`), `[휴대폰으로 촬영 (QR)]`(Task 17 컴포넌트 자리, 이 Task에서는 `RouterLink` to 촬영 단계. 터치 기기에서 QR 대신 `④ 촬영으로 이동 →`과 발도장 등록 여부를 보이는 분기는 Task 17, U3). `>=1280px`에서는 오른쪽 열에 고정, 미만에서는 `UiSidePanel`로 연다.
 
 `ConsultationWorkspace.vue` 템플릿 골격:
 
@@ -2237,9 +2344,14 @@ CSS(`global.css`):
 .step-rail a { display: grid; grid-template-columns: 28px 1fr; min-height: 52px; padding: 8px 10px; border-radius: var(--radius-control); color: var(--color-ink); text-decoration: none; }
 .step-rail a small { grid-column: 2; color: var(--color-muted); }
 .step-rail a[aria-current="step"] { background: var(--color-selected); font-weight: 700; box-shadow: inset 3px 0 0 var(--color-teal); }
-.step-bar { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--color-border-strong); }
-.step-bar a { flex: none; min-height: var(--control-height); padding: 10px 12px; white-space: nowrap; color: var(--color-muted); text-decoration: none; }
-.step-bar a[aria-current="step"] { color: var(--color-brand); font-weight: 700; box-shadow: inset 0 -3px 0 var(--color-teal); }
+/* U1: 6칸 고정 격자(768~1279px에서 줄바꿈·가로 스크롤 없음). 칸마다 짧은 이름 + 상태 글자 두 줄. */
+.step-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--color-border-strong); }
+.step-bar a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 56px; padding: 4px 2px; border-radius: var(--radius-control); text-align: center; color: var(--color-ink); text-decoration: none; }
+.step-bar .step-bar-label { font-weight: 600; white-space: nowrap; }
+.step-bar small { font-size: var(--text-xs); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.step-bar a[aria-current="step"] { background: var(--color-selected); color: var(--color-brand); font-weight: 700; box-shadow: inset 0 -3px 0 var(--color-teal); }
+/* U1 태블릿(768~1023px): 본문은 위 .workspace-grid 기본값(한 열) 그대로. 하단 행동 바는 한 줄 우선, 넘치면 줄바꿈 허용. */
+@media (768px <= width < 1024px) { .work-action-bar { flex-wrap: wrap; row-gap: var(--space-2); } }
 .work-action-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-border-strong); background: var(--color-bg); }
 .action-buttons { display: flex; gap: var(--space-2); }
 /* 2026-10-18 Codex 지적 7: CSS로 행동을 숨기지 않습니다. 화면마다 바에 보일 행동과 ‘더보기’로 옮길 행동을 템플릿에서 명시합니다. */
@@ -2287,6 +2399,10 @@ const narrow = useMediaQuery("(width < 768px)");
 `app/stickyFocus.ts:7`의 `STICKY_BARS`에 `.work-action-bar`와 `.context-bar`(위쪽 고정)를 추가하고, 위쪽 고정 영역에 가려진 포커스도 같은 방식으로 스크롤하도록 확장합니다(테스트: `stickyFocus.test.ts`에 두 막대 사례 추가). 실제로 가려지는지는 Task 23 브라우저 확인.
 
 `StaffLayout.vue`: `route.matched` 중 작업 공간 경로이면 `staff-layout--rail` 클래스를 붙여 사이드바를 64px 아이콘 막대로(각 링크에 `aria-label`과 첫 글자 아이콘). 기존 `compactMenu` 토글은 작업 공간 밖에서만.
+
+**태블릿(768~1023px, U1)**: 경로와 관계없이 사이드바(`aside.sidebar`)를 **글자 붙은 72px 막대**(맨 위 `+ 신규 접수` 56px, 홈·상담·환자, 관리자면 관리 3개; 64px 막대와 같은 첫 글자 아이콘 + 12px 글자, 활성 표시 유지)로 둡니다. 현행 `global.css`의 `@media (max-width: 1279px)` 축소 메뉴(136px, `sidebar-compact-toggle`)와 `@media (min-width: 768px) and (max-width: 900px)` 규칙(`global.css:413`·`:433`)은 이 구간에서 72px 막대 규칙 하나로 합치고, 축소 토글은 `1024~1279px`에만 남깁니다. 규칙 예: `@media (768px <= width < 1024px) { .staff-layout, .staff-layout--compact { grid-template-columns: 72px minmax(0, 1fr); } .sidebar { padding: 12px 6px; } .sidebar-caption, .nav-heading, .nav-subheading, .sidebar-compact-toggle { display: none; } .nav-link { flex-direction: column; justify-content: center; min-height: 56px; padding: 4px; font-size: var(--text-xs); text-align: center; } }`. 기관명·사용자·로그아웃은 위쪽 사용자 영역에 그대로 둡니다. 작업 공간에서는 `staff-layout--rail`보다 이 규칙이 우선해 같은 72px 막대가 됩니다. 정보 줄은 줄바꿈을 허용하고 `[요약·주의]`(`narrow-only`)를 끝(`margin-inline-start: auto`)에 둡니다. 요약 패널(`UiSidePanel`)은 너비 `min(380px, 100%)`.
+
+태블릿 테스트(Task 10, `StepRail.test.ts`·`StaffLayout.test.ts`): ① 단계 막대 링크 6개가 짧은 이름과 상태 글자를 함께 보이고 `aria-label`에 전체 이름이 있음(“4 발도장·사진 촬영 · 왼쪽만 등록됨”), ② `aria-current="step"`은 현재 단계 하나뿐, ③ 72px 막대 규칙은 CSS라 jsdom에서 폭을 검사하지 않고 Task 23의 820×1180 캡처로 확인합니다(테스트에서 폭을 흉내 내 통과시키지 않음).
 
 `ConsultationWorkPanel.vue`: `:216-231` 중 머리·탭 줄·요약 토글·반복 주의 목록만 삭제합니다. `<script setup>`의 상태·함수는 위 `useConsultationWork`로 잘라 옮기고, 이 컴포넌트는 `inject(visitEditorKey)`로 받아 템플릿과 DOM 처리(`focusHashTarget`·`focusFirstError`를 `onAfterLoad`·`onValidationErrors`에 setup에서 등록하고 반환된 해제 함수를 `onUnmounted`에서 호출, `onMounted`에서 `focusHashTarget()` 1회, `route.hash` 감시)만 남깁니다(R2). 오래된 값 경고·현재 저장값 불러오기·현재 저장값 비교는 위 ‘유지할 표시’대로 위치만 옮깁니다. 저장 상태 문장은 편집기의 `saveText`를 정보 줄(③·②에서만)과 `WorkActionBar`의 `statusText`에 함께 쓰고, 성공일 때만 짧은 알림(기존 `UiNotice live`)을 바 위에 2초 표시합니다.
 
@@ -2604,7 +2720,7 @@ it.each([
 
 - [ ] **Step 6: 화면 구현**
 
-- `ConnectedVisitForm.vue`: `groups`(`:35`)를 `visitSections` 기반으로 교체 — 구역마다 `section.visit-section > h2` + `primary` 필드 + `details > summary “▸ 나머지 {{ scopeLabel }} 항목 {{ rest.length }}”` + 나머지 필드. 구역 2는 확인 항목 목록(`ConfirmationItem` 반복, 주의 출처 항목 먼저 — 현행 `draftCautions`). 섹션 제목의 `· V01~V10` 제거. 구역 4 끝에 `CaptureSummaryCard`(`steps.capture` 기준 “왼쪽 등록됨 · 오른쪽 미등록”처럼 **등록 여부만** 표시 — 단계 요약에는 좌우별 품질값이 없으므로 ‘사용 가능’을 쓰지 않음, 2026-10-18 Codex 지적 4; 품질 확인 필요 건수가 있으면 “품질 확인 필요 N” 추가, `steps`가 null이면 “촬영 상태 확인 불가”, `[휴대폰으로 촬영 (QR)]`, `RouterLink “④에서 확인 →”`). PV09/PV10 안내 상자 삭제.
+- `ConnectedVisitForm.vue`: `groups`(`:35`)를 `visitSections` 기반으로 교체 — 구역마다 `section.visit-section > h2` + `primary` 필드 + `details > summary “▸ 나머지 {{ scopeLabel }} 항목 {{ rest.length }}”` + 나머지 필드. 구역 2는 확인 항목 목록(`ConfirmationItem` 반복, 주의 출처 항목 먼저 — 현행 `draftCautions`). 섹션 제목의 `· V01~V10` 제거. 구역 4 끝에 `CaptureSummaryCard`(`steps.capture` 기준 “왼쪽 등록됨 · 오른쪽 미등록”처럼 **등록 여부만** 표시 — 단계 요약에는 좌우별 품질값이 없으므로 ‘사용 가능’을 쓰지 않음, 2026-10-18 Codex 지적 4; 품질 확인 필요 건수가 있으면 “품질 확인 필요 N” 추가, `steps`가 null이면 “촬영 상태 확인 불가”, `[휴대폰으로 촬영 (QR)]`, `RouterLink “④에서 확인 →”` — 터치 기기에서는 QR 없이 `RouterLink “④에서 촬영 →”` 하나로 바꾸는 분기는 Task 17에서 연결, U3). PV09/PV10 안내 상자 삭제.
   - 새 prop `resetKey: number`(편집기의 `resetGeneration`)를 받아 각 `ConfirmationItem`에 넘깁니다.
   - 확인 항목 변경은 `setConfirmationItem(id, item)`(현행 `setConfirmation`처럼 `changeDraft` + `pruneHidden`)으로 반영하고, 미확인이면 `value`를 지웁니다(현행 76행과 같음).
   - `noteRequired`는 `draftCautions.includes(field.id)`입니다(**재검토 N2**: 이전 판의 `field.question` 기준은 주의 문항에 딸린 상세 칸까지 필수로 표시했습니다 — `C07_DETAIL.question`은 `C07`, `C10_DETAIL.question`은 `C10`). 공유 검증기 `validateVisitPayload`는 확인 항목 ID(`confirmations`의 키)로 `flagIds.has(id) && !confirmation.note.trim()`을 검사하므로 ID 기준이 같은 판정입니다. 주의 후보 문항 ID와 그 확인 항목 ID는 같고(`C05`·`C06`·`C07`·`C08`·`C09`·`C10`·`N02`·`P08`), 상세 칸만 ID가 다릅니다. 검증기·질문 정의·필수 여부·주의 후보 기준은 바꾸지 않습니다(최종 검토 R3).
@@ -2700,24 +2816,60 @@ Expected: PASS. 기존 방문 저장·충돌·결과 불명 테스트(`WorkDraft
 
 **Files:**
 - Create: `apps/web/src/components/media/MediaSlotCard.vue`, `MediaSlotCard.test.ts`
+- Create: `apps/web/src/app/useTouchInput.ts`, `useTouchInput.test.ts`, `apps/web/src/test/media.ts`(`stubMatchMedia`, U3)
 - Modify: `apps/web/src/components/media/MediaPanel.vue`(직원 모드 배치), `apps/web/src/components/work/OriginalAnswers.vue`(질문지 사진은 Task 11에서 이동 완료 확인)
 - Test: `apps/web/src/components/media/MediaPanel.test.ts`
 
 **Interfaces:**
-- Consumes: `UiConfirmDialog`(Task 4), `UiEmptyState`(Task 7), 기존 `prepareMediaUpload`·`putMediaFile`·`completeMediaUpload`·`saveMediaSlot`·`assessMedia`
-- Produces: `<MediaSlotCard kind="FOOTPRINT" laterality="LEFT|RIGHT" | kind="FOOT_PHOTO" | kind="NAIL_PHOTO" :asset? :slot? :need="REQUIRED|OPTIONAL|UNDECIDED" :can-edit :target-label :busy @pick(file, { replaceAssetId?: string; toeNumber?: number | null }) @replace(asset) @remove(asset) @assess(asset, quality, reason) @record-unavailable(state, reason) @view(asset)>` — 카드는 **파일을 고르는 것까지만** 하고 `pick(file)`을 올립니다. 업로드 유형·좌우는 카드가 정하지만(사용자가 고르지 않음) 파일 보관·요청·재시도는 부모 `MediaPanel`의 기존 `chosenFile`·`pending`·`execute()`가 맡습니다. `targetLabel`은 부모가 넘기는 대상 문장(예: “합성 환자 다 · 1회 · 왼쪽 발도장”).
+- Consumes: `UiConfirmDialog`(Task 4), `UiEmptyState`(Task 7), `useMediaQuery`(Task 10 — `window.matchMedia`가 없는 jsdom 기본 환경에서는 `false`), 기존 `prepareMediaUpload`·`putMediaFile`·`completeMediaUpload`·`saveMediaSlot`·`assessMedia`
+- Produces: `useTouchInput(): Readonly<Ref<boolean>>`(조건 `TOUCH_INPUT_QUERY = "(hover: none) and (pointer: coarse)"`, 변경 감지·해제 포함) — 사진 올리기 행동 선택 전용이며 화면 폭 판단에 쓰지 않습니다(U3). `stubMatchMedia(matches: boolean): { set(next: boolean): void; listenerCount(): number }`(테스트 전용, 모든 조건에 같은 값을 돌려줌).
+- Produces: `<MediaSlotCard kind="FOOTPRINT" laterality="LEFT|RIGHT" | kind="FOOT_PHOTO" | kind="NAIL_PHOTO" :asset? :slot? :need="REQUIRED|OPTIONAL|UNDECIDED" :can-edit :target-label :busy :touch :qr @pick(file, { replaceAssetId?: string; toeNumber?: number | null }) @replace(asset) @remove(asset) @assess(asset, quality, reason) @record-unavailable(state, reason) @view(asset)>` — `touch`(boolean)는 `[사진 촬영]`(`input[data-test="capture-input"]`, `capture="environment"`)과 `[이미지 업로드]`(`input[data-test="upload-input"]`)를, `touch=false`는 `[이미지 업로드]`만 렌더합니다. `qr`(boolean)이 참일 때만 `[휴대폰으로 촬영 (QR)]` 자리를 렌더합니다(부모가 `!touch && 촬영 화면 아님`으로 계산). 두 입력 모두 `accept="image/jpeg,image/png,image/webp"`이고 같은 `pick(file)`을 올립니다. 카드는 **파일을 고르는 것까지만** 하고 `pick(file)`을 올립니다. 업로드 유형·좌우는 카드가 정하지만(사용자가 고르지 않음) 파일 보관·요청·재시도는 부모 `MediaPanel`의 기존 `chosenFile`·`pending`·`execute()`가 맡습니다. `targetLabel`은 부모가 넘기는 대상 문장(예: “합성 환자 다 · 1회 · 왼쪽 발도장”).
 
 - [ ] **Step 1: 실패 테스트**
 
 ```ts
 it("왼쪽 발도장 카드에서 고른 파일을 그 칸 대상으로 부모에 넘긴다", async () => {
-  const wrapper = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "LEFT", need: "REQUIRED", canEdit: true, asset: null, slot: { laterality: "LEFT", state: "NOT_PROVIDED" } } });
+  const wrapper = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "LEFT", need: "REQUIRED", canEdit: true, asset: null, slot: { laterality: "LEFT", state: "NOT_PROVIDED" }, touch: false, qr: true } });
   const file = new File([new Uint8Array([0xff, 0xd8, 0xff])], "a.jpg", { type: "image/jpeg" });
-  const input = wrapper.find('input[type="file"]');
+  const input = wrapper.find('[data-test="upload-input"]');
   Object.defineProperty(input.element, "files", { value: [file] });
   await input.trigger("change");
   expect(wrapper.emitted("pick")![0]).toEqual([file]);   // 카드는 고르기까지만, 업로드는 부모
   expect(wrapper.text()).toContain("기본 필요");
+});
+// U3(2026-10-20): 기기별 올리기 행동
+const emptyRight = { kind: "FOOTPRINT", laterality: "RIGHT", need: "REQUIRED", canEdit: true, asset: null, slot: { laterality: "RIGHT", state: "NOT_PROVIDED" } } as const;
+it("터치 기기에서는 [사진 촬영]·[이미지 업로드]를 보이고 QR이 없으며, 사진 촬영 입력만 카메라를 바로 연다", () => {
+  const wrapper = mount(MediaSlotCard, { props: { ...emptyRight, touch: true, qr: false } });
+  expect(wrapper.findAll("button").map((b) => b.text())).toEqual(expect.arrayContaining(["사진 촬영", "이미지 업로드"]));
+  expect(wrapper.text()).not.toContain("휴대폰으로 촬영 (QR)");
+  expect(wrapper.get('[data-test="capture-input"]').attributes("capture")).toBe("environment");
+  expect(wrapper.get('[data-test="upload-input"]').attributes("capture")).toBeUndefined();
+  for (const selector of ['[data-test="capture-input"]', '[data-test="upload-input"]']) expect(wrapper.get(selector).attributes("accept")).toBe("image/jpeg,image/png,image/webp");
+});
+it("PC에서는 [이미지 업로드]와 QR만 보이고 카메라 입력이 없다", () => {
+  const wrapper = mount(MediaSlotCard, { props: { ...emptyRight, touch: false, qr: true } });
+  expect(wrapper.text()).toContain("이미지 업로드");
+  expect(wrapper.text()).toContain("휴대폰으로 촬영 (QR)");
+  expect(wrapper.text()).not.toContain("사진 촬영");
+  expect(wrapper.find("input[capture]").exists()).toBe(false);
+});
+it.each(["capture-input", "upload-input"])("터치 기기의 %s로 고른 파일도 같은 칸 대상으로 넘긴다", async (testId) => {
+  const wrapper = mount(MediaSlotCard, { props: { ...emptyRight, touch: true, qr: false } });
+  const file = await chooseFile(wrapper.get(`[data-test="${testId}"]`));
+  expect(wrapper.emitted("pick")![0]).toEqual([file]);
+});
+// useTouchInput.test.ts
+it("터치 판별은 입력 방식 조건 하나로 하고, 바뀌면 따라가며, 언마운트하면 구독을 끊는다", async () => {
+  const media = stubMatchMedia(true);
+  const Probe = defineComponent({ setup() { const touch = useTouchInput(); return () => h("span", String(touch.value)); } });   // 런타임 템플릿 컴파일러 없이
+  const wrapper = mount(Probe);
+  expect(window.matchMedia).toHaveBeenCalledWith("(hover: none) and (pointer: coarse)");
+  expect(wrapper.text()).toBe("true");
+  media.set(false); await nextTick();
+  expect(wrapper.text()).toBe("false");
+  wrapper.unmount();
+  expect(media.listenerCount()).toBe(0);
 });
 it("파일이 있으면 '촬영 불가·미제공 기록'을 숨기고, 없으면 접힌 보조 행동으로 보인다", async () => {
   const withFile = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "RIGHT", need: "REQUIRED", canEdit: true, asset: readyAsset("RIGHT"), slot: { laterality: "RIGHT", state: "FILE" } } });
@@ -2741,7 +2893,7 @@ it("관리자는 서버가 canEdit=true를 주면 파일을 올리고 바꿀 수
 });
 it("조회 전용이면 올리기·교체·삭제·기록 행동이 없다", () => {
   const wrapper = mount(MediaSlotCard, { props: { kind: "FOOTPRINT", laterality: "LEFT", need: "REQUIRED", canEdit: false, asset: readyAsset("LEFT"), slot: { laterality: "LEFT", state: "FILE" } } });
-  expect(wrapper.text()).not.toMatch(/올리기|교체|삭제|기록/);
+  expect(wrapper.text()).not.toMatch(/올리기|업로드|사진 촬영|교체|삭제|기록/);   // U3 문구 포함
   expect(wrapper.text()).toContain("크게 보기");
 });
 // MediaPanel.test.ts
@@ -2752,13 +2904,58 @@ it("다른 기기에서 바뀐 파일은 '목록 다시 확인' 뒤 반영하고
   expect(wrapper.text()).toContain("다른 변경이 먼저 반영되었습니다");
   expect(api.assessMedia).toHaveBeenCalledTimes(1);
 });
+it("MediaPanel은 판별값에 따라 카드의 행동을 바꾸고, 바뀌면 즉시 따라간다(U3)", async () => {
+  const media = stubMatchMedia(true);
+  const { wrapper } = await openWithFootprints(["LEFT"]);
+  expect(wrapper.get('[data-slot="FOOTPRINT-RIGHT"]').text()).toContain("사진 촬영");
+  expect(wrapper.get('[data-slot="FOOTPRINT-RIGHT"]').text()).not.toContain("휴대폰으로 촬영 (QR)");
+  media.set(false); await flushPromises();
+  expect(wrapper.get('[data-slot="FOOTPRINT-RIGHT"]').text()).not.toContain("사진 촬영");
+  expect(wrapper.get('[data-slot="FOOTPRINT-RIGHT"]').text()).toContain("휴대폰으로 촬영 (QR)");
+});
+// 터치 기기 ④의 올리기 전 확인은 확인 창을 만드는 Task 17 Step 4a에서 테스트합니다.
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/media` / Expected: FAIL
+`src/test/media.ts`(테스트 전용):
+
+```ts
+import { vi } from "vitest";
+export function stubMatchMedia(initial: boolean) {
+  let matches = initial;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+  vi.stubGlobal("matchMedia", vi.fn((media: string) => ({
+    get matches() { return matches; }, media, onchange: null,
+    addEventListener: (_type: string, fn: (event: MediaQueryListEvent) => void) => listeners.add(fn),
+    removeEventListener: (_type: string, fn: (event: MediaQueryListEvent) => void) => listeners.delete(fn),
+    addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
+  })));
+  return {
+    set(next: boolean) { matches = next; listeners.forEach((fn) => fn({ matches: next } as MediaQueryListEvent)); },
+    listenerCount: () => listeners.size,
+  };
+}
+// 각 테스트 파일 afterEach: vi.unstubAllGlobals()
+```
+
+- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/media src/app/useTouchInput.test.ts` / Expected: FAIL
 
 - [ ] **Step 3: 구현**
 
-`MediaSlotCard.vue` 템플릿 구조: 제목(`L 왼쪽 발도장` / `R 오른쪽 발도장` / `전체 발 사진` / `발톱 사진`) + 필요 배지(`기본 필요`/`선택`/`유형 확인 후 결정`) → 파일 있으면 미리보기 버튼(`크게 보기`), 상태·품질 칩(`UiChoiceGroup` 3택: 품질 확인 필요/사용 가능/사용 불가, 사유 `UiField`, `[품질 기록 저장]`), `[교체]`(숨은 `input type=file accept="image/jpeg,image/png,image/webp"`), `[삭제…]`(위험) → 파일 없으면 `UiEmptyState`(“아직 올리지 않았습니다”) + `[사진 올리기]` + `[휴대폰으로 촬영 (QR)]`(Task 17 연결 전에는 촬영 경로 링크) + `details > summary “촬영 불가·미제공으로 기록”`(상태 `UiChoiceGroup` 2택 + 사유 + `[기록 저장]`).
+`MediaSlotCard.vue` 템플릿 구조: 뿌리 `article.media-slot-card[data-slot]`(`FOOTPRINT-LEFT`·`FOOTPRINT-RIGHT`·`FOOT_PHOTO`·`NAIL_PHOTO`, Task 17 테스트가 같은 값을 씀) → 제목(`L 왼쪽 발도장` / `R 오른쪽 발도장` / `전체 발 사진` / `발톱 사진`) + 필요 배지(`기본 필요`/`선택`/`유형 확인 후 결정`) → 파일 있으면 미리보기 버튼(`크게 보기`), 상태·품질 칩(`UiChoiceGroup` 3택: 품질 확인 필요/사용 가능/사용 불가, 사유 `UiField`, `[품질 기록 저장]`), `[교체]`(숨은 `input type=file accept="image/jpeg,image/png,image/webp"`, `capture` 없음 — 휴대폰·태블릿은 브라우저 선택 창에서 촬영도 고를 수 있음), `[삭제…]`(위험) → 파일 없으면 `UiEmptyState`(“아직 올리지 않았습니다”) + 올리기 행동(U3: `touch`면 `[사진 촬영]`(대표, 숨은 `input[data-test="capture-input"] capture="environment"`) + `[이미지 업로드]`(숨은 `input[data-test="upload-input"]`), 아니면 `[이미지 업로드]`(대표) + `qr`일 때 `[휴대폰으로 촬영 (QR)]`(Task 17 연결 전에는 촬영 경로 링크)) + `details > summary “촬영 불가·미제공으로 기록”`(상태 `UiChoiceGroup` 2택 + 사유 + `[기록 저장]`). 버튼이 숨은 입력을 `click()`으로 엽니다. 대표 버튼은 카드마다 하나이며, 선택 칸(전체 발·발톱 사진)은 대표 없이 보조 버튼만 둡니다.
+
+`useTouchInput.ts`:
+
+```ts
+// apps/web/src/app/useTouchInput.ts — 사진 올리기 행동 선택 전용(U3). 화면 폭 판단에 쓰지 않습니다.
+import type { Ref } from "vue";
+import { useMediaQuery } from "./useMediaQuery";
+export const TOUCH_INPUT_QUERY = "(hover: none) and (pointer: coarse)";
+export function useTouchInput(): Readonly<Ref<boolean>> {
+  return useMediaQuery(TOUCH_INPUT_QUERY);
+}
+```
+
+`MediaPanel.vue`: `const touch = useTouchInput()`, 새 prop `showQr?: boolean`(기본 true, 촬영 화면은 false). 카드에 `:touch="touch" :qr="!touch && showQr"`를 넘깁니다.
 
 `MediaPanel.vue`(직원 모드): 상단 ‘사진 안내’ 상자 → 한 줄 도움말(“JPEG·PNG·WebP, 10MiB 이하. 좌우를 확인해 주세요.”). 좌우 발도장 2카드(`media-slots`), 전체 발·발톱 사진 카드, 그 밖의 등록 파일 목록(카드). 기존 ‘사진·발도장 추가’ 자유 업로드 폼과 직원 화면의 질문지 사진 목록 삭제. `@pick(file)` 처리는 **현재 코드의 업로드 절차를 그대로** 씁니다(2026-10-18 Codex 지적 1): 부모가 `chosenFile = file`과 **선택값 4개를 모두** 고정한 뒤(2026-10-18 Codex 지적 5: 실제 `MediaSelection`은 `mediaType`·`laterality`·`toeNumber`·`replaceAssetId`) — 신규는 `{ mediaType: kind, laterality, toeNumber: card.toeNumber ?? null, replaceAssetId: null }`(발톱 사진 카드는 발가락 지정 입력값), 교체는 현행 `replace(asset)`처럼 `{ mediaType: asset.mediaType, laterality: asset.laterality, toeNumber: asset.toeNumber, replaceAssetId: asset.id }` — `prepareMediaUpload(file, selection)`(로컬 검사·체크섬·요청 키 생성만, 네트워크 없음)으로 본문을 만들어 기존 `pending = { kind: "upload", file, body, stage: "reserve" }`에 넣고 `execute()`를 호출합니다. `execute()`는 `requestMediaUpload` → 응답 `transport`가 `NODE_JSON`이면 `transferMediaFile`, 아니면 `putMediaFile` → `completeMediaUpload` 순서이며, 결과 불명이면 같은 `pending`(같은 File·본문·요청 키)으로 재확인합니다. 재확인·재전송에서 `prepareMediaUpload`를 다시 부르지 않습니다(새 요청 키가 생기므로). 카드 단위 대표 버튼 문구만 바뀌고 `chosenFile`·`pending` 기반 이탈 확인(LeaveGuard)은 그대로 적용됩니다. 공개(환자) 모드는 기존 배치 유지 + Task 4 삭제 확인.
 
@@ -2983,7 +3180,7 @@ it("관리자·담당 외 직원에게는 입력 폼 대신 확정본과 담당 
 
 - [ ] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/FinalReportsPanel.test.ts` / Expected: FAIL
 
-- [ ] **Step 6: 화면 구현** — `FinalReportsPanel.vue`를 `canEdit`이 거짓이면 `readonly` 보기(확정본 이력 목록 + 선택 개정 내용 + 고객 안내 인쇄 링크 + “담당 시술자가 작성·확정합니다(관리자 확정 권한은 결정 대기입니다)”)만 렌더. 편집 보기: (1) `UiChoiceGroup variant="card" data-test="decision"` 4택, (2) `div[data-test="final-fields"]` 안에 `fieldsFor(decision)` 칸만 `UiField`로(필수 표시: summary·precautions·followUp·closureReason), 내부 메모는 항상 선택 칸, 개정 중이면 `revisionReason` 필수, (3) `aside.customer-preview`(인쇄물과 같은 순서: 현재 상태 요약·관리 방향·주의 안내·추후 확인), (4) `blockingReasons`를 `blockerTarget`으로 “확정 전 확인할 항목” 목록(필드면 `#final-{field}` 포커스, 단계면 `RouterLink`). 대상 칸이 지금 결론에서 숨겨진 경우(예: `SPECIAL_CLOSURE_CARE_BLOCKED`의 관리 방향)는 링크 대신 남은 값과 `[관리 방향 지우기]`를 그 자리에서 보여 줍니다(`data-test="blocker-{코드}"`). 결론을 의료기관 우선·보류로 바꿀 때 관리 방향에 값이 있으면 `UiConfirmDialog`(“관리 방향 입력을 지울까요?”)로 묻고, 취소하면 이전 결론으로 되돌리며 확인하면 `customer.direction = ""`로 비웁니다(2026-10-18 Codex 지적 6, 서버 규칙 `reports.ts:26`과 일치). (5) `WorkActionBar`: 상태 문장(“초안 저장됨 15:20” 등), 보조 `[초안 저장]`, 대표 `[최종확정 검토…]`(비활성일 때 옆 문장 “저장하지 않은 변경이 있습니다. 먼저 초안을 저장해 주세요.”), (6) 확정은 `UiConfirmDialog tone="primary" confirm-label="검토한 작성본 확정" :confirm-disabled="!reviewed"` + `target`(환자·회차·상담일·결론) + 고객 안내 미리보기 + 체크 + `details “기술 정보”`(참조 AI·입력 버전·프롬프트/지식 버전). 참조 AI 선택지 표시는 `formatDateTime(createdAt) · jobStateLabel(...).label · 합성 mock 여부`.
+- [ ] **Step 6: 화면 구현** — `FinalReportsPanel.vue`를 `canEdit`이 거짓이면 `readonly` 보기(확정본 이력 목록 + 선택 개정 내용 + 고객 안내 인쇄 링크 + “담당 시술자가 작성·확정합니다(관리자 확정 권한은 결정 대기입니다)”)만 렌더. 편집 보기: (1) `UiChoiceGroup variant="card" data-test="decision"` 4택, (2) `div[data-test="final-fields"]` 안에 `fieldsFor(decision)` 칸만 `UiField`로(필수 표시: summary·precautions·followUp·closureReason), 내부 메모는 항상 선택 칸, 개정 중이면 `revisionReason` 필수, (3) `aside.customer-preview`(인쇄물과 같은 순서: 현재 상태 요약·관리 방향·주의 안내·추후 확인. `>=1024px`는 작성 칸 오른쪽 열, `<1024px`(태블릿·휴대폰)는 작성 칸 아래 — DOM 순서는 작성 칸 다음으로 고정하고 CSS 격자만 바꿈, U1), (4) `blockingReasons`를 `blockerTarget`으로 “확정 전 확인할 항목” 목록(필드면 `#final-{field}` 포커스, 단계면 `RouterLink`). 대상 칸이 지금 결론에서 숨겨진 경우(예: `SPECIAL_CLOSURE_CARE_BLOCKED`의 관리 방향)는 링크 대신 남은 값과 `[관리 방향 지우기]`를 그 자리에서 보여 줍니다(`data-test="blocker-{코드}"`). 결론을 의료기관 우선·보류로 바꿀 때 관리 방향에 값이 있으면 `UiConfirmDialog`(“관리 방향 입력을 지울까요?”)로 묻고, 취소하면 이전 결론으로 되돌리며 확인하면 `customer.direction = ""`로 비웁니다(2026-10-18 Codex 지적 6, 서버 규칙 `reports.ts:26`과 일치). (5) `WorkActionBar`: 상태 문장(“초안 저장됨 15:20” 등), 보조 `[초안 저장]`, 대표 `[최종확정 검토…]`(비활성일 때 옆 문장 “저장하지 않은 변경이 있습니다. 먼저 초안을 저장해 주세요.”), (6) 확정은 `UiConfirmDialog tone="primary" confirm-label="검토한 작성본 확정" :confirm-disabled="!reviewed"` + `target`(환자·회차·상담일·결론) + 고객 안내 미리보기 + 체크 + `details “기술 정보”`(참조 AI·입력 버전·프롬프트/지식 버전). 참조 AI 선택지 표시는 `formatDateTime(createdAt) · jobStateLabel(...).label · 합성 mock 여부`.
 - [ ] **Step 6a: 화면 상태 구분, 인쇄 제외 안내와 확정 잠금 표시(설계 6절 ⑥·14절, 2026-10-18 Codex 지적 4·5 반영)**
 
   먼저 편집 화면 상태를 `dirty`와 분리해 정의합니다(`finalReportForm.ts`에 추가, 순수 함수):
@@ -3212,11 +3409,11 @@ export const getWorkQueueSummary = (scope: "MINE" | "ORGANIZATION") => requestDa
 - Modify: `package.json`(apps/web 의존성), `package-lock.json`
 - Create: `apps/web/src/components/media/CaptureQr.vue`, `CaptureQr.test.ts`
 - Create: `apps/web/src/pages/CapturePage.vue`, `CapturePage.test.ts`
-- Modify: `apps/web/src/router/index.ts`(경로 `/capture/:consultationId`, `requiresStaff`), `SummaryPanel.vue`·`MediaSlotCard.vue`·`CaptureSummaryCard.vue`의 QR 버튼
+- Modify: `apps/web/src/router/index.ts`(경로 `/capture/:consultationId`, `requiresStaff`), `SummaryPanel.vue`·`MediaSlotCard.vue`·`CaptureSummaryCard.vue`의 QR 버튼(PC에서만, 터치 기기는 ④ 이동 링크 — U3), `MediaPanel.vue`(터치 기기 ④의 올리기 전 확인)
 
 **Interfaces:**
-- Consumes: `MediaSlotCard`(Task 13), 기존 직원 인증 라우터 가드
-- Produces: `<CaptureQr :consultation-id>` — 버튼 → `UiSidePanel` 안 QR + “휴대폰 카메라로 찍어 여세요. 직원 로그인이 필요합니다.” + 주소 텍스트. QR 내용: `${location.origin}/capture/${consultationId}`(토큰·권한 없음)
+- Consumes: `MediaSlotCard`·`useTouchInput`·`stubMatchMedia`(Task 13), 기존 직원 인증 라우터 가드
+- Produces: `<CaptureQr :consultation-id>` — 버튼 → `UiSidePanel` 안 QR + “휴대폰 카메라로 찍어 여세요. QR만으로는 열리지 않고 로그인이 필요합니다.”(U5) + 주소 텍스트. QR 내용: `${location.origin}/capture/${consultationId}`(토큰·권한 없음)
 
 - [ ] **Step 1: 라이브러리 확인(코드 전)** — `qrcode`(npm) 최신 안정 버전의 공식 저장소·라이선스(MIT 여부)·브라우저 ESM 지원·의존성 수를 확인해 결과를 이 계획 Task 17 아래에 기록. 조건(MIT 등 허용 라이선스, 런타임 의존성 최소, 2주 이상 된 버전) 불충족 시 중단하고 사용자에게 대안 보고.
 
@@ -3233,14 +3430,47 @@ it("QR에는 촬영 경로만 담고 토큰·권한 값을 담지 않는다", as
   await wrapper.get("button").trigger("click"); await flushPromises();
   const encoded = atob(bodyGet('[role="dialog"] img').attributes("src")!.split(",")[1]);   // QR은 Teleport된 패널 안
   expect(encoded).toBe(`${location.origin}/capture/${captureId}`);
-  expect(bodyGet('[role="dialog"]').text()).toContain("직원 로그인이 필요합니다");
+  expect(bodyGet('[role="dialog"]').text()).toContain("QR만으로는 열리지 않고 로그인이 필요합니다");
 });
 // CapturePage.test.ts
-it("촬영 화면은 그 상담의 좌우 발도장·사진 카드 4개만 보여 주고 조회 전용이면 올리기가 없다", async () => {
+it("촬영 화면은 그 상담의 좌우 발도장·사진 카드 4개만 보여 준다", async () => {
   const { wrapper } = await mountCapture({ canEdit: true });
   expect(wrapper.findAll(".media-slot-card")).toHaveLength(4);
-  const readOnly = await mountCapture({ canEdit: false });
-  expect(readOnly.wrapper.text()).not.toContain("사진 올리기");
+});
+// V1(2026-10-22): 화면 전체 문자열의 부정 검사는 제목 “… · 발도장·사진 촬영”의 ‘사진 촬영’과 겹쳐, 올리기 행동을 정확히 숨겨도 실패합니다.
+// 올리기 행동은 정확한 버튼 이름과 Task 13의 입력 선택자(capture-input·upload-input)로만 셉니다. 제목은 조회 전용에서도 그대로 둡니다.
+// 고정 응답: mountCapture는 파일 없는 4칸(syntheticMediaList([], canEdit))이며, 편집 여부는 서버 권한값 canEdit만 따릅니다.
+const exactButtons = (wrapper: VueWrapper, name: string) => wrapper.findAll("button").filter((candidate) => candidate.text().trim() === name);
+it.each([
+  [true, true, { capture: 4, upload: 4 }],    // 터치·편집 가능: 빈 칸마다 [사진 촬영] + [이미지 업로드]
+  [false, true, { capture: 0, upload: 4 }],   // PC에서 연 경우·편집 가능: [이미지 업로드]만
+  [true, false, { capture: 0, upload: 0 }],   // 터치·조회 전용
+  [false, false, { capture: 0, upload: 0 }],  // PC·조회 전용
+] as const)("촬영 화면: 터치=%s·편집=%s이면 올리기 버튼·입력이 정해진 수만 있고, 제목은 유지되며 QR은 없다(U3·V1)", async (isTouch, canEdit, expected) => {
+  stubMatchMedia(isTouch);                                                   // afterEach에서 vi.unstubAllGlobals()
+  const { wrapper } = await mountCapture({ canEdit });
+  expect(exactButtons(wrapper, "사진 촬영")).toHaveLength(expected.capture);
+  expect(wrapper.findAll('[data-test="capture-input"]')).toHaveLength(expected.capture);
+  expect(exactButtons(wrapper, "이미지 업로드")).toHaveLength(expected.upload);
+  expect(wrapper.findAll('[data-test="upload-input"]')).toHaveLength(expected.upload);
+  if (!canEdit) expect(wrapper.findAll('input[type="file"]')).toHaveLength(0);   // 교체 입력을 포함한 모든 파일 입력 없음
+  expect(wrapper.get('[data-test="capture-title"]').text()).toContain("발도장·사진 촬영");   // 제목은 조회 전용에서도 유지
+  expect(exactButtons(wrapper, "휴대폰으로 촬영 (QR)")).toHaveLength(0);   // 촬영 화면은 어떤 기기에서도 QR 없음
+});
+// SummaryPanel.test.ts·CaptureSummaryCard.test.ts(U3)
+it.each([[true, "④ 촬영으로 이동 →"], [false, "휴대폰으로 촬영 (QR)"]] as const)("터치=%s이면 요약 패널의 촬영 진입은 '%s'이다", async (isTouch, label) => {
+  stubMatchMedia(isTouch);
+  const { wrapper } = await mountWorkspace({ route: "visit" });
+  const summary = wrapper.get('[data-test="summary-panel"]');
+  expect(summary.text()).toContain(label);
+  expect(summary.text()).not.toContain(isTouch ? "휴대폰으로 촬영 (QR)" : "④ 촬영으로 이동 →");
+});
+it("터치 기기의 촬영 요약 카드는 QR 없이 '④에서 촬영 →' 하나만 둔다", async () => {
+  stubMatchMedia(true);
+  const { wrapper } = await mountWorkspace({ route: "visit" });
+  const card = wrapper.get('[data-test="capture-summary"]');
+  expect(card.text()).toContain("④에서 촬영 →");
+  expect(card.text()).not.toMatch(/QR|④에서 확인/);
 });
 it("로그인하지 않은 상태로 열면 로그인 후 같은 촬영 화면으로 돌아온다", async () => {
   const { router } = await mountCapture({ authenticated: false });
@@ -3250,7 +3480,7 @@ it("로그인하지 않은 상태로 열면 로그인 후 같은 촬영 화면�
 ```
 
 - [ ] **Step 3: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/media/CaptureQr.test.ts src/pages/CapturePage.test.ts` / Expected: FAIL
-- [ ] **Step 4: 구현** — `CaptureQr.vue`: `import QRCode from "qrcode"`, 클릭 시 `QRCode.toDataURL(url, { margin: 1, width: 240 })`, `UiSidePanel` 안 `img alt="상담 촬영 화면 QR 코드"`. `CapturePage.vue`: 상단 “환자 · 회차 · 발도장·사진 촬영”(기존 `getConsultationWork`), `listMedia({ kind: "staff", consultationId })`, `MediaSlotCard` 4개(2열 격자, `<768px`에서도 2열), 파일 선택 input에 `accept="image/*" capture="environment"`(휴대폰 카메라 바로 열기), 하단 “PC 화면에서 ‘목록 다시 확인’을 누르면 반영됩니다”. 라우터: `{ path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true } }`를 직원 레이아웃 children에 추가(작업 공간 밖, 메뉴 아이콘 막대 없이 단순 머리). 권한·업로드는 기존 서비스 그대로.
+- [ ] **Step 4: 구현** — `CaptureQr.vue`: `import QRCode from "qrcode"`, 클릭 시 `QRCode.toDataURL(url, { margin: 1, width: 240 })`, `UiSidePanel` 안 `img alt="상담 촬영 화면 QR 코드"`. `CapturePage.vue`: 상단 `h1[data-test="capture-title"]` “환자 · 회차 · 발도장·사진 촬영”(기존 `getConsultationWork`, 조회 전용에서도 같은 제목, V1), `listMedia({ kind: "staff", consultationId })`, `MediaSlotCard` 4개(2열 격자, `<768px`에서도 2열, `MediaPanel :show-qr="false"`), 파일 입력은 Task 13 카드의 기기별 입력을 그대로 씁니다(터치 기기: `capture="environment"` 입력 + 일반 입력, 모두 `accept="image/jpeg,image/png,image/webp"` — 이전 계획의 `accept="image/*"` 단일 입력은 서버 허용 형식과 맞추려고 바꿈, U3), 하단 “PC 화면에서 ‘목록 다시 확인’을 누르면 반영됩니다”. `SummaryPanel`·`CaptureSummaryCard`(`data-test="capture-summary"`)는 `useTouchInput()`이 참이면 `CaptureQr` 대신 `RouterLink`(“④ 촬영으로 이동 →” / “④에서 촬영 →”)를 렌더하고, 요약 패널에는 발도장 등록 여부 한 줄(“왼쪽 등록됨 · 오른쪽 미등록”)을 함께 둡니다. 라우터: `{ path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true } }`를 직원 레이아웃 children에 추가(작업 공간 밖, 메뉴 아이콘 막대 없이 단순 머리). 권한·업로드는 기존 서비스 그대로.
 - [ ] **Step 4a: 촬영 대상 재확인과 선택 파일의 수명(설계 6절 ④·14절, 2026-10-18 Codex 지적 1·2·5 반영)**
 
   상태 소유: 확인 전 파일은 **부모 `MediaPanel`**이 `captureCandidate`로 보관합니다(카드는 `pick(file)`만 올림).
@@ -3263,7 +3493,8 @@ type CaptureCandidate = {
 };
 ```
 
-  - **선택**(`confirmBeforeUpload`가 켜진 촬영 화면만): `pick(file)` → 파일·상담 ID·칸·선택값·대상 문장·현재 `epoch`를 함께 고정하고 `previewUrl = URL.createObjectURL(file)`. 이때는 네트워크 요청이 없습니다.
+  - **확인을 거치는 경우(U3)**: `confirmBeforeUpload` prop이 켜진 촬영 화면, 또는 **고른 순간** `useTouchInput()`이 참인 ④ 단계. 고른 뒤 판별이 바뀌어도 이미 만든 후보는 확인 창을 유지하고 전송하지 않습니다(Review Focus 6). PC의 ④는 현행대로 고르면 바로 진행합니다.
+  - **선택**(위 경우만): `pick(file)` → 파일·상담 ID·칸·선택값·대상 문장·현재 `epoch`를 함께 고정하고 `previewUrl = URL.createObjectURL(file)`. 이때는 네트워크 요청이 없습니다.
   - **확인 전 취소**: `URL.revokeObjectURL(previewUrl)`, `captureCandidate = null`, 해당 `input.value = ""`.
   - **확인**: `epoch`·상담 ID가 지금과 같은지 다시 확인한 뒤 `revokeObjectURL(previewUrl)`(미리보기만 해제)하고, `chosenFile = file`로 넘겨 Task 13의 업로드 절차(`prepareMediaUpload` 1회 → `pending` → `execute()`)를 시작합니다. 확인 뒤 결과 불명이면 기존 `pending`이 같은 File·본문·요청 키를 보관하며, 재확인에서 `prepareMediaUpload`를 다시 부르지 않습니다. **미리보기 URL 해제와 업로드용 File 폐기는 별개**입니다.
   - **이탈과 무효화(2026-10-18 Codex 지적 12)** — 세 경우를 구분합니다.
@@ -3342,16 +3573,38 @@ it("확인 전 후보가 있으면 새로고침 확인을 띄운다", async () =
   window.dispatchEvent(event);
   expect(event.defaultPrevented).toBe(true);
 });
+// MediaPanel.test.ts — U3·Review Focus 6: 터치 기기의 ④는 올리기 전 확인, PC의 ④는 현행대로 바로 진행
+it("터치 기기의 ④에서 고르면 확인 창이 열리고, 판별이 PC로 바뀌어도 후보·확인 창을 유지하며 전송하지 않는다", async () => {
+  const media = stubMatchMedia(true);
+  const { wrapper, api } = await openWithFootprints(["LEFT"]);
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-RIGHT"] [data-test="capture-input"]'));
+  expect(bodyGet('[data-test="capture-confirm"]').text()).toContain("오른쪽 발도장");
+  media.set(false); await flushPromises();                                    // 키보드·트랙패드 연결
+  expect(bodyFind('[data-test="capture-confirm"]')).not.toBeNull();           // 확인 여부는 고른 순간에 정해짐
+  for (const fn of [api.prepareMediaUpload, api.requestMediaUpload, api.transferMediaFile, api.putMediaFile, api.completeMediaUpload]) expect(fn).not.toHaveBeenCalled();
+  // 판별 변경 시 버튼 구성 전환은 Task 13(MediaPanel ‘판별값에 따라 카드의 행동을 바꾸고…’)이 검사합니다. 여기서는 확인 창·전송만 봅니다(V3-B).
+  await bodyGet('[data-test="capture-confirm"] [data-test="confirm"]').trigger("click"); await flushPromises();
+  expect(api.prepareMediaUpload).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({ mediaType: "FOOTPRINT", laterality: "RIGHT" }));
+});
+it("PC의 ④는 고르면 확인 창 없이 기존 업로드 절차를 시작한다", async () => {
+  stubMatchMedia(false);
+  const { wrapper, api } = await openWithFootprints(["LEFT"]);
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-RIGHT"] [data-test="upload-input"]'));
+  expect(bodyFind('[data-test="capture-confirm"]')).toBeNull();
+  expect(api.prepareMediaUpload).toHaveBeenCalledTimes(1);
+});
 ```
+
+  (위 기존 사례의 `input[type="file"]` 선택자는 jsdom 기본(판별 거짓 = PC)에서 카드의 `upload-input` 하나를 가리킵니다. 터치 사례는 `stubMatchMedia(true)`와 `data-test` 선택자를 씁니다.)
 
   (`requestMediaUpload` 응답의 `transport`는 2026-10-18 기준 `packages/contracts/src/media.ts`의 `z.literal("NODE_JSON").optional()`이며 착수 시 다시 대조합니다. 결과 불명 재확인 버튼 문구 “같은 파일 요청 다시 확인”은 현행 `MediaPanel.vue` 문구입니다.)
 
   구현:
   - `CapturePage.vue` 맨 위에 `div[data-test="capture-target"]`(큰 글씨, `formatDate`)를 둡니다.
-  - `MediaPanel`에 `confirmBeforeUpload?: boolean` prop을 추가합니다. 촬영 화면만 true이고 PC 화면은 현행대로 고르면 바로 진행합니다.
+  - `MediaPanel`에 `confirmBeforeUpload?: boolean` prop을 추가합니다. 촬영 화면은 true입니다. `pick(file)` 처리에서 `const confirm = props.confirmBeforeUpload || touch.value`를 **그 순간 한 번** 계산해 후보를 만들지 바로 진행할지 정하며, 이후 `touch` 변화는 그 후보에 영향을 주지 않습니다(U3, Review Focus 6). PC 화면의 ④는 현행대로 고르면 바로 진행합니다.
   - 확인 대화상자는 `UiConfirmDialog tone="primary" confirm-label="이 칸에 올리기" data-test="capture-confirm"`이며 미리보기 `img`와 대상 문장을 보여 줍니다.
   - 카드 `targetLabel`은 부모가 `work.consultation`(환자·회차)과 칸 이름으로 만듭니다.
-  - 휴대폰 사진첩에 사진이 남는지는 화면에서 단정하지 않고 Task 23 실기기 관찰 항목으로 기록합니다.
+  - 휴대폰 사진첩에 사진이 남는지는 화면에서 단정하지 않고 Task 23 Step 2b(실기기 쓰기 검증)의 관찰 항목으로 기록합니다.
 
 - [ ] **Step 5: 통과 확인** — Run: `npm run test --workspace @outfoot/web && npm run build` / Expected: PASS, 번들 비밀값 검사 통과
 - [ ] **Step 6: 검토 준비**
@@ -3396,7 +3649,7 @@ it("작업함 조회에 실패하면 건수를 0으로 보이지 않고 다시 �
 ```
 
 - [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/pages/HomePage.test.ts src/layouts/StaffLayout.test.ts` / Expected: FAIL
-- [ ] **Step 3: 구현** — `HomePage.vue`: 인사(`session.displayName`) → 검색 폼(환자 이름·전화번호, 제출 시 `/patients?query=`가 아닌 **메모리 전달**로 환자 목록 검색 실행 — 기존 P32 원칙대로 URL에 검색어를 남기지 않음) + `RouterLink “신규 접수”` → `내 담당 | 기관 전체` 토글(`UiChoiceGroup` 칩) → 5개 `button[data-test="queue-tab"]`(선택 시 `searchConsultations({ queue, assignee, status: "OPEN", limit: 20 })`) → 행 목록(`data-test="queue-row"`: 환자·회차·유형·제출 시각·`safetyBadge`, 클릭 시 `defaultStepFor` 경로). 관리자는 오른쪽에 ‘관리 확인 필요’ 카드 자리(Task 21에서 연결). 767px 이하에서는 검색·작업함 묶음이 첫 화면에 들어오도록 인사 문장을 생략하고, 작업함 위에 “휴대폰 촬영: PC 화면의 QR을 휴대폰 카메라로 찍어 여세요” 한 줄과 ‘방문·사진 작성 중’ 묶음 행의 보조 링크 ‘촬영 화면 열기’(`/capture/:id`)를 둔다(앱 안 QR 스캐너는 만들지 않음 — 휴대폰 기본 카메라 사용). 테스트 추가: 360px 폭 마운트에서 `queue-tab`이 인사 문장보다 앞쪽 DOM 순서에 있고 ‘방문·사진 작성 중’ 행에 `/capture/` 링크가 있다. `StaffLayout.vue`: 메뉴를 위 구성으로(`side-nav-new`는 `primary-button` 모양 링크), 묶음 제목(상담 관리/환자 관리/운영 관리) 삭제, 관리 3개는 ‘관리’ 제목 아래. `redirect.ts` 기본 이동을 `/home`.
+- [ ] **Step 3: 구현** — `HomePage.vue`: 인사(`session.displayName`) → 검색 폼(환자 이름·전화번호, 제출 시 `/patients?query=`가 아닌 **메모리 전달**로 환자 목록 검색 실행 — 기존 P32 원칙대로 URL에 검색어를 남기지 않음) + `RouterLink “신규 접수”` → `내 담당 | 기관 전체` 토글(`UiChoiceGroup` 칩) → 5개 `button[data-test="queue-tab"]`(선택 시 `searchConsultations({ queue, assignee, status: "OPEN", limit: 20 })`) → 행 목록(`data-test="queue-row"`: 환자·회차·유형·제출 시각·`safetyBadge`, 클릭 시 `defaultStepFor` 경로). 관리자는 오른쪽에 ‘관리 확인 필요’ 카드 자리(Task 21에서 연결). 767px 이하에서는 검색·작업함 묶음이 첫 화면에 들어오도록 인사 문장을 생략하고, 작업함 위에 “촬영 화면에서 바로 사진을 찍거나 이미지를 올릴 수 있습니다” 한 줄(2026-10-20 문구 갱신, U3)과 ‘방문·사진 작성 중’ 묶음 행의 보조 링크 ‘촬영 화면 열기’(`/capture/:id`)를 둔다(앱 안 QR 스캐너는 만들지 않음 — PC의 QR은 휴대폰 기본 카메라로 읽음). 테스트 추가: 360px 폭 마운트에서 `queue-tab`이 인사 문장보다 앞쪽 DOM 순서에 있고 ‘방문·사진 작성 중’ 행에 `/capture/` 링크가 있다. **태블릿(768~1023px, U1)**: PC와 같은 순서를 유지하고 묶음 탭은 3열 격자(`@media (768px <= width < 1024px) { .queue-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }`), 행은 두 줄(환자·주의 표시 / 유형·제출 시각)과 오른쪽 다음 행동으로 둡니다. 폭 흉내로 통과시키는 단위 테스트는 두지 않고 Task 23의 820×1180 캡처로 확인합니다. `StaffLayout.vue`: 메뉴를 위 구성으로(`side-nav-new`는 `primary-button` 모양 링크), 묶음 제목(상담 관리/환자 관리/운영 관리) 삭제, 관리 3개는 ‘관리’ 제목 아래. `redirect.ts` 기본 이동을 `/home`.
 - [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(로그인 후 이동 기대값 `/home`으로 갱신)
 - [ ] **Step 5: 검토 준비**
 
@@ -3410,8 +3663,8 @@ it("작업함 조회에 실패하면 건수를 0으로 보이지 않고 다시 �
 
 **Interfaces:**
 - Produces:
-  - `<FilterBar v-model:query :chips="Array<{ value: string; label: string }>" v-model:chip :more-count @submit>` + slot `more`(1024 이상 접힘 영역, 미만 `UiSidePanel side="bottom"`)
-  - `<DataList :rows :columns="Array<{ key: string; label: string; class?: string }>" :row-to="(row) => RouteLocationRaw" :next-action="(row) => { label: string; to: RouteLocationRaw } | null">` slot `cell-<key>`, slot `card`(767px 이하 카드)
+  - `<FilterBar v-model:query :chips="Array<{ value: string; label: string }>" v-model:chip :more-count :more-layout="'responsive' | 'inline'" @submit>` + slot `more`(`responsive`(기본): 1024 이상 접힘 영역, 미만 `UiSidePanel side="bottom"` / `inline`: 모든 폭에서 접힘 영역 — 관리자 화면 전용, U2)
+  - `<DataList :rows :columns="Array<{ key: string; label: string; class?: string }>" :row-to="(row) => RouteLocationRaw" :next-action="(row) => { label: string; to: RouteLocationRaw } | null" :cards="boolean">` slot `cell-<key>`, slot `card`(767px 이하 카드). `cards`(기본 true)가 거짓이면 모든 폭에서 표를 `div.table-scroll`(자기 영역 안 가로 스크롤) 안에 렌더하고 카드를 만들지 않습니다(관리자 화면 전용, U2)
 
 - [ ] **Step 1: 실패 테스트**
 
@@ -3444,7 +3697,7 @@ it("환자 상세 회차에서 접수 단계 상담에는 '최종결과' 링크�
 ```
 
 - [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/lists src/components/consultations src/components/patients` / Expected: FAIL
-- [ ] **Step 3: 구현** — `FilterBar`: `form.filter-bar[role=search]` 안 검색 입력 + `[검색]`, `div.filter-chips`(`UiChoiceGroup` 칩, 선택 즉시 `submit`), `[필터 더보기 (N)]`(적용된 추가 조건 수). `DataList`: `>=1024px` 표(`table.data-table`, 각 행 첫 칸 `RouterLink.row-link`가 행 전체를 덮도록 `::after { position:absolute; inset:0 }`, 마지막 칸 `.next-action`), `768~1023px` 같은 표에서 `class: "compact"` 열은 보조 줄로 합침, `<768px` `ul.record-cards`(카드 전체 링크, 진한 버튼 없음). `ConsultationListPanel`: 위 안내 상자·장문 도움말 삭제(주의 도움말은 ‘필터 더보기’ 안 `field-help`), 상태 칩 6개, 담당자·유형·주의는 더보기로, `rowTo = workSteps.find(step => step.key === defaultStepFor(row.status, row.questionnaireLink?.state ?? null))!.path(row.id)`, `nextAction`은 ‘다음: {단계 라벨}’. 담당자 열은 ‘시술자 김 · 조회 전용’ 한 줄. `PatientListPanel` 같은 구조(검색 + 표/카드, 신규 환자 등록은 위쪽 보조 버튼). `PatientDetailPanel:367` 회차 행: `rowTo` 동일 규칙, ‘최종결과’ 링크는 `status === "FINALIZED"`일 때만.
+- [ ] **Step 3: 구현** — `FilterBar`: `form.filter-bar[role=search]` 안 검색 입력 + `[검색]`, `div.filter-chips`(`UiChoiceGroup` 칩, 선택 즉시 `submit`), `[필터 더보기 (N)]`(적용된 추가 조건 수). `DataList`: `>=1024px` 표(`table.data-table`, 각 행 첫 칸 `RouterLink.row-link`가 행 전체를 덮도록 `::after { position:absolute; inset:0 }`, 마지막 칸 `.next-action`), `768~1023px` 같은 표에서 `class: "compact"` 열은 보조 줄로 합침(태블릿 상담 목록 기준: 환자·회차 칸 아래 유형·접수일, 상태 칸 아래 담당 → 4열 ‘환자·회차 / 상태·담당 / 주의 / 다음 행동’, U1), `<768px` `ul.record-cards`(카드 전체 링크, 진한 버튼 없음). `cards=false`면 `ul.record-cards`를 아예 렌더하지 않고, 표에 폭별 숨김 클래스(`desktop-only` 등)를 붙이지 않은 채 `div.table-scroll { overflow-x: auto; }` 안에 둡니다(페이지 전체 가로 스크롤 없음, U2). 테스트 추가(`lists.test.ts`): `cards=false`이면 `ul.record-cards`가 없고 `div.table-scroll > table.data-table`이 있으며 표에 `desktop-only`·`mobile-only` 클래스가 없음. `FilterBar more-layout="inline"`은 `stubMatchMedia(true)`(좁은 화면 조건 참)에서도 `[필터 더보기]`가 `UiSidePanel`(Teleport)을 열지 않고 폼 안의 `details` 접힘 영역을 엶(`bodyFind('[role="dialog"]')`가 null). `ConsultationListPanel`: 위 안내 상자·장문 도움말 삭제(주의 도움말은 ‘필터 더보기’ 안 `field-help`), 상태 칩 6개, 담당자·유형·주의는 더보기로, `rowTo = workSteps.find(step => step.key === defaultStepFor(row.status, row.questionnaireLink?.state ?? null))!.path(row.id)`, `nextAction`은 ‘다음: {단계 라벨}’. 담당자 열은 ‘시술자 김 · 조회 전용’ 한 줄. `PatientListPanel` 같은 구조(검색 + 표/카드, 신규 환자 등록은 위쪽 보조 버튼). `PatientDetailPanel:367` 회차 행: `rowTo` 동일 규칙, ‘최종결과’ 링크는 `status === "FINALIZED"`일 때만.
 - [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(필터 메모리 유지·더 보기·검색 결과 없음/데이터 없음 구분 기존 테스트 포함)
 - [ ] **Step 5: 검토 준비**
 
@@ -3655,9 +3908,10 @@ it("삭제가 409로 거부되면 대기 없이 창이 닫히고 다시 조회�
   expect(wrapper.text()).toContain("다른 변경이 먼저 반영됐습니다");
   expect(wrapper.text()).not.toContain("삭제 결과 확인 필요");
 });
-it("감사 기록 기본 분류는 '직원 업무'이고 기존 필터(actorType=STAFF)로만 조회하며, 총건수 없이 위치를 보인다", async () => {
+it("감사 기록 기본 분류는 '시술자·관리자 업무'이고 기존 필터(actorType=STAFF)로만 조회하며, 총건수 없이 위치를 보인다", async () => {
   const { wrapper, api } = await mountAdmin("/admin/records/audit");
-  expect(wrapper.find('.filter-chips input:checked').element.parentElement?.textContent).toContain("직원 업무");
+  expect(wrapper.find('.filter-chips input:checked').element.parentElement?.textContent).toContain("시술자·관리자 업무");
+  expect(wrapper.text()).not.toContain("직원");   // U5
   expect(api.searchAuditRecords).toHaveBeenLastCalledWith(expect.objectContaining({ actorType: "STAFF" }));
   expect(wrapper.text()).toMatch(/1–\d+번째 기록/);
   expect(wrapper.text()).not.toMatch(/\/ \d+건/);
@@ -3679,10 +3933,18 @@ it("관리자 홈에 관리 확인 필요 카드가 보이고 자동 변경 버�
   expect(card.text()).toContain("시술자 최 · 진행 상담 2");
   expect(card.findAll("button")).toHaveLength(0);
 });
+it.each(["/admin/users", "/admin/records/consultations", "/admin/records/audit"])("%s는 PC 최적화 — 좁은 화면 조건에서도 카드·아래 필터 패널 없이 표를 표 영역 안에 둔다(U2)", async (path) => {
+  stubMatchMedia(true);
+  const { wrapper } = await mountAdmin(path);
+  expect(wrapper.find("ul.record-cards").exists()).toBe(false);
+  expect(wrapper.find(".table-scroll table.data-table").exists()).toBe(true);
+  await wrapper.findAll("button").find((candidate) => candidate.text().startsWith("필터 더보기"))!.trigger("click"); await flushPromises();
+  expect(bodyFind('[role="dialog"]')).toBeNull();
+});
 ```
 
 - [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/admin src/pages` / Expected: FAIL
-- [ ] **Step 3: 구현** — `AdminPage.vue`: 경로별 `UiBreadcrumb [관리, 화면]` + `h1`(사용자/상담 기록/감사 기록) + 한 줄 설명(Task 5 문구), `local-tabs` 삭제. `AdminUsersPanel`: `FilterBar`(검색 + 칩 전체·사용 중·사용 중지·확인 필요) + `DataList`(767px 이하 카드) + 행 클릭 시 `UiSidePanel title="{이름} 계정"` 안에 기존 계정 관리 대화상자 내용(정보 dl, `[로그인 차단 다시 맞추기]`(문구 변경), 역할 변경, 비밀번호 초기화, 사용 중지/다시 사용 — 기존 2단계 확인 유지)과 “담당 진행 상담 N건”(기존 `searchConsultations({ assignee: id, status: "OPEN", limit: 50 })`, 50 이상이면 “50건 이상”). 배지 ‘로그인 차단 동기화 필요’ → ‘로그인 차단 확인 필요’. `[사용자 등록]`만 대표 버튼. `AdminRecordsPanel`: 이중 `fieldset` 삭제, `FilterBar`(검색 + 칩 전체·일반·삭제됨, 더보기: 담당자·상태·유형 칩·기간), 행 = `RouterLink “상담 열기”` + `details[data-test="row-menu"] > summary “⋯”` 안 `button.secondary-button “개정 이력”` · `hr` · `button.danger-button[data-test="delete-open"] “상담 삭제…”`, 삭제는 `UiConfirmDialog`(대상: 환자·회차·상담일, 본문: 영향 문장 + `UiField label="삭제 사유" required` textarea, `confirm-disabled`=사유 공백), 결과 확인 대기 줄은 기존 동작 유지. **결과 불명 대기 유지(재검토 N5)** — 현행 `AdminRecordsPanel.vue:81`의 조건을 그대로 옮깁니다: `:busy="busy"`, `:cancel-disabled="!!requests.pending[selected.id]"`, `:confirm-disabled="!reason.trim() || !fresh || !!requests.pending[selected.id]"`, 사유 `textarea :disabled="busy || !!requests.pending[selected.id]"`, 대기 중이면 본문에 `[같은 요청으로 결과 확인]`(`data-test="delete-recover"`, `remove(selected.id)`, `:disabled="busy"`)·`[닫고 나중에 확인]`(`selected = null`, `:disabled="busy"`), `@cancel="!busy && !requests.pending[selected.id] && (selected = null)"`(현행 `@close`와 같은 조건), `@confirm="remove()"`. `remove()`·`fail()`의 오류 처리(4xx면 `requests.clear`·`selected = null`로 창 닫힘, 네트워크·5xx면 대기 유지)와 `requests.pending` 보관은 바꾸지 않습니다. 감사(2026-10-18 Codex 지적 14 — **기존 `auditSearchSchema`만 사용, 서버·계약 변경 없음**): 빠른 분류 칩은 기존 단일 값 필터의 조합으로만 만듭니다 — `직원 업무(기본)` = `actorType: "STAFF"`, `로그인 성공` = `action: "LOGIN_SUCCEEDED"`, `로그인 실패` = `action: "LOGIN_FAILED"`, `계정 관리` = `actorType: "STAFF", entityType: "APP_USER"`, `질문지 제출` = `action: "QUESTIONNAIRE_SUBMITTED"`(재검토 F7: 공개 링크 행위자에는 질문지 사진 업로드 기록도 섞이므로 행위로 거름), `전체` = 조건 없음. 현재 페이지 결과를 화면에서 다시 거르지 않습니다. 기간·행위자·결과는 더보기. 위치 표시는 총건수 없이 `“{start}–{end}번째 기록”` + `[이전] [다음]`(다음은 `nextCursor`가 있을 때만, 이전은 화면이 기억한 커서 스택). 상세는 `UiSidePanel`, 수집 범위 설명은 `details data-tech “수집 범위 안내”`. 모든 버튼에 `primary-button|secondary-button|danger-button` 중 하나. `HomePage`: 관리자면 `getAdminAttention()` 카드(`data-test="attention"`, 각 줄은 `RouterLink`로 사용자 화면·상담 목록 필터 이동).
+- [ ] **Step 3: 구현** — `AdminPage.vue`: 경로별 `UiBreadcrumb [관리, 화면]` + `h1`(사용자/상담 기록/감사 기록) + 한 줄 설명(Task 5 문구), `local-tabs` 삭제. **PC 최적화(U2)**: 세 관리 화면의 목록은 모두 `DataList :cards="false"`(카드 전환 없음, 표 영역 안 가로 스크롤)와 `FilterBar more-layout="inline"`(아래 패널 없음)을 씁니다. 오른쪽 패널(`UiSidePanel`)은 기존 규칙대로 화면 폭을 넘지 않습니다. `AdminUsersPanel`: `FilterBar`(검색 + 칩 전체·사용 중·사용 중지·확인 필요) + `DataList`(카드 전환 없음) + 행 클릭 시 `UiSidePanel title="{이름} 계정"` 안에 기존 계정 관리 대화상자 내용(정보 dl, `[로그인 차단 다시 맞추기]`(문구 변경), 역할 변경, 비밀번호 초기화, 사용 중지/다시 사용 — 기존 2단계 확인 유지)과 “담당 진행 상담 N건”(기존 `searchConsultations({ assignee: id, status: "OPEN", limit: 50 })`, 50 이상이면 “50건 이상”). 배지 ‘로그인 차단 동기화 필요’ → ‘로그인 차단 확인 필요’. `[사용자 등록]`만 대표 버튼. `AdminRecordsPanel`: 이중 `fieldset` 삭제, `FilterBar`(검색 + 칩 전체·일반·삭제됨, 더보기: 담당자·상태·유형 칩·기간), 행 = `RouterLink “상담 열기”` + `details[data-test="row-menu"] > summary “⋯”` 안 `button.secondary-button “개정 이력”` · `hr` · `button.danger-button[data-test="delete-open"] “상담 삭제…”`, 삭제는 `UiConfirmDialog`(대상: 환자·회차·상담일, 본문: 영향 문장 + `UiField label="삭제 사유" required` textarea, `confirm-disabled`=사유 공백), 결과 확인 대기 줄은 기존 동작 유지. **결과 불명 대기 유지(재검토 N5)** — 현행 `AdminRecordsPanel.vue:81`의 조건을 그대로 옮깁니다: `:busy="busy"`, `:cancel-disabled="!!requests.pending[selected.id]"`, `:confirm-disabled="!reason.trim() || !fresh || !!requests.pending[selected.id]"`, 사유 `textarea :disabled="busy || !!requests.pending[selected.id]"`, 대기 중이면 본문에 `[같은 요청으로 결과 확인]`(`data-test="delete-recover"`, `remove(selected.id)`, `:disabled="busy"`)·`[닫고 나중에 확인]`(`selected = null`, `:disabled="busy"`), `@cancel="!busy && !requests.pending[selected.id] && (selected = null)"`(현행 `@close`와 같은 조건), `@confirm="remove()"`. `remove()`·`fail()`의 오류 처리(4xx면 `requests.clear`·`selected = null`로 창 닫힘, 네트워크·5xx면 대기 유지)와 `requests.pending` 보관은 바꾸지 않습니다. 감사(2026-10-18 Codex 지적 14 — **기존 `auditSearchSchema`만 사용, 서버·계약 변경 없음**): 빠른 분류 칩은 기존 단일 값 필터의 조합으로만 만듭니다 — `시술자·관리자 업무(기본)` = `actorType: "STAFF"`(U5: 이름만 변경), `로그인 성공` = `action: "LOGIN_SUCCEEDED"`, `로그인 실패` = `action: "LOGIN_FAILED"`, `계정 관리` = `actorType: "STAFF", entityType: "APP_USER"`, `질문지 제출` = `action: "QUESTIONNAIRE_SUBMITTED"`(재검토 F7: 공개 링크 행위자에는 질문지 사진 업로드 기록도 섞이므로 행위로 거름), `전체` = 조건 없음. 현재 페이지 결과를 화면에서 다시 거르지 않습니다. 기간·행위자·결과는 더보기. 위치 표시는 총건수 없이 `“{start}–{end}번째 기록”` + `[이전] [다음]`(다음은 `nextCursor`가 있을 때만, 이전은 화면이 기억한 커서 스택). 상세는 `UiSidePanel`, 수집 범위 설명은 `details data-tech “수집 범위 안내”`. 모든 버튼에 `primary-button|secondary-button|danger-button` 중 하나. `HomePage`: 관리자면 `getAdminAttention()` 카드(`data-test="attention"`, 각 줄은 `RouterLink`로 사용자 화면·상담 목록 필터 이동).
 - [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(계정관리 결과 불명·FAILED 동기화·삭제 재전송 기존 테스트 포함)
 - [ ] **Step 5: 검토 준비**
 
@@ -3691,7 +3953,7 @@ it("관리자 홈에 관리 확인 필요 카드가 보이고 자동 변경 버�
 ### Task 23: 문서 갱신·4개 폭 시각 확인·전체 회귀
 
 **Files:**
-- Modify: `docs/04_SCREENS.md`(메뉴·경로·단계 6개·홈·촬영 경로), `docs/07_DESIGN_SYSTEM.md`(상태 색·버튼·피드백·공통 컴포넌트·반응형), `docs/18_FRONTEND_SCREEN_CONTENT_PLAN.md`(화면별 구성 갱신 절), `docs/10_API_CONTRACT.md`(`/consultations/:id/steps`, `/consultations/queue-summary`, `queue` 검색 조건, `/admin/attention`), `docs/14_ACCEPTANCE_TESTS.md`(UI 재설계 확인 항목), `docs/15_TASKS.md`(작업 행·기록), `docs/02_DECISIONS.md`(새 구현 제안 P번호: 작업 공간·단계 6개·작업함 묶음 규칙·QR 진입), `README.md`(상태 줄)
+- Modify: `docs/04_SCREENS.md`(메뉴·경로·단계 6개·홈·촬영 경로·기기별 사진 올리기), `docs/07_DESIGN_SYSTEM.md`(상태 색·버튼·피드백·공통 컴포넌트·반응형 — 태블릿 768~1023px·입력 방식 판별·관리자 PC 최적화 포함, U1~U3), `docs/18_FRONTEND_SCREEN_CONTENT_PLAN.md`(화면별 구성 갱신 절), `docs/10_API_CONTRACT.md`(`/consultations/:id/steps`, `/consultations/queue-summary`, `queue` 검색 조건, `/admin/attention`), `docs/14_ACCEPTANCE_TESTS.md`(UI 재설계 확인 항목), `docs/15_TASKS.md`(작업 행·기록), `docs/02_DECISIONS.md`(새 구현 제안 P번호: 작업 공간·단계 6개·작업함 묶음 규칙·QR 진입), `README.md`(상태 줄)
 - Modify: `docs/plans/2026-10-16-ui-flow-layout-redesign.md`(구현 결과 표시)
 
 - [ ] **Step 1: 전체 검사**
@@ -3699,21 +3961,25 @@ it("관리자 홈에 관리 확인 필요 카드가 보이고 자동 변경 버�
 Run: `npm run typecheck && npm run lint && npm test && npm run build` + 전환 후 서버·DB 검사 명령(README 기준)
 Expected: 모두 통과. 실패는 그대로 기록하고 통과로 바꾸지 않음.
 
-- [ ] **Step 2: 4개 폭 캡처 비교(조회만)**
+- [ ] **Step 2: 폭별 캡처 비교(조회만)**
 
-Task 0과 같은 방법·경로로 캡처(+ `/home`, `/capture/:id`). 확인 표를 `docs/15_TASKS.md` 작업 기록에 남김:
+**쓰기 차단(V4)**: Task 0과 같은 요청 가로채기(쓰기 요청 차단, 조회 요청과 Task 0이 허용한 공개 질문지 열기만 통과)를 이 Step 내내 유지하고 풀지 않습니다. 사진 업로드 관련 경로 — 업로드 예약 `POST /consultations/:id/media/upload-request`, 전송 `POST /consultations/:id/media/transfer`(Node) 또는 저장소 `PUT`(서명 주소), 완료 `POST /consultations/:id/media/complete`(현행 `apps/web/src/services/media.ts`, 착수 시 다시 대조) — 도 차단 대상입니다. 캡처·입력 방식 검수는 기준선 A·B 상담에서 조회·선택·취소까지만 합니다. 모달 층 ⑥·⑦은 아래 자체 절차(가로채기·미전송 증거·종료)를 그대로 따릅니다. 실제 업로드와 실기기 확인은 아래 **Step 2b**에서 따로 합니다(설계 12절 ‘합성 데이터·조회만, 쓰기는 별도 승인된 검증에서’).
+
+Task 0과 같은 방법·경로로 캡처(+ `/home`, `/capture/:id`). 시술자 경로는 **820×1180**(태블릿 세로, 배율 1)을 더하며 기준선이 없으므로 설계 15절 시안과 비교합니다. 관리자 경로(`/admin/*`)는 1440×900·1024×768만 배치를 비교하고, 768·360에서는 페이지 전체 가로 스크롤이 없는지만 봅니다(U1·U2). 확인 표를 `docs/15_TASKS.md` 작업 기록에 남김:
 
 | 확인 | 기준 |
 | --- | --- |
-| 첫 화면 첫 할 일 | 고정 화면 크기에서 확인: 1440×900, 1024×768, 768×1024, 360×800, 배율 1. 각 크기의 첫 화면(스크롤 0) 안에 대표 행동 또는 첫 입력이 보임 |
+| 첫 화면 첫 할 일 | 고정 화면 크기에서 확인: 1440×900, 1024×768, 820×1180(시술자 경로만), 768×1024, 360×800, 배율 1(관리자 경로는 1440×900·1024×768만). 각 크기의 첫 화면(스크롤 0) 안에 대표 행동 또는 첫 입력이 보임 |
 | 방문상담 높이 | 1440×900·배율 1, Task 0의 기준선 합성 상담(발톱+통증·인솔, 고정 응답), 방문 기록 없음(초기 상태), 접힘 영역 기본값 그대로에서 페이지 높이 ≤ 약 3,500px (같은 조건의 Task 0 기준선 약 12,200px) |
-| 가로 스크롤 | 모든 폭에서 `scrollWidth === clientWidth` |
+| 가로 스크롤 | 모든 폭에서 `scrollWidth === clientWidth`(페이지 전체). 관리자 표는 `.table-scroll` 안에서만 가로로 스크롤됨 |
+| 태블릿 배치(U1) | 820×1180에서: 메뉴 막대 72px(글자 포함), 단계 막대 6칸이 한 줄(가로 스크롤 없음)이고 현재 단계 표시가 하나, `[요약·주의]`가 정보 줄 끝에 있고 패널이 화면 폭을 넘지 않음, 하단 행동 바가 한 줄, ⑥ 미리보기가 작성 칸 아래 |
+| 입력 방식(U3, V2 화면별 기준) | 같은 1440×900 화면을 ① 기본(마우스) ② 터치 흉내(CDP `Emulation.setTouchEmulationEnabled({ enabled: true, maxTouchPoints: 5 })` 등)로 열고, 각 경우의 `matchMedia("(hover: none) and (pointer: coarse)").matches` **실제 값**을 기록합니다. 판별은 화면 폭이 아니라 `useTouchInput()`의 이 조건 하나입니다. 값이 바뀌지 않으면 ‘미검증’으로 남기고 Step 2b의 실기기 관찰로 확인합니다(흉내 결과를 실기기 통과로 쓰지 않음). 화면별 기준(행동 표시는 기존 조건 — 파일 유무·현재 서버 권한값 — 을 그대로 따르며, 모든 카드에 항상 올리기 버튼이 있다는 뜻이 아님): **④ 올리기 가능한 카드**(파일 없음·`media.canEdit` 참) — 터치: `[사진 촬영]`+`[이미지 업로드]`, QR 없음 / PC: `[이미지 업로드]`+`[휴대폰으로 촬영 (QR)]`, `capture-input` 없음. **요약 패널** — 터치: “④ 촬영으로 이동 →”+발도장 등록 여부, QR 없음 / PC: 기존 계획의 `[휴대폰으로 촬영 (QR)]` 진입. **촬영 요약 카드** — 터치: “④에서 촬영 →” 하나, QR·“④에서 확인 →” 없음 / PC: `[휴대폰으로 촬영 (QR)]`+“④에서 확인 →”. **촬영 전용 화면**(`/capture/:id`) — 터치: `[사진 촬영]`+`[이미지 업로드]` / PC: `[이미지 업로드]` / 모든 기기에서 QR 없음. 요약 패널·촬영 요약 카드에는 업로드 입력을 두지 않습니다. 확인 흐름(쓰기 없이, V4): 촬영 전용 화면은 기기와 관계없이, ④는 **고른 순간** 터치일 때만 — 파일 선택 → 미리보기·대상 확인 → `취소`까지만 합니다. 확인 창이 열린 채 터치 흉내를 끄면 창이 사라지거나 자동 전송되지 않는지 봅니다. 미전송 증거: 가로채기 기록에서 업로드 예약·전송·완료 요청이 **0건**이어야 하며, 한 건이라도 잡히면 `failRequest`로 끝내(서버 미전달) 그 회차를 실패·무효로 기록합니다. PC ④는 고르면 즉시 업로드가 시작되므로 이 Step에서 파일을 고르지 않고 Task 17 Step 4a 단위 테스트로만 확인합니다 |
 | 문구 | `uiCopy.test.ts` 통과 + 캡처에 코드·시스템 용어 없음 |
 | 경계 폭 | 정수 폭 767·768·1023·1024·1279·1280과 **경계 바로 아래 소수 CSS 폭 767.5·1023.5·1279.5**에서 단계 목록·가로 막대·선택 메뉴 중 정확히 하나만 보이고 겹침·빈 영역이 없음. 소수 폭은 브라우저 확대 200%에서 창 폭 1535·2047·2559px처럼 만들고, 그때의 `window.innerWidth`·`visualViewport.width`·`matchMedia` 결과를 **실제 측정값으로 기록**합니다(배율 계산 추정값만 쓰지 않음). 만들 수 없으면 ‘미검증’으로 남깁니다(재검토 F10) |
 | 입력 높이 | 실제 렌더링에서 `getBoundingClientRect().height`로 측정: **직원 화면**(최종결과·관리자 필터 등)의 버튼·입력·선택 상자는 44px 이상, **환자 질문지**의 선택 행·입력·버튼은 48px 이상(전역 제약·설계 9절, 재검토 F10) |
 | 공개 질문지 | 시안(`/q/preview-form`)과 별도로, Task 0의 **상담 B(미제출) 발급 링크**(`/q#…`)로 360·768에서 유형 선택·발가락·점수·사진·답변 확인 화면 확인. 제출·사진 업로드는 하지 않고, 토큰은 기록·보고에 남기지 않음(재검토 F9) |
 | 모달 층(실제 브라우저, 최종 검토 R1) | JSDOM은 inert의 차단을 구현하지 않으므로 Chrome(headless 또는 일반)에서 확인합니다. 대상: 관리자 사용자 패널(`UiSidePanel`) → 사용 중지 확인(`UiConfirmDialog`)의 중첩, 파일 삭제 확인, 이탈 확인(`UiDialog`). 확인 항목: ① 맨 위 층에서 Tab·Shift+Tab이 그 층 안에서만 돎 ② 아래 층·배경을 클릭해도 반응 없음 ③ Esc는 맨 위 층만 닫음 ④ 닫은 뒤 초점이 연 버튼으로 돌아옴 ⑤ 마지막 층을 닫으면 배경 조작이 다시 됨(`#app.inert === false`) ⑥ 표시 순서(재검토 N1) ⑦ 처리 중 확인 창(재검토 N3) — ⑥·⑦은 표 아래 **‘모달 층 실제 브라우저 절차(⑥·⑦)’**대로 실행합니다(재검토 보완 N5). 기록: 브라우저 버전, 각 항목의 `document.activeElement`·`inert`·`z-index`·`data-modal-depth`. 공통 원칙은 **실제 업무 변경 요청을 서버에 보내지 않음**이며, 확인 창을 닫는 방법은 검사마다 다릅니다: 일반 확인 검사(①~⑥·⑦-1)는 `취소` 또는 Esc, ⑦-2는 서버로 전달하지 않은 409 오류 대역 응답으로 창이 닫힘, ⑦-3은 결과 불명 대기를 유지한 채 `[닫고 나중에 확인]`으로 닫음. 409 대역은 클라이언트의 현행 4xx 처리 확인용이며 성공 응답 조작이나 실제 서버의 충돌 검증이 아닙니다. JSDOM 테스트(Task 4·7)는 DOM·속성·이벤트 차단·focus 호출까지만 검증하므로 이 행은 생략할 수 없는 필수 검사입니다 |
-| 휴대폰 촬영(실기기) | iOS Safari·Android Chrome 각 1대에서 QR 진입·촬영·대상 재확인·취소·업로드. 기록 항목: 기종·OS 버전·브라우저 버전, 카메라 촬영/사진첩 선택 여부, 확인/취소 여부, 촬영 사진이 기기 사진첩에 남는지(관찰만, 정책은 O07). 네이티브 앱 연구(CliniCam)는 브라우저 동작 근거로 쓰지 않음 |
+| 휴대폰·태블릿 실기기(V4) | 이 표(조회만)에서는 실행하지 않습니다. 카메라·사진첩·HEIC 처리의 실기기 관찰과 실제 업로드는 아래 **Step 2b 실기기 쓰기 검증**에서 검증 전용 합성 자료로 별도 회차에 합니다. Step 2의 결과로 실기기 항목을 통과 처리하지 않습니다 |
 
 **모달 층 실제 브라우저 절차(⑥·⑦, 재검토 보완 N5)** — 실제 브라우저·서버로 실행하는 것은 구현 후 Task 23 단계이며, 이 문서 작성 시점에는 실행하지 않았습니다.
 
@@ -3759,9 +4025,41 @@ Task 0과 같은 방법·경로로 캡처(+ `/home`, `/capture/:id`). 확인 표
 
 로그아웃 동작(이탈 확인·세션 정리) 검사가 필요하면 ⑦의 측정 구간과 분리한 별도 회차로 실행하고 ⑦ 결과와 섞어 기록하지 않습니다.
 
+- [ ] **Step 2b: 실기기 쓰기 검증(휴대폰·태블릿, Step 2와 별도 회차, V4)**
+
+Step 2(조회만)와 섞지 않는 별도 회차이며, 이 Task에서 실제 업로드(쓰기)를 하는 유일한 절차입니다.
+
+- **승인과 환경**: 실행 당시 사용자가 승인한 **로컬 합성 쓰기 검증 범위**(M06 로컬 통합 구성)에서만 수행합니다. 이 계획 문서와 보완 기록은 실행·원격 접근·운영 승인이 아닙니다. 원격 검증 환경(M07)·운영 환경·실제 자료는 쓰지 않습니다(M07/M08 게이트). 실기기가 로컬 통합 환경에 접속하는 방법(같은 로컬 네트워크 주소, HTTPS 필요 여부 등)도 실행 당시 승인 범위에서 정하고, 정하지 못하면 미실행으로 남깁니다.
+- **자료**: Task 0의 기준선 A·B와 다른 **검증 전용 합성 상담**(발톱+통증·인솔, 좌우 발도장 미등록)을 Task 0과 같은 업무 API 흐름으로 만듭니다(DB 직접 쓰기 금지, D29). 합성 시술자 계정을 쓰고 그 계정을 담당으로 둡니다. 상담·환자 ID와 계정 이름을 기록합니다(비밀번호·토큰 제외). 기준선 A·B의 파일·상태는 이 회차에서 바꾸지 않습니다.
+- **촬영·업로드 대상**: 사람의 신체가 아닌 합성 검증용 이미지나 테스트 대상(예: 종이에 인쇄한 발 모양 도안, 발 모형)만 씁니다. 실제 환자·실제 환부·사람의 발은 찍거나 올리지 않습니다. HEIC 확인용 사진도 같은 대상을 그 기기 카메라로 찍어 사진첩에 넣은 것만 씁니다.
+- **절차**:
+  1. *준비(인증 포함)* — 각 기기에서 합성 계정으로 로그인합니다(휴대폰은 PC의 QR 진입 후 로그인). 로그인에 따른 세션·D31 감사 저장은 이 준비 단계의 쓰기로 구분하며 2단계의 ‘파일 업무 쓰기 없음’에 포함하지 않습니다. 현재 `/me`의 `user.id`·`organization.id`, `GET /consultations/:id` 응답의 `consultation.id`·`patient.id`·`practitioner.id`를 준비한 합성 대상과 대조합니다. 같은 상담의 파일 목록(`GET /consultations/:id/media`)을 읽어 파일 ID·종류·좌우·상태를 기록합니다(최초 0건 예상). 기준선 A·B도 허용된 조회 범위에서 파일 ID 목록을 기록해 3단계의 비교 대상으로 둡니다. 기종·OS·브라우저 버전과 **판별 근거**를 기록합니다(V8). 판별 근거는 두 가지이며 어느 쪽을 썼는지 함께 남깁니다. (가) 원격 검사 도구로 읽은 `matchMedia("(hover: none) and (pointer: coarse)").matches` 값(iPhone·iPad Safari는 macOS Safari 웹 검사기, Android Chrome은 원격 디버깅 — 도구 조건은 실행 당시 확인). (나) 화면의 행동 구성: 올리기 가능한 카드(파일 없음·편집 가능)에 `[사진 촬영]`이 있으면 앱의 `useTouchInput()`이 참, 없으면 거짓으로 봅니다(④에서는 거짓일 때 `[휴대폰으로 촬영 (QR)]`도 함께 보임). (나)는 올리기 전 확인 여부를 정하는 값과 출처가 같아 선택 직전 근거로 쓸 수 있습니다. (가)를 쓸 수 있으면 함께 기록합니다. 기기 이름으로 판별값을 추정하지 않습니다. 비밀번호·토큰·서명 URL·요청 본문 원문은 기록하지 않습니다.
+  2. *실기기 관찰(인증 준비 후 파일 업무 쓰기 없음)* — 휴대폰(iOS Safari·Android Chrome 각 1대)은 **항상 올리기 전 확인을 거치는 촬영 전용 화면**(`/capture/:id`)에서 대상 표시·파일 선택·미리보기·취소까지만 합니다. ①의 근거로 판별값이 true이면 `[사진 촬영]`이 카메라를 바로 여는지와 `[이미지 업로드]`가 사진첩·선택 창을 여는지 확인하고, false이면 일반 업로드 입력만 확인하며 촬영 입력 관찰은 미실행으로 기록합니다. HEIC 사진의 미리보기·오류 문장은 관찰값으로만 남기고 서버 수용 여부는 3단계에서 구분합니다.
+     태블릿(iPad Safari 또는 Android 태블릿 1대, 세로)의 ④에서는 **파일을 고르기 직전 판별값이 true일 때만** 같은 관찰을 하고 취소합니다. 판별값은 고르기 직전에 ①의 (가) 또는 (나)로 다시 확인합니다. false이면 ④에서 파일을 고르지 않고 버튼 구성·QR 표시만 확인하거나 촬영 전용 화면으로 이동합니다(그 화면에서도 QR 없음). (가)·(나) 어느 근거로도 확인할 수 없으면 ④에서 고르지 않고 촬영 전용 화면을 씁니다. 기기 이름만으로 터치 분기·QR 없음·확인 창을 기대하지 않습니다. 키보드·트랙패드 전환은 true일 때 후보를 먼저 만든 뒤 **새 파일을 고르지 않고** 판별값·열린 확인 창 유지·자동 전송 없음을 관찰하고 취소합니다. 확인 창이 열린 동안에는 아래 층(카드)을 조작할 수 없으므로, 버튼 구성 변화((나) 근거)는 취소한 뒤 카드에서 확인합니다. 해당 조건을 만들 수 없으면 그 항목은 미검증입니다. 인증이 끊기면 관찰을 중단하고 1단계로 돌아가며, 끝에 파일 목록을 다시 읽어 1단계와 같은지 확인합니다. 예기치 않은 업로드 요청·파일 변경이 있으면 관찰 통과로 기록하지 않고 같은 요청의 결과를 재확인한 뒤 자기 자료로 확인된 것만 4단계 절차로 정리합니다.
+  3. *업로드 확인(쓰기)* — 아래 **칸 배정표**를 실행 전에 고정하고, 각 칸에 `[이 칸에 올리기]`로 올립니다(V7). PC로 판별된 태블릿은 이 확인 흐름을 위해 촬영 전용 화면을 사용합니다. 입력이 제공되지 않는 칸(판별값 false인 기기의 `[사진 촬영]` 등)과 기기가 없는 행은 미실행 사유를 기록합니다.
+     - 배정 근거(현행 서버): 발도장은 좌우마다 활성 파일(READY 또는 만료 전 PENDING)을 하나만 둘 수 있어 같은 쪽 새 업로드를 거부하고(`packages/api-core/src/modules/media/media.ts`의 `active`·`footprint_slot_occupied`), 화면도 채워진 칸에는 `[교체]`만 보여 줍니다. 전체 발 사진·발톱 사진은 상담당 한도(`mediaLimits.perConsultation` 20, 논리제거된 파일은 세지 않음) 안에서 여러 장 올릴 수 있습니다.
+
+       | 기기 | `[사진 촬영]` | `[이미지 업로드]` |
+       | --- | --- | --- |
+       | iOS 휴대폰(촬영 전용 화면) | 왼쪽 발도장 | 전체 발 사진 |
+       | Android 휴대폰(촬영 전용 화면) | 오른쪽 발도장 | 전체 발 사진 |
+       | 태블릿(④, 판별 false면 촬영 전용 화면) | 발톱 사진(발가락 지정) | 발톱 사진(다른 발가락 지정) |
+
+     - HEIC 확인은 `[이미지 업로드]` 칸 중 하나에서 사진첩의 HEIC 사진을 골라 수행합니다.
+     - 이 회차에서는 `[교체]`를 쓰지 않습니다. 배정된 칸이 이미 차 있으면(예: ②의 예기치 않은 업로드) 다른 기기의 칸으로 옮기거나 교체하지 않고, 그 파일이 자기 파일로 확인되면 4단계 절차로 먼저 논리제거한 뒤 다시 올리거나 미실행으로 기록합니다.
+     - 중간 실패로 PENDING이 남으면 같은 쪽 발도장 칸은 만료(`mediaLimits.pendingMinutes` 30분) 전까지 점유됩니다. 앱의 같은 요청 재확인으로 끝내거나, 자기 파일로 확인된 PENDING을 4단계 절차로 논리제거한 뒤 다시 시도합니다(서버는 PENDING 논리제거를 허용).
+     - 업로드 뒤 대조: 현재 계약에는 파일의 상담 ID·기관 ID가 없으므로, 다음 근거를 **조합**해 대조하며 필드를 추가하지 않습니다.
+     - 기관·상담: 1단계의 `/me.organization.id`와 상담 조회 응답, 업로드 예약·전송·완료 요청 경로의 상담 ID가 준비한 대상과 일치하는지 확인합니다. 문서의 경로는 서비스 상대 경로이며 Node의 실제 요청에는 `/api/v1` 접두사가 붙습니다.
+     - 파일·칸: 예약 응답의 `asset.id`를 이번 생성 파일 ID로 기록하고, 전송·완료 대상과 같은 상담의 목록 `assets[].id`를 연결합니다. 목록의 `mediaType`·`laterality`·`toeNumber`·`status`(완료 시 `READY`)를 확인하고, 발도장이면 `slots[].mediaId`도 해당 좌우의 ID와 대조합니다. PC ④의 ‘목록 다시 확인’ 뒤 화면과 일치해야 합니다. HEIC로 고른 사진이 올라갔다면 `mimeType`을 기록합니다.
+     - 비교·감사: 기준선 A·B 목록에 이번 파일 ID가 없고 기존 목록이 유지됐는지 확인합니다(이 대조 범위를 전체 기관·모든 상담의 격리 검증으로 확대해 기록하지 않음). 감사는 같은 기관 합성 관리자의 별도 조회 세션으로 해당 파일 ID의 예약·완료 기록을 확인하며, 관리자 인증도 2단계 관찰과 분리합니다. 원시 네트워크 본문·이미지·서명 URL을 보관하지 않고 필요한 ID·메서드·경로·결과만 기록합니다.
+  4. *소유 확인과 정리* — 3단계의 예약 응답으로 확인한 파일 ID와 예기치 않은 요청의 재확인으로 이번 생성이 확인된 ID만 대상으로 합니다. 현재 `/me.organization.id`·상담 조회·같은 상담의 파일 목록을 생성 기록과 다시 대조한 뒤 앱의 기존 `[삭제…]`(대상 정보 확인 대화상자, 논리제거)로만 정리합니다. 매핑 근거가 없거나 결과가 불명확하면 임의 삭제하지 않고 잔여와 재확인 필요 상태를 기록합니다. 서버는 READY·PENDING만 논리제거하므로(그 밖은 `not_removable`) 실수로 교체가 일어나 생긴 REPLACED 자기 파일은 정리 대상이 아니며, 원본 보존 상태 그대로 ‘예상된 잔여’로 기록하고 다른 방법으로 지우지 않습니다(V7). 원본 객체는 기존 정책대로 보존하며 물리삭제는 하지 않습니다(P47·P48: 자동 정리 실행기 없음, 보존·삭제 기준은 O07·T16·T18B). 저장소 버킷 비우기, 저장소·DB 직접 삭제, 기존 자료·다른 상담 파일 삭제는 정리 방법으로 쓰지 않습니다. 검증 상담은 남기고 ID를 기록합니다(상담 삭제가 필요하면 별도 승인). 기기 사진첩에 남은 시험 사진은 잔존 여부를 기록한 뒤(관찰만, 정책은 O07) 기기에서 지웁니다.
+  5. *기록* — `docs/15_TASKS.md` 작업 기록에 기기별로 남깁니다. **인증 준비**, **실기기 관찰**(판별값과 그 근거 (가)·(나)·카메라/사진첩/선택 창·HEIC 처리·사진첩 잔존), **서버 업로드 결과**(성공·실패·표시된 오류 문장)를 구분합니다. 기관/상담/파일의 대조 근거·칸 배정표대로 올린 칸과 미실행 칸·만든 파일 ID·정리 결과·1·2·4단계 목록 비교·남은 자료(REPLACED 등 예상된 잔여 포함)를 함께 적고, 목록에 없는 상담 ID·기관 ID를 읽었다고 기록하지 않습니다. 네이티브 앱 연구(CliniCam)는 브라우저 동작 근거로 쓰지 않습니다.
+- **책임**: 기기 조작은 사용자(또는 사용자가 지정한 사람), 실행 순서 안내·결과 대조·기록 작성은 구현 담당(Claude), 결과 검토는 Codex입니다.
+- **미실행 처리**: 기기·승인된 환경·접속 방법 중 하나라도 없으면 해당 기기 항목을 ‘미실행 — 사유’로 남깁니다. Step 2의 브라우저 터치 흉내나 단위 테스트(Task 13·17)로 실기기 통과를 대신하지 않습니다.
+
 - [ ] **Step 3: 문서 갱신** — 위 문서를 실제 구현 범위로 갱신(구현 제안·고객 미확정 표시 유지, T04B 확인 항목은 설계 11절 그대로).
 
-- [ ] **Step 4: Codex 검토 요청문 작성** — 변경 범위, 실행한 검사·미실행 검사, Review Focus 5항목, 권한·원본·확정 조건 불변 확인 요청을 한국어로 작성해 사용자에게 전달. 커밋·푸시는 사용자 요청 시.
+- [ ] **Step 4: Codex 검토 요청문 작성** — 변경 범위, 실행한 검사·미실행 검사, Review Focus 6항목, 권한·원본·확정 조건 불변 확인 요청을 한국어로 작성해 사용자에게 전달. 커밋·푸시는 사용자 요청 시.
 
 ---
 
@@ -3775,5 +4073,5 @@ Task 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11 → 1
 - Task 2·3·4는 단독으로도 배포 가치가 있는 안전·실수 방지 수정입니다.
 - Task 4는 공통 모달 층(`modalStack`)을 만들고 기존 `UiDialog`와 그 소비 테스트를 옮깁니다(R1·R7). Task 4가 끝날 때 웹 테스트 전체가 기대값 변경 없이 통과해야 Task 5로 넘어가며, Task 7·10·13·15·17·22는 이 층과 하네스(`appRoot`·`bodyGet`·`bodyFind`·`bodyButton`)를 그대로 씁니다.
 - Task 6의 그룹 부품 `id`·`clearable`(R5·R6)은 Task 12(방문)·Task 20(환자)이 소비합니다. Task 2의 `workSafetyBadge`(R4)는 Task 10의 정보 줄·요약 패널이 소비합니다.
-- 서버 변경은 Task 9·16·21뿐이며 SQL 추가는 Task 16(기존 원본 `supabase/functions/api/database.ts` 확장)뿐입니다. 감사 기록(Task 22)은 기존 계약만 씁니다. Task 5는 서버가 아니라 Node 웹 빌드 설정(`vite.node.config.ts`)에 공개 표시값 하나를 더합니다.
+- 서버 변경은 Task 9·16·21뿐이며 SQL 추가는 Task 16(기존 원본 `supabase/functions/api/database.ts` 확장)뿐입니다. 감사 기록(Task 22)은 기존 계약만 씁니다. Task 5는 Node 웹 빌드 설정(`vite.node.config.ts`)에 공개 표시값 하나를 더하며, **예외로 서버 쪽 문구 1건**을 바꿉니다(U5·V3-A): `packages/api-core/src/modules/ai/input.ts`의 합성 초안 문구 ‘상담 내용을 직원이 검토 중입니다’ → ‘상담 내용을 시술자가 검토 중입니다’와, 이 문구를 고정한 테스트의 기대값 갱신에 한정합니다. 새로 만드는 합성 결과에만 적용되고 이미 저장된 AI 원본·결과·입력 해시·확정본은 수정하지 않습니다. 서버 계약·권한·업무 규칙·SQL은 추가하거나 바꾸지 않으며, Task 9·16·21의 책임과 Node 웹 빌드 설정 변경은 그대로입니다.
 - Task 17은 새 패키지가 필요해 Step 1의 라이선스 확인이 막히면 QR 대신 ‘주소 복사’ 버튼으로 축소하고 사용자 결정을 받습니다.
