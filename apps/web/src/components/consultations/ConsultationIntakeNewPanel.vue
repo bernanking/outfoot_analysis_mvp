@@ -283,7 +283,6 @@ onMounted(() => {
 <template>
   <div class="page-stack">
     <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '상담 관리', to: '/consultations' }, { label: '신규 상담 접수' }]" /><h1>신규 상담 접수</h1><p class="muted">환자와 담당자를 정해 새 상담 회차를 만듭니다. 상담 유형은 환자가 질문지에서 선택합니다.</p></div></div>
-    <UiNotice title="상담 접수는 실제 서버에 연결되어 있습니다">접수하면 업무 DB에 새 회차가 만들어집니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요(동의·보관 정책 O07 확정 전).</UiNotice>
     <form class="form-stack" novalidate @submit.prevent="submit">
       <section class="surface-card form-stack" aria-labelledby="intake-patient-title">
         <h2 id="intake-patient-title">환자</h2>
@@ -340,7 +339,7 @@ onMounted(() => {
               <option value="">선택해 주세요</option>
               <option v-for="person in assignees" :key="person.id" :value="person.id">{{ person.displayName }}</option>
             </select>
-            <span id="intake-assignee-help" class="field-help">사용 중인 같은 기관 시술자만 고를 수 있습니다(관리자 담당은 O11 결정 전이라 두지 않음).</span>
+            <span id="intake-assignee-help" class="field-help">사용 중인 같은 기관 시술자만 고를 수 있습니다.</span>
           </label>
           <p v-if="assigneeState === 'loading'" class="muted">담당자 목록을 불러오고 있습니다.</p>
           <p v-else-if="assigneeState === 'error'" class="field-error">담당자 목록을 불러오지 못했습니다. <button class="text-button" type="button" @click="loadAssignees">다시 불러오기</button></p>

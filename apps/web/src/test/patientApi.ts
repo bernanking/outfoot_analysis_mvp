@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import {
-  consultationCreateRequestSchema, consultationUpdateRequestSchema, formatPatientPhone, looksLikePhone, maskPatientPhone, normalizePatientPhone,
+  consultationCreateRequestSchema, consultationUpdateRequestSchema, consultationWorkResponseSchema, formatPatientPhone, looksLikePhone, maskPatientPhone, normalizePatientPhone,
   patientCreateRequestSchema, patientUpdateRequestSchema, questionnaireLinkIssueRequestSchema,
   type AccountStatus, type ApiErrorCode, type ConsultationDetail, type ConsultationListItem, type MeResponse, type PatientConsultation, type PatientDetail,
   type PatientSummary, type QuestionnaireLinkSummary, type StaffRole,
@@ -247,6 +247,14 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       patient.consultations = [round, ...patient.consultations];
       state.consultationExtras.set(round.id, { version: 1, updatedAt: at, links: [], requestKey: parsed.data.requestKey, initialPractitionerId: practitionerId });
       return dataResponse(201, { consultation: consultationDetail(locate(round.id)!), created: true });
+    }
+    // 작업 공간 공통 조회는 기존 접수·링크용 합성 자료를 쓰고 새 쓰기를 만들지 않습니다.
+    const workspaceMatch = /^\/consultations\/([^/]+)\/(work|steps)$/.exec(path);
+    if (workspaceMatch && method === "GET") {
+      const found = locate(workspaceMatch[1]);
+      if (!found) return errorResponse(404, "NOT_FOUND");
+      if (workspaceMatch[2] === "steps") return dataResponse(200, { capture: null, footprint: null, ai: null, result: null });
+      return dataResponse(200, consultationWorkResponseSchema.parse({ consultation: consultationDetail(found), submission: null, visit: null, permissions: { canSave: false }, safetyFlags: [] }));
     }
     const consultationMatch = /^\/consultations\/([^/]+)(?:\/questionnaire-links(?:\/([^/]+)\/revoke)?)?$/.exec(path);
     if (!consultationMatch || path === "/consultations/search") return null;

@@ -5,6 +5,7 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import { isNodeWeb } from "../services/config";
 import UiButton from "../components/ui/UiButton.vue";
 import UiNotice from "../components/ui/UiNotice.vue";
+import UiEnvironmentBanner from "../components/ui/UiEnvironmentBanner.vue";
 import UiTextField from "../components/ui/UiTextField.vue";
 import { safeRedirect } from "../app/redirect";
 import { useSessionStore, type LoginFailure, type SessionNotice } from "../stores/session";
@@ -73,6 +74,7 @@ async function submit(): Promise<void> {
 
 <template>
   <main class="auth-page">
+    <UiEnvironmentBanner />
     <div class="auth-intro">
       <RouterLink class="brand brand--auth" to="/login"><span class="brand-mark" aria-hidden="true">O</span><span>OUTFOOT</span></RouterLink>
       <p class="eyebrow">족부 상담 기록</p>
@@ -82,7 +84,7 @@ async function submit(): Promise<void> {
     <section class="auth-card" aria-labelledby="login-title">
       <h2 id="login-title">로그인</h2>
       <p class="muted">계정 발급과 초기화는 관리자에게 요청해 주세요.</p>
-      <UiNotice v-if="nodeWeb" title="Node 환경 로그인" tone="info">직원 인증은 새 서버에 연결됩니다. 계정관리·감사 조회는 연결됐으며 파일·분석 실행 전환은 진행 중입니다. 합성 검증 계정만 사용해 주세요.</UiNotice>
+      <UiNotice v-if="nodeWeb" title="Node 환경 로그인" tone="info">로그인은 새 서버에 연결됩니다. 계정관리·감사 조회는 연결됐으며 파일·분석 실행 전환은 진행 중입니다. 합성 검증 계정만 사용해 주세요.</UiNotice>
       <form class="login-form" novalidate @submit.prevent="submit">
         <UiTextField id="login-id" v-model="loginId" label="아이디" autocomplete="username" :error="loginIdError" />
         <UiTextField id="password" v-model="password" label="비밀번호" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" :error="passwordError" />
@@ -90,7 +92,6 @@ async function submit(): Promise<void> {
         <UiNotice v-if="message" live :title="message.title" :tone="message.tone">{{ message.body }}</UiNotice>
         <UiButton class="full-width" type="submit" :label="submitting ? '확인 중' : '로그인'" :loading="submitting" />
       </form>
-      <p v-if="!nodeWeb" class="auth-footnote">환자·상담·질문지·방문·사진, 분석 작업·최종결과·고객 안내 인쇄와 사용자·기록 관리(관리자)는 실제 서버에 연결되어 있습니다. 분석과 일반 결론 확정은 승인된 합성 자료와 mock으로 검증합니다. 별도 예시 경로의 상담과 관리 기록은 합성 시안입니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요. 운영기관·개인정보 안내 문구는 확정 전입니다.</p>
     </section>
   </main>
 </template>

@@ -1,5 +1,9 @@
 # 보안과 운영 기준
 
+## UI 단계 요약 요청 로그 · 2026-10-27
+
+`workspace.steps` 요청은 전체 미구성/전체 조회 불가/일부 미확인을 고정 문자열 `workspace:steps_unconfigured`·`workspace:steps_unavailable`·`workspace:steps_partial`로 구분한다. Node 로그는 해당 경로·상태·오류 코드까지 일치하는 세 분류만 허용한다. 임의 detail·원시 오류·본문·SQL·서명 URL은 기록하지 않으며 응답에도 분류를 넣지 않는다. 이 요청 로그는 업무 감사나 D31 인증 수집 범위의 확장이 아니다. 개별 서비스의 장애 원인이나 원격 로그 수집을 검증한 것으로 보지 않는다. 메모리 Request/Response와 서비스 대역으로 코어→Node 로그 경계를 검사했으며 운영 관측은 M07에 남는다.
+
 ## M06C 백업/실행 안전 경계 · 2026-10-18
 
 소유 합성 자료만 백업하고 0700 디렉터리/0600·소유 UID·O_NOFOLLOW·상대 경로·서명 manifest/SHA-256로 대상과 산출물을 대조한다. dump의 Auth 해시/세션과 별도 합성 키도 민감 자료다. schema/owner/ACL·제한 역할을 재현하고 원본 접속 신원을 복제하지 않는다. 복원 대상 세션 폐기/새 로그인과 Worker 차단·명시 재개는 이번 검증 절차이며 운영 정책이 아니다. 서비스명 없는 Compose 시작도 Worker 차단을 적용한다.

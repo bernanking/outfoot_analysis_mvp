@@ -5,6 +5,7 @@ import { createMemoryHistory, RouterView } from "vue-router";
 import { createAppRouter } from "../router";
 import { signInForTest } from "../test/session";
 import { useWorkDraftStore } from "../stores/workDraft";
+import { appRoot, bodyFind, bodyGet } from "../test/dom";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -17,7 +18,7 @@ async function openApp(path: string, options: { role?: "PRACTITIONER" | "ADMIN";
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: document.body, global: { plugins: [pinia, router] } });
+  const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
   mounted.push(wrapper);
   return { wrapper, router, pinia };
 }
@@ -25,7 +26,7 @@ async function openApp(path: string, options: { role?: "PRACTITIONER" | "ADMIN";
 const field = (wrapper: ReturnType<typeof mount>, placeholder: string) => wrapper.get<HTMLTextAreaElement | HTMLInputElement>(`[placeholder="${placeholder}"]`);
 const observe = (wrapper: ReturnType<typeof mount>) => wrapper.get('section[aria-labelledby="visit-observe-title"]').text();
 const saveStatus = (wrapper: ReturnType<typeof mount>) => wrapper.get(".save-status").text();
-const dialogButton = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.get('[role="dialog"]').findAll("button").find((button) => button.text() === label)!;
+const dialogButton = (wrapper: ReturnType<typeof mount>, label: string) => bodyGet('[role="dialog"]').findAll("button").find((button) => button.text() === label)!;
 
 describe("R2 · result draft survives view switches", () => {
   it("keeps the customer guide after switching to the confirmed view and back", async () => {
@@ -94,7 +95,7 @@ describe("R3 · discard and leave", () => {
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/consultations/c-102/visit");
     await dialogButton(wrapper, "계속 작성").trigger("click");
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
     expect(field(wrapper, "오늘 가장 먼저 다룰 불편과 목표").element.value).toBe("합성 주호소");
 
     await router.push("/consultations");
@@ -139,7 +140,7 @@ describe("R7 · practitioner-confirmed type", () => {
     // 탭 이동만으로 사라지지 않고, 이동 전에 저장 여부를 묻습니다.
     await router.push("/consultations/c-101/media");
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
     await dialogButton(wrapper, "계속 작성").trigger("click");
     expect(wrapper.get('[data-testid="confirmed-types"]').text()).toBe("발톱 + 통증·인솔");
   });

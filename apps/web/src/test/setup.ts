@@ -1,4 +1,5 @@
 import { afterEach } from "vitest";
+import { resetModalStackForTest } from "../app/modalStack";
 import { setStaffAuthForTest } from "../services/auth";
 
 // jsdom은 window.scrollTo를 구현하지 않아 라우터 스크롤 복원 시 경고를 남기므로 테스트에서만 대체합니다.
@@ -8,4 +9,6 @@ window.scrollTo = () => undefined;
 afterEach(() => {
   setStaffAuthForTest(null);
   window.localStorage.clear();
+  // 공통 모달 층 안전망(R1). 잔여가 없다는 검사는 각 모달 테스트가 직접 합니다.
+  resetModalStackForTest();
 });

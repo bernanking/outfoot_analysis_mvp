@@ -1,4 +1,5 @@
-import type { ConsultationDetail, ConsultationListItem, QuestionnaireLinkState } from "@outfoot/contracts";
+import type { ConsultationDetail, ConsultationListItem, ConsultationWorkResponse, QuestionnaireLinkState } from "@outfoot/contracts";
+import { definitionByVersion } from "@outfoot/questionnaire-definitions";
 import { ApiError } from "../../services/http";
 import { concernText } from "../patients/patientFormat";
 
@@ -16,7 +17,7 @@ export function linkBadge(link: { state: QuestionnaireLinkState; expiresAt: stri
   return { label: "제출 완료", tone: "success" };
 }
 
-export const revokeReasonLabel = { REISSUED: "재발급으로 폐기", REVOKED_BY_STAFF: "직원이 폐기" } as const;
+export const revokeReasonLabel = { REISSUED: "재발급으로 폐기", REVOKED_BY_STAFF: "직접 폐기" } as const;
 
 /** 상담 유형: 환자 선택(질문지 제출 전이면 환자 미선택)과 시술자 확인을 나눠 보여 줍니다. */
 export function consultationTypeText(item: Pick<ConsultationListItem, "concernTypes">): string {
@@ -44,7 +45,22 @@ export const sessionEnded = (error: unknown) => error instanceof ApiError && (er
 export const outcomeUnknown = (error: unknown) => error instanceof ApiError
   && (error.code === "NETWORK_ERROR" || error.code === "INVALID_RESPONSE" || (error.status >= 500 && error.code !== "CONFIG_INVALID"));
 
-/** 미제출·구형 응답의 미확인과 제출 후 0건을 구분합니다. */
+export type SafetyTone = "warning" | "success" | "neutral" | "unavailable";
+export type SafetyBadge = { label: string; tone: SafetyTone };
+/** 건수만 있는 목록용. null·누락은 미제출·미지원 버전·이전 응답을 구분할 수 없으므로 중립 ‘판정 불가’입니다(R4). */
+export function safetyBadge(item: { safetyFlagCount?: number | null; unreviewedSafetyFlagCount?: number | null }): SafetyBadge {
+  if (item.safetyFlagCount == null || item.unreviewedSafetyFlagCount == null) return { label: "판정 불가", tone: "unavailable" };
+  if (item.safetyFlagCount === 0) return { label: "주의 없음", tone: "neutral" };
+  if (item.unreviewedSafetyFlagCount > 0) return { label: `주의 미확인 ${item.unreviewedSafetyFlagCount}`, tone: "warning" };
+  return { label: `주의 모두 확인 ${item.safetyFlagCount}`, tone: "success" };
+}
 export function safetySummary(item: { safetyFlagCount?: number | null; unreviewedSafetyFlagCount?: number | null }): string {
-  return item.safetyFlagCount == null ? "주의신호 미확인" : `주의신호 ${item.safetyFlagCount} · 미확인 ${item.unreviewedSafetyFlagCount ?? "미확인"}`;
+  return safetyBadge(item).label;
+}
+/** 작업 공간용. 서버가 보낸 제출 원답(work.submission)과 정의 버전 지원 여부로만 사유를 구분합니다. */
+export function workSafetyBadge(work: Pick<ConsultationWorkResponse, "submission" | "safetyFlags">): SafetyBadge {
+  if (!work.submission) return { label: "판정 불가 · 원답 없음", tone: "unavailable" };
+  if (!definitionByVersion(work.submission.definitionVersion)) return { label: "판정 불가 · 지원하지 않는 질문지", tone: "unavailable" };
+  const unconfirmed = work.safetyFlags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length;
+  return safetyBadge({ safetyFlagCount: work.safetyFlags.length, unreviewedSafetyFlagCount: unconfirmed });
 }

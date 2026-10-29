@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed,onUnmounted,ref,watch } from "vue";
 import { RouterLink } from "vue-router";
-import type { AiJob,FinalReportContent,FinalReportsResponse,FinalReportBlock } from "@outfoot/contracts";
+import type { AiJob,FinalDecision,FinalReportContent,FinalReportsResponse,FinalReportBlock } from "@outfoot/contracts";
 import { listFinalReports,saveFinalDraft,finalizeReport } from "../../services/finalReports";
 import { listAiJobs } from "../../services/aiJobs";
 import { useSessionStore } from "../../stores/session";
@@ -15,8 +15,11 @@ import UiNotice from "../ui/UiNotice.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import AiAnalysisStatus from "./AiAnalysisStatus.vue";
 const props=defineProps<{consultationId:string}>(),emit=defineEmits<{changed:[]}>();
+// 새 작성본은 결론을 고르기 전까지 비어 있습니다(기본 ‘보류’ 없음). 저장 요청은 결론이 있을 때만 만듭니다.
+type EditContent=Omit<FinalReportContent,"decision">&{decision:FinalDecision|null};
 const session=useSessionStore(),requests=useFinalReportRequestsStore();
-const data=ref<FinalReportsResponse|null>(null),jobs=ref<AiJob[]>([]),edit=ref<FinalReportContent|null>(null),baseline=ref("");
+const data=ref<FinalReportsResponse|null>(null),jobs=ref<AiJob[]>([]),edit=ref<EditContent|null>(null),baseline=ref("");
+const decisionError=ref("");
 const busy=ref(false),fresh=ref(false),error=ref(""),confirming=ref(false),reviewed=ref(false),selectedId=ref("");
 let generation=0,disposed=false;
 let editCas={version:0,draftVersion:0,baseRevisionId:null as string|null};
@@ -28,7 +31,7 @@ const labels={CARE_PLANNED:"관리 검토",NEEDS_MORE_INFO:"추가 확인 필요
 const blockLabels:Record<FinalReportBlock,string>={NO_DRAFT:"먼저 초안을 저장해 주세요.",DRAFT_CONSUMED:"확정된 초안입니다. 새 개정을 작성해 주세요.",SOURCE_STALE:"입력 또는 분석 근거가 바뀌었습니다. 방문·분석을 확인하고 초안을 다시 저장해 주세요.",AI_REQUIRED:"일반 결론에는 최신 AI 검토본이 필요합니다.",AI_UNAVAILABLE:"선택한 AI 결과를 확정 근거로 사용할 수 없습니다.",REVIEW_FIELDS_REQUIRED:"고객 요약·주의 안내·추후 확인과 종결 사유를 확인해 주세요.",REVISION_REASON_REQUIRED:"새 개정에는 변경 사유가 필요합니다.",SYNTHETIC_ONLY:"일반 결론은 현재 승인된 합성 상담에서만 검증합니다.",MOCK_BLOCKED:"현재 환경이나 합성 승인 상태에서 mock 근거를 확정할 수 없습니다.",SPECIAL_CLOSURE_CARE_BLOCKED:"의료기관 우선·보류에는 일반 관리 방향을 넣을 수 없습니다.",CONSULTATION_NOT_READY:"방문상담 이후 작성할 수 있습니다.",SOURCE_CHANGED:"참조 근거가 변경되었습니다."};
 const guard=useUnsavedGuard({isDirty:()=>dirty.value,isBusy:()=>busy.value&&!!pending.value});
 function valid(g:number,id:string){return !disposed&&generation===g&&props.consultationId===id&&session.status==="authenticated";}
-function blank():FinalReportContent{return {decision:"ON_HOLD",internalConclusion:"",customer:{summary:"",direction:"",precautions:"",followUpDate:null,followUpReason:""},closureReason:"",revisionReason:"",sourceRunId:null};}
+function blank():EditContent{return {decision:null,internalConclusion:"",customer:{summary:"",direction:"",precautions:"",followUpDate:null,followUpReason:""},closureReason:"",revisionReason:"",sourceRunId:null};}
 function resetEdit(){editCas={version:data.value?.version??0,draftVersion:data.value?.draft?.version??0,baseRevisionId:data.value?.currentRevisionId??null};edit.value=JSON.parse(JSON.stringify(data.value?.draft?.content??data.value?.revisions[0]?.content??blank()));baseline.value=JSON.stringify(edit.value);confirming.value=false;reviewed.value=false;}
 async function load(reset=false){
  if(busy.value||session.status!=="authenticated")return;
@@ -43,6 +46,8 @@ async function load(reset=false){
 async function send(recover=false,final=false){
  if(busy.value||session.status!=="authenticated"||(!recover&&!writable.value))return;
  if(final&&(!reviewed.value||dirty.value||data.value?.blockingReasons.length))return;
+ if(!recover&&!final&&edit.value&&edit.value.decision===null){decisionError.value="결론을 먼저 선택해 주세요.";return;}
+ decisionError.value="";
  const g=generation,id=props.consultationId;
  const cas={idempotencyKey:crypto.randomUUID(),...editCas};
  const request:PendingFinalRequest|undefined=recover?pending.value:final?{kind:"FINALIZE",body:{...cas,reviewed:true}}:edit.value?{kind:"SAVE",body:{...cas,content:JSON.parse(JSON.stringify(edit.value))}}:undefined;
@@ -77,9 +82,10 @@ onUnmounted(()=>{disposed=true;generation++;window.removeEventListener("beforeun
       <details v-if="source?.result"><summary>선택한 AI 원본 · 읽기 전용</summary><AiAnalysisStatus :result="source.result" :currentness="fresh?source.currentness:null" /></details>
       <fieldset :disabled="!writable||!!data.draft?.consumedBy&&!dirty" class="form-stack final-fields">
         <legend>시술자 작성본</legend>
-        <label>최종 결론<select v-model="edit.decision"><option v-for="(label,key) in labels" :key="key" :value="key">{{ label }}</option></select></label>
+        <label>최종 결론<select v-model="edit.decision" data-test="decision" :aria-describedby="decisionError?'final-decision-error':undefined"><option :value="null" disabled>결론 선택</option><option v-for="(label,key) in labels" :key="key" :value="key">{{ label }}</option></select></label>
+        <p v-if="decisionError" id="final-decision-error" class="field-error" role="alert">{{ decisionError }}</p>
         <label>참조 AI 작업<select v-model="edit.sourceRunId"><option :value="null">참조 없음 · 의료기관 우선/보류 종결</option><option v-for="j in jobs" :key="j.id" :value="j.id">{{ formatDateTime(j.createdAt) }} · {{ j.status }} · {{ j.currentness }} · {{ j.provenance.kind }}</option></select></label>
-        <p class="field-help">최신 SUMMARY_ONLY 결과도 임상 승인이나 케어 권고가 아닙니다. 의료기관 우선·보류는 AI 없이 사유와 안내를 기록할 수 있습니다.</p>
+        <p class="field-help">최신 AI 요약 결과도 임상 승인이나 케어 권고가 아닙니다. 의료기관 우선·보류는 AI 없이 사유와 안내를 기록할 수 있습니다.</p>
         <label>내부 결론·메모<textarea v-model="edit.internalConclusion" maxlength="2000" rows="3" /></label>
         <label>고객 상태 요약<textarea v-model="edit.customer.summary" data-test="summary" maxlength="2000" rows="4" /></label>
         <label>고객 관리 방향<textarea v-model="edit.customer.direction" maxlength="2000" rows="4" /></label>
@@ -110,9 +116,9 @@ onUnmounted(()=>{disposed=true;generation++;window.removeEventListener("beforeun
         <h3>확정본 이력</h3><p v-if="!data.revisions.length">확정본 없음 · 작성 중 초안은 인쇄하지 않습니다.</p>
         <select v-if="data.revisions.length" v-model="selectedId" aria-label="확정 개정 선택"><option v-for="r in data.revisions" :key="r.id" :value="r.id">개정 {{ r.revision }} · {{ r.id===data.currentRevisionId?'현재 확정본':'이전 개정' }} · {{ formatDateTime(r.finalizedAt) }}</option></select>
         <template v-if="selected">
-          <h4>개정 {{ selected.revision }} · {{ labels[selected.content.decision] }}</h4><p>{{ selected.identity.finalizerName }} · {{ formatDateTime(selected.finalizedAt) }} · {{ selected.basis.analysisOrigin }} · {{ fresh?(selected.basis.inputHash===data.currentInputHash?'CURRENT':'STALE · 현재 입력과 다름'):'최신 여부 확인 필요' }}</p>
+          <h4>개정 {{ selected.revision }} · {{ labels[selected.content.decision] }}</h4><p>{{ selected.identity.finalizerName }} · {{ formatDateTime(selected.finalizedAt) }} · {{ selected.basis.analysisOrigin }} · {{ fresh?(selected.basis.inputHash===data.currentInputHash?'현재 입력과 일치':'현재 입력과 다름'):'최신 여부 확인 필요' }}</p>
           <p v-if="selected.basis.dataOrigin==='SYNTHETIC'||selected.basis.analysisOrigin==='MOCK'">합성 자료 / mock · 실제 분석 아님</p>
-          <details><summary>내부 결론 · 직원 전용</summary><p class="report-text">{{ selected.content.internalConclusion }}</p></details><p class="report-text">{{ selected.content.customer.summary }}</p><p class="report-text">{{ selected.content.customer.precautions }}</p>
+          <details><summary>내부 결론 · 고객 안내에 나오지 않음</summary><p class="report-text">{{ selected.content.internalConclusion }}</p></details><p class="report-text">{{ selected.content.customer.summary }}</p><p class="report-text">{{ selected.content.customer.precautions }}</p>
           <RouterLink class="secondary-link" :to="`/consultations/${consultationId}/print?revision=${selected.id}`">확정 고객 안내 인쇄</RouterLink>
         </template>
       </section>

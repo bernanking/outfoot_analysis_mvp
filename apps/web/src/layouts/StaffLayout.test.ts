@@ -1,5 +1,5 @@
 import { mount, flushPromises } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import { createPinia } from "pinia";
 import type { StaffRole } from "@outfoot/contracts";
@@ -32,6 +32,17 @@ async function mountLayout(path = "/consultations", role: StaffRole = "PRACTITIO
 }
 
 describe("staff layout with a signed-in session", () => {
+  it("uses the rail only on actual workspace routes and labels its icons", async () => {
+    const { wrapper, router } = await mountLayout("/consultations/00000000-0000-4000-8000-000000000102/visit");
+    expect(wrapper.classes()).toContain("staff-layout--rail");
+    expect(wrapper.find(".sidebar-compact-toggle").exists()).toBe(false);
+    for (const link of wrapper.findAll(".nav-link")) {
+      expect(link.attributes("aria-label")).toBeTruthy(); expect(link.find('[aria-hidden="true"]').exists()).toBe(true);
+    }
+    await router.push("/patients"); await flushPromises();
+    expect(wrapper.classes()).not.toContain("staff-layout--rail");
+    expect(wrapper.find(".sidebar-compact-toggle").exists()).toBe(true);
+  });
   it.each([
     ["/consultations/c-103/visit", "/consultations"],
     ["/consultations/c-101/print", "/consultations"],
@@ -51,38 +62,44 @@ describe("staff layout with a signed-in session", () => {
     expect(wrapper.get(".organization-name").text()).toBe("OUTFOOT 합성 기관");
     expect(wrapper.find("#preview-role").exists()).toBe(false);
     expect(wrapper.find(".topbar-user details.preview-tools").exists()).toBe(false);
-    // 실제 로그인·실제 연결 화면(환자 관리, T06 상담 목록·접수, 관리자는 사용자 관리)과 합성 시안 화면(상담 작업)을 구분해 표시합니다.
-    expect(wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
-    const foot = wrapper.get(".sidebar-foot").text();
-    expect(foot).toContain("로그인: 실제 인증 연결");
-    expect(foot).toContain("실제 연결: 환자·상담·질문지·방문·사진·분석 작업·최종결과·인쇄");
-    expect(foot).not.toContain("사용자 관리");
-    expect(foot).toContain("합성 시안: 예시 상담 작업(사진·분석·결과 포함) 화면");
-    expect(foot).not.toContain("기능 미연결");
+    // Task 5: 개발용 연결 표시를 없앱니다. 합성 시안 경로(c-101)에서만 ‘시안’ 배지 하나를 남기고, 메뉴 하단에는 로그아웃만 둡니다.
+    expect(wrapper.get(".preview-badge").text()).toBe("시안");
+    expect(wrapper.find(".desktop-preview-badge").exists()).toBe(false);
+    expect(wrapper.find(".mobile-preview-badge").exists()).toBe(false);
+    expect(wrapper.get(".sidebar-foot").text()).toBe("로그아웃");
   });
 
-  it("switches the top badge by route: connected screens say so, synthetic screens stay labelled as previews", async () => {
+  it("shows no badge on connected screens and a single ‘시안’ badge only on synthetic preview routes", async () => {
     const patients = await mountLayout("/patients");
-    expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
-    expect(patients.wrapper.get(".mobile-preview-badge").text()).toBe("실제");
+    expect(patients.wrapper.find(".preview-badge").exists()).toBe(false);
     for (const path of ["/consultations", "/consultations/new", "/consultations/00000000-0000-4000-8000-000000000101/intake", "/consultations/00000000-0000-4000-8000-000000000101/questionnaire", "/consultations/00000000-0000-4000-8000-000000000101/visit"]) {
       await patients.router.push(path);
       await flushPromises();
-      expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
+      expect(patients.wrapper.find(".preview-badge").exists(), path).toBe(false);
     }
     await patients.router.push("/consultations/c-101/questionnaire");
     await flushPromises();
-    expect(patients.wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
+    expect(patients.wrapper.get(".preview-badge").text()).toBe("시안");
     const admin = await mountLayout("/admin/users", "ADMIN");
-    expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
-    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("실제 연결: 환자·상담·질문지·방문·사진·분석 작업·최종결과·인쇄 · 사용자·기록 관리");
-    expect(admin.wrapper.get(".sidebar-foot").text()).toContain("합성 시안: 예시 상담 작업(사진·분석·결과 포함)·기록 예시 화면");
+    expect(admin.wrapper.find(".preview-badge").exists()).toBe(false);
+    expect(admin.wrapper.get(".sidebar-foot").text()).toBe("로그아웃");
     await admin.router.push("/admin/records/audit");
     await flushPromises();
-    expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
+    expect(admin.wrapper.find(".preview-badge").exists()).toBe(false);
     await admin.router.push("/preview/admin/records/audit");
     await flushPromises();
-    expect(admin.wrapper.get(".desktop-preview-badge").text()).toBe("업무 화면 시안 · 합성 데이터");
+    expect(admin.wrapper.get(".preview-badge").text()).toBe("시안");
+  });
+
+  it("shows the synthetic review banner once at the top only when the public setting is true", async () => {
+    vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "true");
+    const on = await mountLayout("/patients");
+    expect(on.wrapper.findAll(".environment-banner")).toHaveLength(1);
+    expect(on.wrapper.element.firstElementChild?.classList.contains("environment-banner")).toBe(true);
+    expect(on.wrapper.get(".environment-banner").text()).toBe("합성 데이터 검수 환경 · 실제 환자 정보를 입력하지 마세요");
+    vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "false");
+    const off = await mountLayout("/patients");
+    expect(off.wrapper.find(".environment-banner").exists()).toBe(false);
   });
 
   it("shows operations links only when /me says ADMIN", async () => {

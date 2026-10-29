@@ -4,6 +4,7 @@ import { useRoute } from "vue-router";
 import { consultationFor } from "../data/preview";
 import PreviewConsultationWorkPage from "./PreviewConsultationWorkPage.vue";
 import ConsultationWorkPanel from "../components/work/ConsultationWorkPanel.vue";
+import ConsultationWorkspace from "../components/workspace/ConsultationWorkspace.vue";
 
 const route = useRoute();
 const id = computed(() => String(route.params.consultationId));
@@ -13,5 +14,5 @@ const isPreview = computed(() => Boolean(consultationFor(id.value)));
 
 <template>
   <PreviewConsultationWorkPage v-if="isPreview" />
-  <ConsultationWorkPanel v-else :key="route.path" :consultation-id="id" />
+  <ConsultationWorkspace v-else :key="route.path" :consultation-id="id"><ConsultationWorkPanel :consultation-id="id" /></ConsultationWorkspace>
 </template>

@@ -4,7 +4,7 @@
 // - 마우스·터치 직후의 포커스(사용자가 보고 누른 위치). 단, 그 뒤 키보드(Tab·Shift+Tab·방향키 등)를 누르면
 //   예외를 바로 해제해 키보드로 옮긴 포커스는 정상적으로 가림 여부를 검사합니다.
 // - 고정 영역 안의 요소, 고정 영역보다 아래에 있는 요소
-const STICKY_BARS = ".work-actions, .action-bar";
+const STICKY_BARS = ".work-actions, .action-bar, .work-action-bar, .context-bar";
 const POINTER_WINDOW_MS = 800;
 
 export function installStickyFocusGuard(doc: Document = document): () => void {
@@ -16,15 +16,19 @@ export function installStickyFocusGuard(doc: Document = document): () => void {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     if (performance.now() - lastPointer < POINTER_WINDOW_MS) return;
-    if (target.closest('[role="dialog"], .dialog-backdrop')) return;
-    const bar = [...doc.querySelectorAll<HTMLElement>(STICKY_BARS)]
-      .find((element) => getComputedStyle(element).position === "sticky" && !element.contains(target) && !element.closest('[role="dialog"]'));
-    if (!bar) return;
+    if (target.closest('[role="dialog"], [role="alertdialog"], .modal-layer')) return;
+    if (target.closest(STICKY_BARS)) return;
     const rect = target.getBoundingClientRect();
-    const barRect = bar.getBoundingClientRect();
-    if (rect.top >= barRect.bottom) return;
-    const overlap = rect.bottom - barRect.top;
-    if (overlap > -8) doc.defaultView?.scrollBy({ top: overlap + 16 });
+    for (const bar of doc.querySelectorAll<HTMLElement>(STICKY_BARS)) {
+      if (getComputedStyle(bar).position !== "sticky" || bar.closest('[role="dialog"], [role="alertdialog"], .modal-layer')) continue;
+      const barRect = bar.getBoundingClientRect();
+      if (!barRect.height) continue;
+      if (bar.matches(".context-bar")) {
+        if (rect.bottom > barRect.top && rect.top < barRect.bottom + 8) { doc.defaultView?.scrollBy({ top: rect.top - barRect.bottom - 16 }); return; }
+      } else if (rect.top < barRect.bottom && rect.bottom > barRect.top - 8) {
+        doc.defaultView?.scrollBy({ top: rect.bottom - barRect.top + 16 }); return;
+      }
+    }
   };
   doc.addEventListener("pointerdown", onPointer, true);
   doc.addEventListener("keydown", onKey, true);

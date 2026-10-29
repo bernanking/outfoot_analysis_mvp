@@ -82,7 +82,7 @@
     "worker:prepare-local": "node --experimental-transform-types --no-warnings db/postgres/tools/prepare-worker-local.ts",
     "worker:check-local": "node --experimental-transform-types --no-warnings db/postgres/tools/check-worker-local.ts",
     "worker:check-browser": "node --experimental-transform-types --no-warnings db/postgres/tools/worker-browser.ts",
-    "container:build": "docker build -f deploy/docker/Dockerfile --target api -t outfoot-m06a-api:local . && docker build -f deploy/docker/Dockerfile --target worker -t outfoot-m06a-worker:local .",
+    "container:build": "docker build -f deploy/docker/Dockerfile --build-arg OUTFOOT_SYNTHETIC_ENVIRONMENT=true --target api -t outfoot-m06a-api:local . && docker build -f deploy/docker/Dockerfile --build-arg OUTFOOT_SYNTHETIC_ENVIRONMENT=true --target worker -t outfoot-m06a-worker:local .",
     "container:up": "node --experimental-transform-types --no-warnings tools/container-local/cli.ts up",
     "container:prepare": "node --experimental-transform-types --no-warnings tools/container-local/cli.ts prepare",
     "container:start": "node --experimental-transform-types --no-warnings tools/container-local/cli.ts start",

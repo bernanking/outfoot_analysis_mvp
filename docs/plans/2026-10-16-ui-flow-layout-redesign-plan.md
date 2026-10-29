@@ -23,7 +23,7 @@
 - 기기별 대상(2026-10-20 사용자 결정, 설계 2·5·8절): 위 네 구간을 모두 맞추는 것은 **시술자 화면**입니다. 태블릿은 `768~1023px` 구간이며 **세로 820px**을 기준 폭으로 확인합니다(글자 붙은 메뉴 막대 72px·6칸 단계 막대·한 열 본문, Task 10). **관리자 화면**(관리 메뉴 3개·관리자 홈의 ‘관리 확인 필요’ 카드)은 PC 최적화로, `<768px` 카드 전환·아래 필터 패널을 만들지 않고 표는 자기 영역 안에서만 가로 스크롤합니다(Task 19·22).
 - 사진 올리기 행동은 화면 폭이 아니라 **입력 방식**으로 고릅니다(설계 2·9절): 터치 기기 `(hover: none) and (pointer: coarse)`는 `[사진 촬영]`·`[이미지 업로드]`, 그 밖(PC)은 `[이미지 업로드]`·`[휴대폰으로 촬영 (QR)]`. 판별은 `useTouchInput()`(Task 13) 하나로만 하고, 컴포넌트가 각자 `matchMedia`·사용자 에이전트로 추측하지 않습니다.
 - 디자인 캔버스 시안(설계 15절)은 확인용 정적 시안입니다. 시안의 가상 예시 이름(김서연 등)·주소는 코드·테스트에 옮기지 않고 테스트는 기존 합성 자료(‘합성 환자 다’ 등)를 씁니다. 시안에서 숨긴 검수 환경 띠·‘합성 mock’ 표시는 실제 앱에서 그대로 표시합니다(Task 5·14).
-- 새 패키지는 공식 문서·라이선스·호환성 확인 후 루트 lockfile 1개에 반영(AGENTS.md). 커밋·푸시는 사용자 요청 시에만. 구현은 Claude, 검토는 Codex(동시 수정 금지).
+- 새 패키지는 공식 문서·라이선스·호환성 확인 후 루트 lockfile 1개에 반영(AGENTS.md). 커밋·푸시는 사용자 요청 시에만. 현재 협업은 Codex 구현·Claude 검토(사용자 변경 결정, 동시 수정 금지). 이전 Claude 실행 기록은 당시 증거로 보존.
 - 완료 확인: 시술자 화면 360·768·820·1024·1440, 관리자 화면 1024·1440 캡처를 설계·시안과 비교, 1440·820·360 첫 화면에 첫 할 일, 방문상담 1440 높이 약 3,500px 이하, 페이지 전체 가로 스크롤 없음(2026-10-20 갱신).
 
 ## Review Focus
@@ -131,6 +131,24 @@ Codex가 보완한 V5·V6에 대한 Claude 검토(사용자 요청, 판정 ‘�
 | V8 (P3) | ①·②가 실제 `matchMedia` 값 기록과 ‘고르기 직전 판별값이 true일 때만’ 선택을 요구했으나, 실기기에서 그 값을 읽는 방법이 없음 | 판별 근거를 (가) 원격 검사 도구로 읽은 값, (나) 올리기 가능한 카드의 행동 구성(`[사진 촬영]` 있음 = `useTouchInput()` 참)으로 명시하고 쓴 근거를 기록. 고르기 직전 재확인, 근거가 없으면 ④ 대신 촬영 전용 화면. 판별 전환 관찰 중 버튼 변화는 확인 창을 취소한 뒤 카드에서 확인 | Task 23 Step 2b ①·②·⑤ |
 
 검증: 읽기 대조만 했습니다(현행 api-core `media.ts`의 `active`·`footprint_slot_occupied`·`remove()`, `packages/contracts/src/media.ts`의 `mediaLimits`). 테스트·빌드·메모리 실행·DB·서버·브라우저·실기기 실행은 하지 않았습니다.
+
+---
+
+## Task 1~7 구현 재검토 보완 기록 (2026-10-26) — 보완 완료, Codex 재검토 대기
+
+미커밋 Task 1~7 구현에 대한 Codex 재검토(판정 ‘수정 후 다음 묶음 진행’)의 3건입니다. P2는 아직 커밋하지 않은 Task 4 구현의 상태 수명 결함이며 실제 운영 장애로 기록하지 않습니다(라우트 전환은 `:key="route.path"`가 일부 경로를 막음). Codex 최종 승인이 아니며 Task 8 이후는 시작하지 않았습니다. Task 0의 기준선 캡처 보류와 `BASELINE_COMMIT=0785c3a`는 그대로입니다.
+
+| 번호 | 지적 | 보완 | 위치 |
+| --- | --- | --- | --- |
+| P2 | 파일 삭제 확인 대상(`removeTarget`)을 `clearPrivate()`가 비우지 않아, 같은 화면에서 상담 A→B로 바뀌면 A에서 연 확인 창이 남고 확인하면 **B의 접근으로 A의 파일 ID** 삭제를 보냄(공개 링크 토큰 교체도 같음). 세션 종료 뒤 재로그인하면 확인 창이 되살아남 | 대상에 고른 때의 접근 사본·접근 키·세대(`epoch`)를 함께 저장(`RemoveTarget`)하고 `clearPrivate()`가 대상을 비움(상담·공개 링크·세션 경계·언마운트가 모두 이 함수를 지남). 확인할 때 `ownerCurrent(세대)`와 접근 키 일치를 보고, 고른 때의 접근과 ID·버전만 보냄(최신 버전·다른 파일로 바꾸지 않음). `canEdit` 검사(`change()`)·서버 권한 검사·결과 불명/같은 요청 재확인 흐름은 그대로. 대상 선언을 `clearPrivate`보다 앞에 두어 감시자·초기화 실행 순서와 무관하게 함. 접근 키 계산은 `accessKey()` 하나로 묶어 기존 접근 전환 감시자도 같은 함수를 씀 | `apps/web/src/components/media/MediaPanel.vue`(상태 선언부, `clearPrivate`, `askRemove`·`confirmRemove`, 접근 전환 감시자, 확인 창 템플릿), `MediaPanel.test.ts` ‘삭제 확인 대상의 수명’ 6건 |
+| P3 | Node 웹 빌드는 `OUTFOOT_SYNTHETIC_ENVIRONMENT`를 읽지만 Docker build가 이 입력을 넘기지 않고, Task 5 기록은 연결을 미뤘다고 적음 | Dockerfile build 단계에서 `npm ci` 뒤 `ARG OUTFOOT_SYNTHETIC_ENVIRONMENT=false`를 선언해 `web:build-node` 호출에 넘김. `container:build`(로컬 합성 검수 이미지)는 api·worker 두 target에 같은 명시 `true`를 넘겨 build 단계를 공유. 최종 단계에는 선언하지 않고 비밀값을 넣지 않음. 정적 연결 검사 3건, 설정 설명을 docs/34·docs/26에 추가. Task 5 기록을 정정하고 실제 이미지·브라우저 띠 확인은 Task 23 Step 1b(환경 준비 전제)로 둠 | `deploy/docker/Dockerfile`, `package.json` `container:build`, `tools/container-local/build-input.test.ts`(신규), `docs/34_DOCKER_LOCAL.md`, `docs/26_NODE_POSTGRES_LOCAL.md`, 이 문서 Task 5 기록·Task 23 Step 1b |
+| P3 | `PreviewPages.test.ts`가 삭제 정보 모달을 연 채 배경 `select`를 ACTIVE로 바꿈(실제로는 `#app`이 inert라 할 수 없는 조작) | 모달 안 `닫기`로 먼저 닫고 body 기준으로 모달 없음과 `#app` inert 해제를 확인한 뒤 필터를 바꿈. 건수·삭제 정보·필터 기대는 그대로. 비슷한 누락을 읽기 전용으로 찾음: 모달이 열린 채 배경을 바꾸는 사례는 이 건뿐(나머지는 모달 안 버튼으로 먼저 닫거나, 최상위 모달 층을 찾는 `button()` 보조 함수를 씀) | `apps/web/src/pages/PreviewPages.test.ts` |
+
+검증(이번 회차 직접 실행):
+- RED: P2 새 6건 중 3건 실패. A→B 전환과 공개 토큰 교체는 `removeMedia`가 **새 접근 + 이전 파일 ID**로 1회 호출됐고(인자: 상담 `…104` + 파일 `…f1`, 토큰 `…Other` + 파일 `…901`), 재로그인 뒤에는 확인 창이 다시 보였습니다(`alertdialog`가 null이 아님). 선택자 오류가 아니라 잘못된 호출·상태입니다. 나머지 3건(창을 연 채 화면 이탈, 정상 확인, 편집 불가로 바뀐 뒤 확인)은 현행 코드에서도 통과하는 보호 사례입니다. P3 Docker 정적 검사는 3건 중 2건 실패(ARG 없음, build-arg 없음)했고, Node 빌드 설정 검사 1건은 Task 5에서 이미 연결돼 통과했습니다.
+- GREEN: `MediaPanel.test.ts` 26건, `PreviewPages.test.ts` 10건, `build-input.test.ts` 3건 통과.
+- 저장소 전체: `npm run typecheck`(작업공간 10개 + `db/postgres` + `tools/container-local`) 오류 0, `npm run lint -- --max-warnings=0` 통과. `npm test`는 종료 코드 0으로 vitest 1,275건(api 46·web 718·worker 5·api-core 331·contracts 113·questionnaire-definitions 34·server-adapters 25·storage-local 3)과 node 시험 183건(auth-poc 5·scripts 155·db 도구 8·container-local 15), 합계 1,458건 실패 0이었습니다. `npm test` 안에서 `apps/api`의 `npm run build`도 실행됐습니다. 이전 1,449건은 재사용하지 않았습니다(+6 MediaPanel, +3 빌드 입력).
+- 구분: 위는 실제 컴포넌트 테스트(jsdom), 서비스 대역(`services/media` 모의), 정적 파일 검사입니다. 실행하지 않은 것: 루트 `npm run build`·`web:build-node`(이번 허용 목록에 없음), Docker 이미지 빌드·컨테이너/서버 시작, 브라우저·실기기 확인(금지 범위). 환경 띠 true/false 실제 렌더 확인은 Task 23 Step 1b에 남습니다.
 
 ---
 
@@ -339,22 +357,22 @@ export function workspaceFixture(work: ConsultationWorkResponse, overrides: Part
 **Interfaces:**
 - Produces: 상담 SQL 원본 경로(`CONSULTATION_SQL`, 2026-10-18 기준 `supabase/functions/api/database.ts`), 기준선 합성 상담 ID, 기준선 캡처 폴더
 
-- [ ] **Step 1: 전환 상태 확인**
+- [x] **Step 1: 전환 상태 확인**
 
 Run: `grep -n "M06" docs/15_TASKS.md docs/24_RAILWAY_TRANSITION.md | head`
 Expected: M06이 DONE(로컬 통합 완료). 아니면 중단하고 사용자에게 보고.
 
-- [ ] **Step 2: 어댑터 위치 확인**
+- [x] **Step 2: 어댑터 위치 확인**
 
 Run: `sed -n 1,12p packages/server-adapters/src/postgres/stores.ts && grep -n "order by l.created_at desc, l.id desc" supabase/functions/api/database.ts`
 Expected(2026-10-18 확인): Node 어댑터 `packages/server-adapters/src/postgres/stores.ts`는 SQL을 복제하지 않고 `supabase/functions/api/database.ts`의 `createPostgresConsultationStore`를 재수출합니다. **SQL 원본은 `supabase/functions/api/database.ts`** 하나이며 Node·Deno가 함께 씁니다. 이 구조가 바뀌었으면 실제 원본 경로를 이 절에 `CONSULTATION_SQL=<경로>`로 적고 Task 16에서 사용합니다(새 SQL 사본을 만들지 않음).
 
-- [ ] **Step 3: 기준선 테스트·빌드**
+- [x] **Step 3: 기준선 테스트·빌드**
 
 Run: `npm run typecheck && npm run lint && npm test && npm run build`
 Expected: 모두 통과. 실패하면 이 계획 착수 전 원인을 따로 보고.
 
-- [ ] **Step 4: 기준선 캡처(조회만)**
+- [ ] **Step 4: 기준선 캡처(조회만)** — 2026-10-26 사용자 결정으로 **보류**(아래 실행 기록, Task 23 전 수행)
 
 **기준선 합성 상담 준비(2026-10-18 Codex 지적 17, 재검토 F9)**: M06 검증 자료는 정리된 상태이므로 비교용 합성 상담 **두 건**을 **업무 API 흐름으로** 만듭니다(DB 직접 쓰기 금지, D29 더미 원칙). 이 준비 단계만 쓰기 요청을 허용하고, 캡처 단계는 쓰기를 차단합니다.
 - **A. 방문상담 기준선**: 합성 시술자로 로그인 → 합성 환자 등록 → 상담 접수 → 질문지 링크 발급 → 공개 질문지에서 `PublicQuestionnaire.test.ts`의 `fillAll`과 같은 고정 응답(발톱+통증·인솔)으로 **제출**. 방문 기록은 저장하지 않은 초기 상태로 둡니다. 직원 화면 캡처에 씁니다.
@@ -364,6 +382,23 @@ Expected: 모두 통과. 실패하면 이 계획 착수 전 원인을 따로 보
 합성 시술자·관리자 계정으로 아래 경로를 고정 화면 크기(1440×900, 1024×768, 768×1024, 360×800, 배율 1)에서 전체 페이지 캡처해 `$CLAUDE_JOB_DIR/tmp/baseline/`에 저장(저장소에 넣지 않음). 쓰기 요청은 브라우저 요청 가로채기로 차단.
 경로: `/consultations`, `/patients`, `/patients/:id`, `/consultations/:id/{intake,questionnaire,visit,media,analysis,result}`(상담 A), `/admin/users`, `/admin/records/consultations`, `/admin/records/audit`, `/q/preview-form`, 상담 B의 발급 링크(`/q#…`, 360·768).
 Expected: 방문상담 1440 높이 약 12,000px 기록(재설계 전 기준).
+
+**Task 0 실행 기록 (2026-10-26)** — 착수는 2026-10-26 사용자 요청(“Task 0 진행해줘”). 호스트 Node 24.15.0·npm 11.12.1, 작업 트리 깨끗한 상태의 커밋 `0785c3a`에서 실행했습니다.
+
+| 단계 | 결과 | 근거 |
+| --- | --- | --- |
+| Step 1 전환 상태 | 통과 — M06 DONE(로컬 통합·Docker·독립 복원 검증 범위), M07 대기 | `docs/24_RAILWAY_TRANSITION.md` ‘M06C 및 M06 로컬 완료 · 2026-10-18’ |
+| Step 2 SQL 원본 | 변경 없음 — `CONSULTATION_SQL=supabase/functions/api/database.ts`. Node 어댑터 `packages/server-adapters/src/postgres/stores.ts`는 재수출만 하며, 기준 질의(`order by l.created_at desc, l.id desc`)는 `database.ts:413` | 읽기 확인 |
+| Step 3 기준선 검사 | 통과 — `typecheck` 0, `lint` 0, `test` 0, `build` 0(종료 코드). 테스트 1,239건(vitest 8개 작업 공간 1,059 + node 테스트 180), 실패 0. 빌드는 기존 500kB 초과 묶음 경고와 웹 번들 비밀값 검사 통과 | 실행 로그(저장소 밖 작업 임시 폴더) |
+| Step 4 기준선 캡처 | **보류**(2026-10-26 사용자 결정 ‘기준 커밋 고정, 캡처는 나중’) | 아래 |
+
+Step 4 보류 사유와 이후 절차:
+- M06A 로컬 대상(`outfoot-m06a-d1f0ab1a`, `.local/container-m06a`)의 자체 CA·PostgreSQL·S3 인증서가 **2026-10-24 10:17 UTC에 만료**(생성 시 7일)됐습니다. `docs/34_DOCKER_LOCAL.md`는 만료 뒤 TLS를 끄거나 실패를 무시하지 않고 갱신 절차를 준비해 재검증하도록 정하지만, 현행 `tools/container-local/target-factory.ts`에는 갱신 기능이 없고 대상 종류도 `source`·`restore`·`restore-history`로 고정돼 있습니다. M06C 복원 대상 두 개는 실행 차단 상태로 보존하므로 쓰지 않았고, 대상·볼륨·인증서·설정은 이번에 바꾸지 않았습니다(읽기 확인만).
+- 대상의 합성 자료는 M06 종료 때 정리돼 기관·직원이 0건입니다. 기존 준비 도구(`tools/container-local/fixture.ts`)는 기관과 첫 관리자만 소유 확인된 DB 경로로 만들고 나머지는 업무 API로 만듭니다. 위 기준선 준비의 ‘DB 직접 쓰기 금지’ 문장과 이 부트스트랩의 관계는 환경 작업 때 함께 정리합니다(이번에는 아무것도 만들지 않음).
+- **기준 코드 고정**: `BASELINE_COMMIT=0785c3a`(재설계 전 화면 코드, 이 계획 착수 시점의 HEAD). 이후 Task 1~22의 변경과 섞지 않습니다.
+- **캡처 시점**: Task 23 Step 2 전에 로컬 실행 환경을 준비하는 별도 작업(인증서 갱신 또는 UI 검증 전용 대상 — 실행 당시 사용자 승인·Codex 검토)을 먼저 끝내고, `BASELINE_COMMIT`을 별도 git 작업 트리로 빌드해 위 경로·크기·기준선 A·B 조건으로 캡처합니다. 개선 후 화면과 **같은 환경·같은 합성 조건**에서 찍으므로 비교 조건이 맞습니다. 새 업무 마이그레이션이 생기면 이전 커밋 빌드가 같은 DB에서 동작하는지 먼저 확인합니다.
+- **보관 위치**: 작업 임시 폴더(`$CLAUDE_JOB_DIR/tmp`)는 작업이 지워지면 함께 사라지므로, 캡처는 Git 제외 경로 `.local/ui-baseline/`(0700)에 둡니다. 저장소·Git에는 넣지 않습니다.
+- 방문상담 높이의 ‘약 12,000~12,200px’은 2026-10-16 조회 측정값이며, 보류분 캡처의 실측값으로 대체해 기록합니다.
 
 ---
 
@@ -376,7 +411,7 @@ Expected: 방문상담 1440 높이 약 12,000px 기록(재설계 전 기준).
 **Interfaces:**
 - Produces: 모든 `input`(체크·라디오 제외)·`select`·`textarea`가 클래스와 무관하게 44px·토큰 테두리를 가짐
 
-- [ ] **Step 1: 실패 테스트 작성**
+- [x] **Step 1: 실패 테스트 작성**
 
 ```ts
 // apps/web/src/styles/globalCss.test.ts
@@ -402,12 +437,12 @@ describe("입력 기본 스타일", () => {
 });
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/styles/globalCss.test.ts`
 Expected: FAIL (첫 정규식 불일치)
 
-- [ ] **Step 3: 규칙 범위 변경**
+- [x] **Step 3: 규칙 범위 변경**
 
 `global.css` 151~156행의 선택자 `:where(.field-grid, .filter-bar, .stacked-label, .action-row, .preview-tools-field) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea)`를 아래로 바꾼다(속성 본문은 유지). hover 규칙도 같은 방식으로 바꾼다.
 
@@ -418,12 +453,18 @@ Expected: FAIL (첫 정규식 불일치)
 :where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):hover:not(:disabled) { border-color: var(--color-control-hover); }
 ```
 
-- [ ] **Step 4: 통과·회귀 확인**
+- [x] **Step 4: 통과·회귀 확인**(화면 44px 실측은 Task 23)
 
 Run: `npm run test --workspace @outfoot/web`
 Expected: PASS(기존 테스트 포함). 이어서 `npm run dev` 화면에서 최종결과·관리자 필터 선택 상자 높이 44px 확인(Task 23 캡처에 포함).
 
-- [ ] **Step 5: 검토 준비** — 변경 파일을 정리하고 커밋은 사용자 요청 시.
+- [x] **Step 5: 검토 준비** — 변경 파일을 정리하고 커밋은 사용자 요청 시.
+
+**Task 1 실행 기록 (2026-10-26)** — 변경: `apps/web/src/styles/global.css`(입력 기본 규칙 2개의 범위 제한 제거, 파일 입력 제외, 설명 주석), `apps/web/src/styles/globalCss.test.ts`(신규). 계획 코드와 달라진 점:
+- 계획의 `readFileSync(new URL("./global.css", import.meta.url))`는 웹 테스트(jsdom)에서 `TypeError: The URL must be of scheme file`로 단언 전에 실패했습니다. `./global.css?raw` 가져오기는 Vitest가 기본 설정에서 CSS를 처리하지 않아 빈 문자열이었습니다(실측). 그래서 `resolve(process.cwd(), "src/styles/global.css")`로 읽습니다(웹 작업 공간에서 실행하는 기준, 경로가 틀리면 바로 실패). **Task 5의 `uiCopy.test.ts`(`new URL("..", import.meta.url).pathname`)도 같은 문제가 있으므로 Task 5 실행 때 같은 방식으로 바꿉니다.**
+- 원문을 실제로 읽었는지 확인하는 테스트 1건을 더했습니다. 빈 입력이면 ‘예전 규칙이 없다’는 부정 검사가 RED 단계에서 통과하는 것을 실제로 봤기 때문입니다.
+- 테스트가 CSS 주석을 걷어 낸 뒤 규칙을 나눕니다. 규칙 앞 주석이 선택자 문자열에 섞여 판정이 흔들리지 않게 하려는 것입니다.
+- 검증: 최종 테스트가 수정 전 CSS에서 2건 실패·수정 후 3건 통과, `npm run test --workspace @outfoot/web` 44파일·505건 통과, 저장소 전체 typecheck·lint·build 통과·`npm test` 1,242건(vitest 1,062 + node 180) 실패 0. 브라우저 화면의 44px 실측은 하지 않았습니다(Task 23).
 
 ---
 
@@ -441,7 +482,7 @@ Expected: PASS(기존 테스트 포함). 이어서 `npm run dev` 화면에서 �
 
 **판정 불가의 근거(최종 검토 R4)**: 현재 `supabase/functions/api/database.ts:162`의 `withSafetyCounts`는 제출 원답이 없을 때와 제출 정의 버전을 지원하지 않을 때 **모두** 두 건수를 `null`로 보냅니다(`supported = safetySubmission !== null && definitionByVersion(...) !== undefined`). 그래서 건수만으로는 사유를 알 수 없고, 목록에서 ‘원답 없음’이라고 단정하면 미지원 버전 상담을 잘못 안내합니다. 목록 행의 링크 상태(`questionnaireLink.state`)·상담 상태로 사유를 추측하지도 않습니다(서버가 확인한 근거가 아니며, 환자 회차 행에는 링크 상태도 없음). 목록에서 사유까지 보여 주려면 목록 응답에 사유 필드를 더하는 계약 변경이 필요한데, 이는 승인된 API 4항목 밖이므로 이번 범위에 넣지 않습니다(필요하면 별도 결정). 기존 필터 도움말(`ConsultationListPanel.vue:147` “원답 미제출·지원하지 않는 질문지 버전은 판정 불가”)과 필터 값 `UNAVAILABLE`의 의미와도 일치합니다.
 
-- [ ] **Step 1: 실패 테스트로 기대값 변경**
+- [x] **Step 1: 실패 테스트로 기대값 변경**
 
 ```ts
 // consultationFormat.test.ts (기존 31~38행 ‘주의신호 요약’ describe 교체 + 추가)
@@ -474,12 +515,12 @@ describe("작업 공간 주의 표시(서버가 보낸 제출 원답으로 구�
 });
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/components/consultations/consultationFormat.test.ts`
 Expected: FAIL (`safetyBadge`·`workSafetyBadge` 없음)
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```ts
 // consultationFormat.ts 48~50행 교체
@@ -508,12 +549,14 @@ export function workSafetyBadge(work: Pick<ConsultationWorkResponse, "submission
 
 `ConsultationWorkPanel.vue:221`의 주의 배지 식(`!work.submission ? '주의신호 미확인' : definition ? … : '주의신호 판정 불가'`)을 `workSafetyBadge(work)`의 `label`·`tone`으로 바꾼다(`unavailable`은 Task 10 전까지 `UiStatusBadge`의 `neutral`로 표시).
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `npm run test --workspace @outfoot/web`
 Expected: PASS. 기존 목록·환자 회차 테스트의 ‘주의신호 미확인’ 기대값이 건수 없는 사례에서 실패하면 ‘판정 불가’로, 작업 화면 테스트는 ‘판정 불가 · 원답 없음’ 또는 ‘판정 불가 · 지원하지 않는 질문지’로 갱신(의도된 변경). 목록 기대값에 ‘원답 없음’을 넣지 않습니다.
 
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 5: 검토 준비**
+
+**Task 2 실행 기록 (2026-10-26)** — `consultationFormat.ts`(현행 54행 부근의 `safetySummary`를 `safetyBadge`·`workSafetyBadge`로 교체), `ConsultationWorkPanel.vue`(배지를 `workSafetyBadge`로, `unavailable`은 중립 배지, 쓰이지 않게 된 `pendingCautions` 삭제), 테스트 3개 파일(계획 사례 + 목록 ‘원답 없음’ 미포함·작업 화면 미제출 사례 확인). 검증: RED(함수 없음 7건) → 단위 10건 통과, 웹 511건, 저장소 전체 typecheck·lint·build 통과·`npm test` 1,248건 실패 0.
 
 ---
 
@@ -526,7 +569,7 @@ Expected: PASS. 기존 목록·환자 회차 테스트의 ‘주의신호 미확
 **Interfaces:**
 - Produces: 편집 상태 `EditContent = Omit<FinalReportContent, "decision"> & { decision: FinalDecision | null }`. 저장 요청은 `decision !== null`일 때만 생성.
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 it("새 작성본은 결론이 선택되지 않은 상태로 시작하고, 고르기 전에는 초안 저장을 보내지 않는다", async () => {
@@ -539,12 +582,12 @@ it("새 작성본은 결론이 선택되지 않은 상태로 시작하고, 고�
 });
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/components/work/FinalReportsPanel.test.ts`
 Expected: FAIL (기본값 ‘보류’로 저장 요청 발생)
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```ts
 type EditContent = Omit<FinalReportContent, "decision"> & { decision: FinalDecision | null };
@@ -561,12 +604,14 @@ async function send(recover = false, finalize = false) {
 
 결론 입력은 Task 15에서 `UiChoiceGroup`(`data-test="decision"`)으로 바꾸므로, 이 Task에서는 기존 `<select>`에 `<option :value="null" disabled>결론 선택</option>`을 첫 항목으로 추가해 테스트 선택자를 `select` 기준으로 맞춘다(`expect(select.element.value).toBe("")`).
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/components/work/FinalReportsPanel.test.ts`
 Expected: PASS
 
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 5: 검토 준비**
+
+**Task 3 실행 기록 (2026-10-26)** — `FinalReportsPanel.vue`(편집 상태 `EditContent`, 새 작성본 결론 `null`, 결론 없이 저장하면 “결론을 먼저 선택해 주세요.”(선택 상자 아래 `field-error`, `aria-describedby` 연결), 비활성 안내 항목 ‘결론 선택’, 선택 상자 `data-test="decision"`), 테스트(신규 1건 + 기본값에 기대던 기존 3건은 저장 전에 결론 선택). 계획 코드와 달라진 점: 테스트는 현행 하네스 `open()`과 선택 상자 기준이며, `:value="null"` 안내 항목의 DOM 값이 글자로 읽혀 `value === ""` 대신 ‘안내 항목 선택·비활성’으로 확인합니다. 검증: 수정 전 동작에서 실패 확인 → 9건 통과, 웹 512건, 저장소 전체 통과·`npm test` 1,249건 실패 0.
 
 ---
 
@@ -592,7 +637,7 @@ Expected: PASS
   - `UiDialog`(기존 props `title`·`persistent`, emit `close` 그대로): 같은 층 구조. `persistent`는 지금처럼 **바깥 클릭만** 막고 Esc·닫기 버튼은 그대로(`TemporaryPasswordDialog.vue:27`의 임시 비밀번호 전달, `FinalReportsPanel.vue:96`의 `:persistent="busy"`). 소비처가 넘기는 나머지 속성(`AdminRecordsPanel.vue:81`의 `busy` 등)은 `role="dialog"` 패널에 붙입니다.
   - 맨 위가 아닌 층은 Esc·Tab·바깥 클릭을 처리하지 않습니다(브라우저에서는 inert가 막고, JSDOM에서는 이 조건이 막음).
 
-- [ ] **Step 1: 실패 테스트(공통 모달 층)**
+- [x] **Step 1: 실패 테스트(공통 모달 층)**
 
 ```ts
 // apps/web/src/app/modalStack.test.ts — JSDOM은 inert의 실제 포커스·포인터 차단을 구현하지 않으므로
@@ -784,12 +829,12 @@ describe("위험 행동 확인", () => {
 });
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/app/modalStack.test.ts src/components/ui/UiConfirmDialog.test.ts`
 Expected: FAIL (`modalStack`·`UiConfirmDialog` 없음, 하네스 `dom.ts`는 이 Task에서 먼저 만듦)
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```ts
 // apps/web/src/app/modalStack.ts — 열린 모달(UiDialog·UiConfirmDialog·UiSidePanel)의 공통 층과 순서(최종 검토 R1)
@@ -997,7 +1042,7 @@ onUnmounted(() => { void restoreFocus(closeModal(id)); });
 
 `stickyFocus.ts:19,21`의 대화상자 판별 선택자 `'[role="dialog"], .dialog-backdrop'`를 `'[role="dialog"], [role="alertdialog"], .modal-layer'`로 바꾸고, `stickyFocus.test.ts`에 `role="alertdialog"`와 `.modal-layer` 안 포커스는 스크롤하지 않는 사례를 추가합니다.
 
-- [ ] **Step 4: 기존 `UiDialog` 소비 테스트 이전(최종 검토 R7)** — `UiDialog`가 Teleport되면 기존 테스트의 `wrapper` 기준 조회가 조용히 비게 됩니다(특히 ‘없음’ 확인). 문서만 고치지 않고 아래 검색으로 **모든** 사용처를 같은 규칙으로 바꿉니다.
+- [x] **Step 4: 기존 `UiDialog` 소비 테스트 이전(최종 검토 R7)** — `UiDialog`가 Teleport되면 기존 테스트의 `wrapper` 기준 조회가 조용히 비게 됩니다(특히 ‘없음’ 확인). 문서만 고치지 않고 아래 검색으로 **모든** 사용처를 같은 규칙으로 바꿉니다.
 
 Run: `rg -n 'role="dialog"|role=\\"dialog\\"|dialog-backdrop|alertdialog|dialogButton|저장하지 않고 이동|계속 작성|기다리기|결과를 보지 않고 이동|임시 비밀번호|링크를 재발급할까요|링크를 폐기할까요|최종확정 검토|상담 삭제 확인|감사 기록 상세|계정 관리|사용자 등록' apps/web/src -g '*.test.ts'`
 (2026-10-19 재확인: `role="dialog"` 문자만 56행·11개 파일, 위 검색 전체 96행·12개 파일 — `MediaPanel.test.ts` 포함. 건수는 참고값입니다. 완료 조건은 고정 건수가 아니라 **착수 시점에 이 검색을 다시 실행한 결과 전부**를 아래 규칙대로 옮기는 것입니다. 이전 판의 ‘57행’은 검색식 차이로 생긴 오기였습니다.)
@@ -1015,12 +1060,12 @@ Run: `rg -n 'role="dialog"|role=\\"dialog\\"|dialog-backdrop|alertdialog|dialogB
 
 완료 조건: `rg -n "\.(get|find|findAll)\('\[role=\"(alert)?dialog\"\]" apps/web/src -g '*.test.ts'`가 0행이고, 바꾼 테스트의 **기대 동작은 그대로**입니다(선택자만 바뀜). 대화상자 문구·버튼 이름·호출 횟수 기대값을 바꿔야 통과한다면 이전 실수이므로 멈추고 원인을 찾습니다.
 
-- [ ] **Step 5: 통과 확인(모달 층)**
+- [x] **Step 5: 통과 확인(모달 층)**
 
 Run: `npm run test --workspace @outfoot/web`
 Expected: PASS(Step 1 모달 층·확인 창 테스트, 이전한 기존 대화상자 테스트 전부)
 
-- [ ] **Step 6: 실패 테스트(파일 삭제)**
+- [x] **Step 6: 실패 테스트(파일 삭제)**
 
 ```ts
 // MediaPanel.test.ts 추가 — 확인 창은 Teleport되므로 body에서 찾습니다(R7). open()은 attachTo: appRoot()로 마운트.
@@ -1038,7 +1083,7 @@ it("파일 삭제는 대상 정보가 있는 확인 뒤에만 요청하고, 취�
 });
 ```
 
-- [ ] **Step 7: MediaPanel 변경**
+- [x] **Step 7: MediaPanel 변경**
 
 ```ts
 const removeTarget = ref<MediaAsset | null>(null);
@@ -1062,12 +1107,17 @@ function confirmRemove(): void {
 </UiConfirmDialog>
 ```
 
-- [ ] **Step 8: 통과 확인**
+- [x] **Step 8: 통과 확인**
 
 Run: `npm run test --workspace @outfoot/web`
 Expected: PASS(공개 질문지 사진 테스트에서 삭제 클릭 뒤 확인 단계를 추가해야 하면 그 테스트를 `bodyButton`으로 확인 클릭을 포함해 갱신). 실제 브라우저의 inert 차단·Tab 순환은 이 단계에서 판정하지 않고 Task 23 ‘모달 층’ 확인으로 넘깁니다.
 
-- [ ] **Step 9: 검토 준비**
+- [x] **Step 9: 검토 준비**
+
+**Task 4 실행 기록 (2026-10-26)** — 계획 코드 블록을 문서에서 그대로 뽑아 `modalStack.ts`·`UiConfirmDialog.vue`·`UiDialog.vue`·`test/dom.ts`·`test/files.ts`와 두 테스트를 만들었습니다(손 옮김 없음). `global.css`(`.modal-layer`, `.dialog-backdrop`을 층 안 `absolute`로), `stickyFocus.ts`(alertdialog·모달 층 제외, 새 사례 2건), `test/setup.ts`(안전망), `MediaPanel.vue`(삭제 확인 창, 삭제 버튼 `danger-button`·`data-test="remove"`).
+- 기존 대화상자 테스트 이전(Step 4): 선택자 변환은 계획 표대로 했고, 화면 버튼을 찾던 `button(wrapper, 이름)` 도우미 5곳은 ‘모달이 열려 있으면 최상위 모달 층(`topModalLayer`), 아니면 화면’에서 찾도록 바꿨습니다(`bodyButton`과 같은 기준, 테스트 본문·기대값 불변). 대화상자 안 요소·문구를 컴포넌트 기준으로 확인하던 단언(임시 비밀번호·사진 보기·이탈 확인 문구·상담 삭제 확인·감사 상세)을 화면 전체 기준으로 옮겼고, ‘없음’ 단언은 화면·대화상자 양쪽을 보도록 보강했습니다. 계정 대화상자를 연 채 화면의 ‘목록 새로 고침’을 누르던 테스트 1건은 대화상자를 Esc로 닫는 단계를 넣었습니다(열린 동안 화면은 조작 불가, 기대값 불변). 완료 조건 검색 0행.
+- 검증: 모달 층·확인 창 14건(모듈 없음 RED → 통과), `stickyFocus` 새 사례(수정 전 2건 실패 → 통과), 삭제 확인(확인 없이 삭제되는 RED → 통과), 웹 529건, 저장소 전체 typecheck·lint(경고 0)·build 통과·`npm test` 1,266건 실패 0. 실제 브라우저의 inert 차단·Tab 순환은 Task 23에서 확인합니다.
+- 후속 보완(2026-10-26, 구현 재검토 P2): 파일 삭제 확인 대상을 고른 때의 접근·세대에 묶고 `clearPrivate()`에서 비우도록 고쳤습니다. 내용·RED/GREEN은 앞쪽 ‘Task 1~7 구현 재검토 보완 기록’에 있습니다.
 
 ---
 
@@ -1081,7 +1131,7 @@ Expected: PASS(공개 질문지 사진 테스트에서 삭제 클릭 뒤 확인 
 **Interfaces:**
 - Produces: `isSyntheticEnvironment(env?): boolean`(공개 설정 `VITE_SYNTHETIC_ENVIRONMENT === "true"`), `<UiEnvironmentBanner />`
 
-- [ ] **Step 1: 실패 테스트(문구 규칙)**
+- [x] **Step 1: 실패 테스트(문구 규칙)**
 
 ```ts
 // apps/web/src/app/uiCopy.test.ts
@@ -1191,12 +1241,12 @@ it.each(scriptFiles(root))("%s의 화면 문자열에 ‘직원’이 없다", (
 });
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/app/uiCopy.test.ts`
 Expected: FAIL — StaffLayout(‘실제 서버 연결’, ‘직원용 메뉴’), IntakeDetail(‘P42’, ‘제안값’, ‘다른 직원이’), IntakeNew(‘O07’, ‘업무 DB’), Admin(‘업무 DB’, ‘API’, ‘직원 행위자’) 등이 목록에 나오고, 스크립트 문자열 검사에서 `adminLabels.ts`·`consultationFormat.ts`·`ConsultationIntakeDetailPanel.vue`·`MediaPanel.vue`·`PatientDetailPanel.vue`의 ‘직원’이 나옴(U5. 2026-10-21 이 검사 방식을 현행 `apps/web/src` 90개 파일에 읽기 전용으로 실행 — 파싱 오류 0, 위 5개 파일만 검출)
 
-- [ ] **Step 3: 환경 띠 구현**
+- [x] **Step 3: 환경 띠 구현**
 
 ```ts
 // apps/web/src/app/environment.ts
@@ -1220,7 +1270,7 @@ const shown = isSyntheticEnvironment();
 
 **Node 웹 빌드 연결(2026-10-18 Codex 지적 11)**: `apps/web/vite.node.config.ts`는 `envDir:false`, `envPrefix:[]`로 외부 VITE 값을 받지 않고 `define`에 공개값 두 개(`VITE_PLATFORM`, `VITE_API_BASE_URL`)만 명시합니다. 같은 방식으로 `'import.meta.env.VITE_SYNTHETIC_ENVIRONMENT': JSON.stringify(process.env.OUTFOOT_SYNTHETIC_ENVIRONMENT === 'true' ? 'true' : 'false')`를 추가합니다(빌드 시 명시 입력 하나만 허용, 값은 공개 표시용 불리언이라 비밀 아님). 착수 시 M06의 Docker·빌드 스크립트가 이 입력을 어떻게 전달할지(검수 이미지 true, 운영 이미지 false) 확인해 같은 Task에서 연결하고, `docs/24_RAILWAY_TRANSITION.md`의 공개 설정 목록에 추가합니다. 검증(재검토 F11): Node 웹 빌드(`apps/web`의 Node 빌드 명령, README 기준)를 true/false로 각각 만든 뒤, 각 산출물을 로컬에서 띄워 브라우저로 열고 **`.environment-banner` 요소가 렌더되는지**(true) / **렌더되지 않는지**(false)를 확인합니다. 번들 안 문자열 유무는 합격 기준으로 쓰지 않습니다(조건이 false여도 컴파일된 템플릿 문자열은 남을 수 있음). 루트 `npm run build`(기존 Vite 웹)만으로 대신하지 않습니다. `global.css`에 `.environment-banner { padding: 6px var(--space-4); background: #FFF4E5; color: #7A4A11; font-size: var(--text-sm); font-weight: 600; text-align: center; }`.
 
-- [ ] **Step 4: 개발 표시 제거·문구 교체**
+- [x] **Step 4: 개발 표시 제거·문구 교체**
 
 - `StaffLayout.vue`: `UiStatusBadge` 두 쌍(실제/시안)과 `sidebar-foot`의 연결 목록 3줄 삭제 → 레이아웃 최상단에 `<UiEnvironmentBanner />`. 합성 시안 경로(`consultationFor(...)`)일 때만 `UiStatusBadge label="시안" tone="info"` 유지.
 - `LoginPage.vue:90` 장문 → `<p class="auth-footnote">계정은 관리자에게 요청해 주세요.</p>`(환경 띠가 대신 알림).
@@ -1240,12 +1290,17 @@ const shown = isSyntheticEnvironment();
   - 위 문구를 기대값으로 고정한 기존 테스트(예: ‘다른 직원이 먼저 수정했습니다’)는 같은 Task에서 새 문구로 기대값만 갱신합니다. 동작 기대값은 바꾸지 않습니다.
   - 착수 시 `grep -rn "직원" apps/web/src packages/*/src`로 이 목록 밖의 화면 문자열이 생겼는지 다시 확인하고, 생겼으면 같은 규칙으로 바꿉니다.
 
-- [ ] **Step 5: 통과 확인**
+- [x] **Step 5: 통과 확인**
 
 Run: `npm run test --workspace @outfoot/web`
 Expected: PASS. `StaffLayout.test.ts`의 ‘실제 서버 연결 화면’ 기대값은 ‘배지 없음 + 환경 띠 표시(VITE_SYNTHETIC_ENVIRONMENT=true일 때)’로 갱신.
 
-- [ ] **Step 6: 검토 준비**
+- [x] **Step 6: 검토 준비**
+
+**Task 5 실행 기록 (2026-10-26)** — 새 파일 `app/environment.ts`·`components/ui/UiEnvironmentBanner.vue`·`app/uiCopy.test.ts`, 수정 `env.d.ts`·`.env.example`·`vite.node.config.ts`(빌드 입력 `OUTFOOT_SYNTHETIC_ENVIRONMENT`, 기본 false)·`global.css`(`.environment-banner`, 격자 첫 줄 전체)·`StaffLayout.vue`(연결 배지·하단 연결 목록 삭제, 합성 시안 경로에만 ‘시안’ 배지, 띠, `aria-label="주 메뉴"`)·`LoginPage.vue`(띠, 연결 현황 장문 삭제, Node 안내 ‘로그인은’)와 화면 문구 19개 파일·`api-core` 합성 초안 문구 1건.
+- 계획 코드와 달라진 점: ① 테스트의 경로 계산은 `process.cwd()` 기준(Task 1과 같은 이유). ② 제외 정규식에 `pages/Preview*Page.vue`를 더해 주석의 ‘합성 시안 화면 제외’ 의도에 맞춤(현행 정규식은 `PreviewAdminPage.vue`를 잡지 못함). ③ `any` 8곳을 `unknown` 기반 형식으로 바꿔 lint 규칙을 지킴(검사기 자체 사례로 동작 동일 확인). ④ 검사가 계획 목록 밖 문구까지 19개 파일 44곳을 찾아, 설계 9절 규칙으로 모두 바꿈(작업 코드 괄호 제거, `Auth`·`업무 DB`·`STALE`/`CURRENT`/`SUMMARY_ONLY`를 쉬운 말로, ‘관리자 상담 기록은 아직 합성 예시’ 같은 틀린 안내 삭제). ⑤ 로그인 화면의 장문은 바꾸지 않고 삭제(같은 안내가 위에 있음)했고, 로그인 화면에도 띠를 둠. ⑥ `docs/24`에는 공개 설정 목록이 없어 고치지 않았고, Docker 이미지 빌드에 입력을 넘기는 연결은 보존 중인 M06 산출물을 바꾸는 일이라 Task 23 전 환경 준비 작업(별도 승인)으로 미룸(기본 false라 현재 이미지 동작 불변).
+- 검증: RED(템플릿 19개·스크립트 5개 파일, 레이아웃·로그인 띠) → 문구 검사 146건·레이아웃 13건·로그인 7건 통과, 문구 기대 테스트 8건 갱신(동작 기대 불변), 웹 676건, 저장소 전체 typecheck·lint(경고 0)·build·`web:build-node` 통과·`npm test` 1,413건 실패 0. Node 빌드 true/false 산출물을 브라우저로 열어 띠 렌더를 보는 확인은 하지 않았습니다(서버·브라우저 필요 — 환경 준비 뒤).
+- 후속 보완(2026-10-26, 구현 재검토 P3): 위 ⑥의 ‘Docker 이미지 빌드에 입력을 넘기는 연결은 Task 23 전 환경 준비 작업으로 미룸’을 바로잡습니다. 코드 연결은 이번에 했습니다(Dockerfile build 단계 `ARG OUTFOOT_SYNTHETIC_ENVIRONMENT=false` → `web:build-node`, `container:build`는 두 target에 명시 `true`, 정적 검사 `tools/container-local/build-input.test.ts`, 설명은 `docs/34`·`docs/26`). 기존 `.env`·private 설정·보존 이미지·컨테이너·볼륨은 바꾸지 않았고 Docker 빌드도 하지 않았습니다. **Task 5의 남은 검증(미실행)**: Node 웹 true/false 산출물과 검수 이미지에서 `.environment-banner`가 실제로 렌더되는지 확인하는 일 — Task 23 Step 1b(환경 준비 전제). 이 확인 전에는 Task 5의 띠 표시를 실제 환경에서 검증된 것으로 적지 않습니다.
 
 ---
 
@@ -1264,7 +1319,7 @@ Expected: PASS. `StaffLayout.test.ts`의 ‘실제 서버 연결 화면’ 기�
   - **ID 규칙(최종 검토 R5)**: 그룹 부품 세 개는 `id`를 받으면 `fieldset#{id}`(오류 요약 링크 대상, `tabindex="-1"`)·`legend#{id}-label`·오류 `#{id}-error`·라디오 이름 `{id}-option`/`{id}-score`를 그 값으로 만들고, 없으면 `useId()`를 씁니다. 부품은 접두사를 정하지 않으며, 호출하는 쪽(Task 12의 `WorkFieldInput`)이 현행 접두사(`visit-`·`additional-`·`confirmed-`)를 붙인 ID를 넘깁니다.
   - **해제 가능성(최종 검토 R6)**: 현행 방문 입력의 `select`는 모든 단일·점수 문항에 ‘선택하지 않음’을 두어 필수 여부와 관계없이 미입력으로 되돌릴 수 있습니다. 라디오는 다시 눌러도 해제되지 않으므로, 이 가능성을 잃지 않도록 `clearable`을 둡니다. 필수 검사는 지금처럼 저장 시 검증기가 합니다(필수 여부를 바꾸지 않음).
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 // inputs.test.ts
@@ -1340,12 +1395,12 @@ describe("공통 입력 부품", () => {
 });
 ```
 
-- [ ] **Step 2: 실패 확인**
+- [x] **Step 2: 실패 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/components/ui/inputs.test.ts`
 Expected: FAIL (파일 없음)
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```vue
 <!-- UiField.vue -->
@@ -1475,12 +1530,14 @@ function toggle(value: string, checked: boolean): void {
 @media (width < 768px) { .score-buttons { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 ```
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `npm run test --workspace @outfoot/web -- src/components/ui/inputs.test.ts`
 Expected: PASS
 
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 5: 검토 준비**
+
+**Task 6 실행 기록 (2026-10-26)** — 계획 코드 블록을 그대로 뽑아 `UiField`·`UiChoiceGroup`·`UiScoreSelect`·`UiToeSelect`·`inputs.test.ts`와 `global.css` 규칙을 만들었습니다. 달라진 점: `withDefaults`를 쓰는 두 부품의 선택 속성에 기본값 `undefined`를 명시해 lint 경고(기준선 0건)를 없앴습니다(동작 불변). 검증: 부품 없음 RED → 7건 통과, 저장소 전체 typecheck·lint(경고 0)·build 통과·`npm test` 1,428건 실패 0. 화면 연결은 Task 12·15·20에서 합니다.
 
 ---
 
@@ -1495,7 +1552,7 @@ Expected: PASS
 
 Skeleton 테스트(아래 Step 1에 추가): `mount(UiSkeleton, { props: { lines: 3, label: "상담을 불러오는 중" } })` → `.skeleton-line` 3개, `[role="status"]` 텍스트 “상담을 불러오는 중”. 구현: `<div class="skeleton" aria-busy="true"><span role="status" class="sr-only">{{ label }}</span><span v-for="n in lines" :key="n" class="skeleton-line" /></div>`, CSS `.skeleton-line { display:block; height: 14px; margin: 8px 0; border-radius: 6px; background: var(--color-surface-subtle); }`. 작업 공간·목록·홈의 ‘불러오는 중’ 안내 상자는 Task 10·18·19에서 이 부품으로 바꾼다.
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
@@ -1678,9 +1735,9 @@ describe("패널과 빈 상태", () => {
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/ui/panels.test.ts` / Expected: FAIL
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/ui/panels.test.ts` / Expected: FAIL
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```vue
 <!-- UiSidePanel.vue -->
@@ -1756,8 +1813,10 @@ defineProps<{ title: string; description?: string }>();
 .side-panel-body { overflow: auto; padding: var(--space-4); }
 ```
 
-- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(이 파일 + Task 4의 모달 층 테스트 + 이전한 기존 대화상자 테스트). JSDOM 결과는 DOM 구조·속성·초점 호출의 검증이며, 실제 inert의 Tab·포인터 차단은 Task 23 ‘모달 층(실제 브라우저)’에서 판정합니다.
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(이 파일 + Task 4의 모달 층 테스트 + 이전한 기존 대화상자 테스트). JSDOM 결과는 DOM 구조·속성·초점 호출의 검증이며, 실제 inert의 Tab·포인터 차단은 Task 23 ‘모달 층(실제 브라우저)’에서 판정합니다.
+- [x] **Step 5: 검토 준비**
+
+**Task 7 실행 기록 (2026-10-26)** — 계획 코드 블록을 그대로 뽑아 `UiSidePanel`·`UiEmptyState`·`panels.test.ts`·CSS를 만들고, `UiSkeleton`은 본문 정의대로 구현했으며 본문의 Skeleton 사례를 테스트에 더했습니다. 달라진 점: 검사용 부품 두 개 때문에 생긴 lint 경고(`vue/one-component-per-file`)는 테스트 파일 첫머리에서 그 규칙만 끄고 이유를 적었습니다(`wrapper.vm` 타입 추론 때문에 `defineComponent` 유지). 검증: 부품 없음 RED → 15건 통과, 웹 712건, 저장소 전체 typecheck·lint(경고 0)·build·`web:build-node` 통과·`npm test` 1,449건 실패 0. 실제 브라우저의 패널 겹침·inert는 Task 23에서 확인합니다.
 
 ---
 
@@ -1773,7 +1832,7 @@ defineProps<{ title: string; description?: string }>();
   - `defaultStepFor(status: ConsultationStatus, linkState: QuestionnaireLinkState | null): WorkStepKey`
   - `stepFromRouteName(name: string): WorkStepKey | null`
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 import { describe, expect, it } from "vitest";
@@ -1799,9 +1858,9 @@ describe("상담 단계 모델", () => {
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/app/workSteps.test.ts` / Expected: FAIL
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/app/workSteps.test.ts` / Expected: FAIL
 
-- [ ] **Step 3: 구현**
+- [x] **Step 3: 구현**
 
 ```ts
 // apps/web/src/app/workSteps.ts
@@ -1828,12 +1887,16 @@ export function stepFromRouteName(name: string): WorkStepKey | null {
 }
 ```
 
-- [ ] **Step 4: 통과 확인** — Expected: PASS
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 4: 통과 확인** — Expected: PASS
+- [x] **Step 5: 검토 준비**
+
+**Task 8 실행 기록 (2026-10-26)** — Claude가 토큰 한도 전에 구현한 단계 모델을 그대로 인계받았습니다. 실행 원장의 모듈 없음 RED → 9건 통과 기록은 이전 작성자의 증거이며 이번 RED로 재사용하지 않습니다. 이번 전체 테스트에서도 해당 9건이 통과했습니다. 경로·단계 이름·U1 짧은 이름을 변경하지 않았습니다.
 
 ---
 
 ### Task 9: API — 단계 진행 요약 `GET /consultations/:id/steps`
+
+> 2026-10-27 검토 보완: 아래 착수 예시와 당시 실행 기록은 보존합니다. 현재 계약·예외 처리·화면 동작은 Task 10 끝의 **검토 F1~F8 보완 기록·후속 N1~N4 보완 기록**과 실제 파일을 따릅니다. 예시를 복사해 보완 전 동작으로 되돌리지 않습니다.
 
 **Files:**
 - Create: `packages/contracts/src/workSteps.ts`, `packages/contracts/src/workSteps.test.ts`
@@ -1864,7 +1927,7 @@ export type StepJobState = z.infer<typeof stepJobStateSchema>;
 
 `null`은 해당 서비스 미구성 또는 조회 실패(화면은 ‘확인 불가’로 표시, 성공으로 바꾸지 않음).
 
-- [ ] **Step 1: 실패 테스트(계약)**
+- [x] **Step 1: 실패 테스트(계약)**
 
 ```ts
 // packages/contracts/src/workSteps.test.ts
@@ -1879,11 +1942,11 @@ describe("단계 진행 요약 계약", () => {
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/contracts -- src/workSteps.test.ts` / Expected: FAIL
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/contracts -- src/workSteps.test.ts` / Expected: FAIL
 
-- [ ] **Step 3: 계약 구현** — 위 코드로 파일 생성, `index.ts`에 `export * from "./workSteps.ts";`. Run 같은 명령 / Expected: PASS
+- [x] **Step 3: 계약 구현** — 위 코드로 파일 생성, `index.ts`에 `export * from "./workSteps.ts";`. Run 같은 명령 / Expected: PASS
 
-- [ ] **Step 4: 실패 테스트(서비스 조합)**
+- [x] **Step 4: 실패 테스트(서비스 조합)**
 
 ```ts
 // packages/api-core/src/modules/workspace/steps.test.ts
@@ -1915,9 +1978,9 @@ describe("단계 진행 요약", () => {
 });
 ```
 
-- [ ] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/api-core -- src/modules/workspace/steps.test.ts` / Expected: FAIL
+- [x] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/api-core -- src/modules/workspace/steps.test.ts` / Expected: FAIL
 
-- [ ] **Step 6: 구현**
+- [x] **Step 6: 구현**
 
 ```ts
 // packages/api-core/src/modules/workspace/steps.ts
@@ -1988,16 +2051,27 @@ import { requestData } from "./http";
 export const getWorkSteps = (consultationId: string) => requestData(`/consultations/${encodeURIComponent(consultationId)}/steps`, workStepSummarySchema);
 ```
 
-- [ ] **Step 7: 통과 확인**
+- [x] **Step 7: 통과 확인**
 
 Run: `npm run typecheck && npm run test --workspace @outfoot/api-core && npm run test --workspace @outfoot/contracts`
 Expected: PASS
 
-- [ ] **Step 8: 검토 준비**
+- [x] **Step 8: 검토 준비**
+
+**Task 9 실행 기록 (2026-10-26, Codex 인계)** — Claude가 완료한 계약 Step 1~3을 보존하고 서비스 조합·읽기 전용 경로·app 등록·웹 서비스를 구현했습니다. `steps.test.ts` 12건과 새 `routes.test.ts` 3건으로 정상/미구성/장애·현재성·환자 사진 제외·현재 인증·401/403/404·UUID·쓰기 메서드 거부·허용 DTO를 확인했습니다. 서비스 없음 RED와 경로 등록 전 404(예상 200/405/401) 실패 후 통과했습니다. API handler 검사는 메모리 Request/Response와 서비스 대역이며 실제 Auth/DB 통합 증거가 아닙니다.
+
+계획과 달라진 점:
+- 실제 계약의 작업 상태에는 `INPUT_INCOMPLETE`가 없습니다(입력 부족은 오류 코드). 계획 지시대로 현재 enum을 대조해 `jobState`는 FAILED와 실제 OUTCOME_UNKNOWN 등을 처리합니다.
+- 현행 `app.test.ts`에는 계획이 예상한 전체 staff 경로 고정 목록이 없습니다. 불필요한 기대값을 만들지 않고 `routes.test.ts`에서 실제 handler 등록·인증·오류 경계를 추가로 검사했습니다.
+- SQL·권한 함수·서비스 상태 머신·패키지·lockfile 변경은 없습니다. 조회는 안내용 조합이며 하나의 원자 snapshot이나 최종확정 권한값으로 쓰지 않습니다. API 계약 문서에 응답·오류·이 한계를 기록했습니다.
+
+최종 공통 검사 결과는 아래 Task 10 기록을 따릅니다. Task 9 구현/로컬 단위·라우팅 검증 완료, 실제 배포/자료/브라우저 검수는 미완료입니다.
 
 ---
 
 ### Task 10: 상담 작업 공간 틀(정보 줄·단계 목록·요약 패널·하단 행동 바)
+
+> 2026-10-27 검토 보완: 아래 착수 예시와 당시 실행 기록은 보존합니다. 현재 계약·예외 처리·화면 동작은 Task 10 끝의 **검토 F1~F8 보완 기록·후속 N1~N4 보완 기록**과 실제 파일을 따릅니다. 예시를 복사해 보완 전 동작으로 되돌리지 않습니다.
 
 **Files:**
 - Create: `apps/web/src/components/workspace/ContextBar.vue`, `StepRail.vue`, `SummaryPanel.vue`, `WorkActionBar.vue`, `ConsultationWorkspace.vue`, `workspace.test.ts`
@@ -2065,7 +2139,7 @@ export const visitEditorKey: InjectionKey<ConsultationWorkController> = Symbol("
   - `<WorkActionBar :status-text :tone>` + slot `secondary`, `primary` — 저장 결과를 바 안에서 표시(`role="status"`)
   - `stepStatusText(key, work, steps): string` (StepRail 내부, 테스트 대상)
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 // workspace.test.ts
@@ -2221,9 +2295,9 @@ describe("상담 작업 공간", () => {
 
 `workspaceTest.ts`는 기존 `ConsultationWorkPanel.test.ts`의 가짜 API·라우터 구성을 함수로 옮겨 만든다(가짜 `work`는 합성 환자 다·1회·IN_VISIT·주의 후보 2건 미확인). 라우터는 실제 `createAppRouter(createMemoryHistory())`, 화면은 실제 `ConsultationWorkPage`(경로별 `:key`)를 그대로 써서 재마운트 동작까지 함께 검사하고, `attachTo: appRoot()`로 마운트합니다. 반환값 `{ wrapper, router, api, consultationId }`의 `api`는 `getConsultationWork`·`getWorkSteps`·`saveConsultationVisit`의 `vi.fn`이며, `savedWork(V02 값)`은 저장 응답용 합성 작업 응답, `deferred`·`button`은 기존 `ConsultationWorkPanel.test.ts`의 도우미를 옮겨 씁니다. `/home`은 Task 18에서 생기므로 이 Task의 이동 대상은 `/consultations`이며, Task 18에서 같은 사례에 `/home`을 추가합니다.
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/workspace` / Expected: FAIL
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/workspace` / Expected: FAIL
 
-- [ ] **Step 3: 구현(핵심 코드)**
+- [x] **Step 3: 구현(핵심 코드)**
 
 ```vue
 <!-- StepRail.vue -->
@@ -2408,16 +2482,81 @@ const narrow = useMediaQuery("(width < 768px)");
 
 **회귀 기준(새 작업 공간 경로에서 그대로 통과해야 함)**: 기존 `ConsultationWorkPanel.test.ts`·`WorkDraft.test.ts`·`WorkConsistency.test.ts`·`WorkSessionEnd.test.ts`의 409 충돌, 재조회 실패(STALE·저장 막음), 결과 불명(입력 고정·같은 요청 재확인), 늦은 응답 무시, 세션 종료 시 화면 비움 사례를 `mountWorkspace`로 다시 실행합니다. 선택자만 바뀌고 기대 동작은 바뀌지 않아야 합니다.
 
-- [ ] **Step 4: 통과 확인**
+- [x] **Step 4: 통과 확인**
 
 Run: `npm run test --workspace @outfoot/web`
 Expected: PASS. 기존 `WorkPage.test.ts`·`ConsultationWorkPanel.test.ts`에서 머리·탭 선택자가 바뀐 기대값은 `data-test` 기준으로 갱신(의도된 변경). 저장·충돌·결과 불명·세션 종료 테스트는 기대값 변경 없이 통과해야 함.
 
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 5: 검토 준비**
+
+**Task 10 실행 기록 (2026-10-26, Codex)** — 상담 작업 공간·정보 줄·단계 목록/막대/휴대폰 선택·저장된 요약·SidePanel·하단 행동 바를 실제 UUID 상담 경로에 연결했습니다. 방문 편집기 함수는 `useConsultationWork.ts`로 옮기고 `route.path` 재마운트·DOM 훅 등록/해제·첫 해시 초점을 유지했습니다. 409/STALE/결과 불명·같은 입력/버전 재확인·저장 중 이동·세션 종료·늦은 응답 회귀가 통과했습니다. `load/save/requestBody/restart/clearPrivateState` 등 10개 함수는 `0785c3a` 코드와 허용된 인자/DOM 훅/세대 변경을 정규화해 대조했고 나머지 로직이 같았습니다.
+
+계획과 달라진 점 및 인계:
+- 공통 주입 키는 새 `context.ts`에 모았습니다. 방문 컨트롤러 타입은 반환값에서 유도해 동등한 인터페이스를 중복 선언하지 않습니다. 기존 StaffLayout의 main 안이므로 본문 컨테이너는 중첩 main 대신 div입니다.
+- 계획 예제의 `[data-field="V02"] textarea`는 Task 12 구조입니다. 이번 테스트는 현재 `#visit-V02`를 사용합니다. 실제 라우터·Pinia·화면 컴포넌트와 대역 서비스 하네스로 검사하며, 실제 브라우저로 보고하지 않습니다.
+- 기존 화면 검사는 머리/탭/요약의 선택자를 새 data-test로 옮겼습니다. 권한 상실·충돌 때 저장 버튼은 계획의 행동 표대로 DOM에서 제외되므로 기존 ‘비활성’ 단언을 ‘없음’으로 바꿨습니다. 입력 보존·요청 본문·호출 수·재확인 기대값은 유지했습니다.
+- 접수도 작업 공간에 들어가 새 work/steps 읽기가 필요해 기존 가짜 API 하네스에 두 GET을 추가했습니다. 링크/담당 변경 뒤 공통 정보 줄이 오래된 상태로 남는 2건을 RED로 확인하고, 본문의 changed 알림과 부모 재조회 연결로 보완했습니다. 링크/담당 변경의 업무 요청·권한·버전 처리 자체는 바꾸지 않았습니다.
+- 단계 요약 요청에는 세대·세션·언마운트 검사를 두어 늦은 결과를 버리고 실패 시 지난 성공을 지웁니다. 휴대폰 단계 이동 취소 뒤 선택값도 원래 단계로 돌아갑니다. 저장 성공 알림만 바 위에서 2초 표시하며, 오류와 결과 불명 안내는 유지합니다.
+- 태블릿 72px/작업 공간 64px/6단계 CSS와 상하단 sticky 초점 보정을 추가했습니다. 메뉴 항목·홈·접수 본문 재구성은 후속 Task 11/18 범위이므로 이번에는 기존 경로/메뉴를 유지합니다. QR은 Task 17 자리의 단계 이동 링크만 둡니다. 실제 820px·소수 폭·가림·inert 검사는 Task 23에 남습니다.
+
+검증 증거: 작업 공간 28·행동 바 2·stickyFocus 13건(다른 회귀와 중복 합산하지 않음). 공간/행동 바 미구현 RED, 상단/하단 가림 2건·접수 정보 갱신 2건·성공 알림 위치 1건의 단언 실패 후 통과를 확인했습니다. 테스트 작성 중 구문 오류는 행동 RED 증거로 세지 않았습니다.
+
+이번 최종 `npm test` **1,532건 = Vitest 1,349(API 46·웹 776·Worker 5·api-core 346·contracts 114·질문 정의 34·어댑터 25·Storage 도구 3) + Node 183(Auth PoC 도구 5·scripts 155·PG 도구 8·컨테이너 도구 15)**, 실패 0. 최초 샌드박스 실행은 임시 HTTP listen EPERM으로 API 30/S3 wire 대역 15건이 실패했고, 허용된 샌드박스 밖 재실행에서 모두 통과했습니다. 앞선 1,531건/부분 검사와 합산하지 않습니다.
+
+`npm run typecheck`, `npm run lint -- --max-warnings=0`, 기존 웹 `npm run build`, Node 웹 `npm run web:build-node` 및 두 번들 비밀값 검사 통과. API production 빌드·postgres 패치/import 경계 검사는 전체 테스트에 포함됩니다. 기존 500kB chunk 경고는 남습니다. 이번에 실제 DB/Auth/S3·Docker·기존 개발 서버·브라우저·실기기·Deno·원격 검사/배포는 실행하지 않았습니다. DB/SQL/실행 설정은 바꾸지 않았고 신규 런타임 의존성도 없습니다. Task 23의 통합/실제 렌더 확인과 보류한 `0785c3a` 기준선 캡처를 완료로 표시하지 않습니다.
+
+Task 10 구현/로컬 단위·회귀 검증 완료. Task 11 이후는 미착수, 커밋·푸시 없음. Task 1~7와 Task 8의 이전 미커밋 변경을 보존했습니다.
+
+#### 검토 F1~F8 보완 기록 · 2026-10-27 (Codex)
+
+Claude의 ‘다음 묶음 진행, P1/P2 없음’ 검토를 받아 P3 F1~F8을 별도 보완 묶음으로 처리했습니다. Task 11 본문 재구성은 시작하지 않았습니다. 아래는 기술 구현 선택과 이번 증거이며 실제 브라우저/운영 승인 기록이 아닙니다.
+
+| 지적 | 구현·판단 | 이번 검증·후속 책임 |
+| --- | --- | --- |
+| F1 재조회 실패 복구 | `ConsultationWorkspace`의 STALE 경고 안에 공통 정보 다시 불러오기. saving/reloading 중 비활성. 방문 외 단계는 공통 정보 경고이며 방문 저장 금지를 일반화하지 않음. | 결과 패널의 changed 알림 → 조회 실패 → 버튼 재조회/복구. 실제 확정 API 실행을 대신한 검사는 아님. |
+| F2 접수 조회 독립성 | 접수 본문을 `/work` 성공에 묶지 않음. 자체 상세 API·권한·오류를 유지하고 공통 정보만 확인 중/확인 불가로 표시. 본문을 다른 분기로 옮겨 재마운트하지 않음. | 초기 work 실패/지연 중 접수·링크 발급, 담당 외 조회 전용, 접수 자체 실패 후 담당 목록 복구. 기존 초기 실패 검사는 실제 본문 안내를 확인하도록 수정. |
+| F3 변경 알림 누락 | 작업 공간의 `refreshWork`만 대기 알림을 합침. 진행 중 조회/저장 완료 후 한 번 더 조회. 새 변경은 다시 대기, 세션 상실/언마운트 시 폐기. | 연속 알림 3개가 추가 조회 1회로 수렴, 최초 지연 중 접수 변경, 늦은 응답·세션·경로 폐기. `useConsultationWork.load/save` 코드는 변경 없음. |
+| F4 넓은 화면 중복 모달 | `(width >= 1280px)`이면 오른쪽 주의 목록에 초점/스크롤, 좁은 화면이면 기존 SidePanel. | matchMedia 대역 + jsdom의 초점/모달/inert 속성 검사. 실제 가시성·스크롤·반응형은 Task 23. |
+| F5 촬영 불가 | 좌우 CAPTURE_UNAVAILABLE를 미등록과 별도 표시. | 좌우 상태 9조합. 파일 품질 규칙·원본 상태는 변경 없음. |
+| F6 확정본 최신성 | result에 `inputCurrentness: CURRENT/STALE/null` 추가. 현재 개정 basis.inputHash와 기존 currentInputHash 비교만 사용하며 원시 hash는 응답에서 제외. 미작성/초안은 null, 현재 개정이 없으면 result null. | CURRENT/STALE/확인 불가 표시·누락 개정·엄격 계약 검사. 기존 저장/확정 재검사와 원본 불변성은 그대로. |
+| F7 조회 중 표시 | stepsLoading으로 ‘확인 중’을 표시. 실패 뒤에는 이전 성공값을 지우고 확인 불가. | 진행 중/실패 표시와 세션 뒤 늦은 요약 폐기. |
+| F8 전부 실패 | 네 서비스 모두 미구성은 503 CONFIG_INVALID, 구성됐지만 전부 조회 실패는 503 INTERNAL_ERROR. 401/403/404 전달과 부분 성공의 null은 유지. | 서비스·실제 API handler(인증/서비스 대역)의 HTTP 상태/안전한 오류 검사. 상담 존재를 별도 SQL로 조회하지 않으며 전부 실패 시 존재/부재를 단정하지 않음. |
+
+실패 확인: 서버 서비스 5건·계약 1건과 웹 17건이 보완 전에 실패했습니다(웹은 기대값/DOM 존재 실패 포함). 보완 뒤 신규 32건을 포함한 회귀를 통과했습니다. 기존부터 통과하던 보호 사례까지 RED로 세지 않습니다.
+
+이번 직접 실행: 관련 웹 28파일/501건, api-core workspace+app 3파일/57건, 계약 2건 통과. 이후 전체 `npm test` **1,564건 = Vitest 1,381(API 46·웹 801·Worker 5·api-core 352·contracts 115·질문 정의 34·어댑터 25·Storage 도구 3) + Node 183(Auth PoC 도구 5·scripts 155·PG 도구 8·컨테이너 도구 15)**, 실패 0. 부분 결과·Claude 검토 결과·이전 1,532건과 합산하지 않습니다. 전체 테스트의 임시 HTTP 대역은 허용된 실행 범위에서 자동 종료했으며 실제 서비스에 연결하지 않았습니다.
+
+타입 검사·린트(경고 0)·기존/Node 웹 production 빌드·번들 비밀값 검사 통과. API production 빌드·import 경계·postgres 패치는 전체 테스트에 포함됩니다. 기존 500kB chunk 경고는 유지됩니다. 일부 웹 부분 검사에서 기존 Supabase client 복수 인스턴스·초점 해시 라우터 경고가 출력됐으며 실제 Supabase 호출 검사가 아닙니다. 실제 DB/Auth/S3·Docker·기존 서버·브라우저·실기기·Deno·원격 검사/배포는 미실행입니다. Task 23의 실제 배치/초점 검증과 Task 0 기준선 캡처 보류를 완료로 바꾸지 않습니다.
+
+남은 연결: Task 11 접수 h1 정리, Task 18 축소 막대의 중복 글자 아이콘/접근성 이름, Task 23 768~1023px 로그인·상단 막대/고정 요소 가림/중복 행동 이름의 화면 낭독기 검수. M07/M08 게이트 유지, 커밋·푸시·하위 에이전트 없음.
+
+#### Task 8~10 후속 N1~N4 보완 기록 · 2026-10-27 (Codex)
+
+후속 Claude 재검토: 네 건과 F3 보호 테스트 모두 해소, 새 결함/회귀 없음, Task11 진행 판정. 아래는 그 검토 전 구현 회차의 기록입니다.
+
+Claude의 F1~F8 재검토 판정은 **모두 해소·다음 묶음 진행**입니다. 여기의 N1~N4는 그 재검토의 후속 P3이며, 앞선 모달 설계 검토 N1~N5와 별개입니다. 다음 본문 작업 전에 작은 보완 묶음으로 처리했고 Task 11은 아직 시작하지 않았습니다.
+
+| 항목 | 보완·범위 | 증거·한계 |
+| --- | --- | --- |
+| N1 첫 공통 조회 표시 | 공통 work가 없고 조회 중이면 StepRail의 여섯 단계가 ‘확인 중’. 기존 work가 있을 때 요약만 조회 중이면 원답·방문 기반 세 단계는 저장값 유지. 실패 뒤 확인 불가·명시적 재조회. | 기존 접수 지연 사례에 상태 단언 추가, 첫 조회 실패→복구와 단계 함수 검사. 접수 본문/권한·편집기 로직 변경 없음. |
+| N2 Task 15 문서 | F6의 CURRENT/STALE/null별 확정 상태 문구와 개정 누락 처리를 명시하고 F6 기록 연결. | 문서 대조. Task 15 코드 구현/실행이 아님. |
+| N3 재조회 이름 | 방문·사전답변 STALE 경고 버튼은 ‘현재 저장값 불러오기’, 다른 단계는 ‘공통 정보 다시 불러오기’. | 실제 재조회 후 편집값·기준 버전 유지, 저장 요청 없음. 세 위치의 버튼을 제거하지 않았으며 배치/화면 낭독기는 Task 23. |
+| N4 요청 로그 분류 | RouteError.detail/RouteResult.logDetail에 고정 세 분류만 부여. Node는 기존에 detail을 모두 버리므로 `workspace.steps`의 상태/코드/문자열이 일치하는 경우만 명시적으로 허용. | 코어 로그 3사례, Node 로그 3사례와 다른 경로 제외 1사례. 응답과 로그의 원시 예외 미노출. 부분 미확인은 개별 서비스 장애 원인 구분이 아님. 기존 D31/감사·공급자/SQL 로그 확장 없음. |
+| F3 선택 보강 | 대기했던 추가 조회 도중 다시 변경된 경우 마지막 조회/표시까지 검사. | 기존 코드 그대로 통과한 보호 테스트이며 새 결함 수정/RED로 세지 않음. |
+
+N4 분류: `workspace:steps_unconfigured`(503 CONFIG_INVALID), `workspace:steps_unavailable`(503 INTERNAL_ERROR), `workspace:steps_partial`(200이지만 일부 요약 항목 null). DTO·권한·HTTP 결과는 이전 F8 그대로입니다. 응답에는 분류를 넣지 않고, Node의 다른 경로와 임의 detail은 계속 버립니다. 재현에는 실제 `createNodeHandler`와 메모리 Request/Response를 사용했고 인증·서비스는 대역입니다. 원격 로그 수집이나 실제 DB 장애 검증이 아닙니다.
+
+실패 확인: 웹 4건(N1 3·N3 1), 코어 로그 3건, Node 로그 3건의 AssertionError를 수정 전에 확인했습니다. 첫 Node 직접 테스트 명령은 실행 디렉터리가 달라 파일을 찾지 못했으며 이를 RED로 세지 않았습니다. 올바른 작업 공간에서 위 3건을 재현했습니다. 이후 관련 웹 5파일/98건, api-core workspace+app 3파일/60건, Node 로그 4건 통과.
+
+이번 전체 `npm test` **1,575건 = Vitest 1,392(API 50·웹 805·Worker 5·api-core 355·contracts 115·질문 정의 34·어댑터 25·Storage 도구 3) + Node 183(Auth PoC 도구 5·scripts 155·PG 도구 8·컨테이너 도구 15)**, 실패 0. 신규 11건과 기존 접수 사례의 단언 보강을 포함하며 부분/이전 1,564건·Claude 독립 검사와 합산하지 않습니다. 타입·린트(경고 0)·기존/Node 웹 production 빌드와 번들 비밀값 검사 통과. API production 빌드·경계/패치 검사는 전체 테스트에 포함됩니다. 기존 chunk 500kB 경고 유지.
+
+실제 DB/Auth/S3·Docker·기존 서버·브라우저·실기기·Deno·원격은 미실행입니다. 테스트 소유 HTTP 대역은 자동 종료했고 기존 환경·비밀 설정·의존성·lockfile을 바꾸지 않았습니다. 커밋·푸시·하위 에이전트 없음. Task 11 h1/본문, Task 18 메뉴 이름, Task 23 실제 렌더/중복 행동 접근성·기준선 캡처, M07/M08 게이트는 그대로 남습니다.
 
 ---
 
 ### Task 11: ① 접수·질문지 링크와 ② 사전답변 재구성
+
+> 2026-10-27 구현/로컬 단위·회귀 검증 완료, Claude 검토 대기. 아래 착수 예시와 실제 차이는 이 절 끝의 실행 기록을 따릅니다. Task 12는 미착수입니다.
 
 **① 접수·질문지 링크(먼저 수행)**
 
@@ -2451,7 +2590,7 @@ it("활성 링크의 재발급·폐기는 더보기 안에 있고 확인 대화�
 - Consumes: `work.safetyFlags`, `work.submission`, 기존 `definitionByVersion`·`answerText`, 기존 질문지 사진 표시 컴포넌트(제출 `mediaIds`)
 - Produces: 대표 행동 `RouterLink` “방문상담 시작 →”(`WorkActionBar` primary slot)
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 it("확인할 항목만 위에 모으고, 각 항목만 방문 확인 위치로 링크한다", async () => {
@@ -2470,16 +2609,48 @@ it("나머지 답은 묶음별로 접히고 문항 코드는 보조 글자로만
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/OriginalAnswers.test.ts` / Expected: FAIL
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/OriginalAnswers.test.ts` / Expected: FAIL
 
-- [ ] **Step 3: 구현** — 템플릿을 (1) `data-test="to-confirm"` 상자: 주의 후보마다 `<strong>{{ flag.label }}</strong> — {{ flag.values.join(', ') }} <RouterLink :to="`${base}/visit#confirmation-${flag.questionId}`">방문에서 확인 →</RouterLink>`, (2) `details.answer-group`(첫 묶음만 `open`) 안 `dl.answer-list`(2열 그리드: `dt` 문항 라벨 + `span.field-code` 코드, `dd` 답), (3) 마지막 묶음 ‘환자 첨부 사진 N’(기존 제출 사진 목록 컴포넌트를 이 안으로 이동)으로 바꾼다. 문항별 ‘방문 시 확인할 항목’ 링크 반복 렌더링 삭제. 제출 정보 줄: “제출 {{ formatDateTime(submittedAt) }} · 원답은 수정하지 않습니다”(질문지 버전 문자열은 `details` ‘기술 정보’ 안으로).
+- [x] **Step 3: 구현** — 템플릿을 (1) `data-test="to-confirm"` 상자: 주의 후보마다 `<strong>{{ flag.label }}</strong> — {{ flag.values.join(', ') }} <RouterLink :to="`${base}/visit#confirmation-${flag.questionId}`">방문에서 확인 →</RouterLink>`, (2) `details.answer-group`(첫 묶음만 `open`) 안 `dl.answer-list`(2열 그리드: `dt` 문항 라벨 + `span.field-code` 코드, `dd` 답), (3) 마지막 묶음 ‘환자 첨부 사진 N’(기존 제출 사진 목록 컴포넌트를 이 안으로 이동)으로 바꾼다. 문항별 ‘방문 시 확인할 항목’ 링크 반복 렌더링 삭제. 제출 정보 줄: “제출 {{ formatDateTime(submittedAt) }} · 원답은 수정하지 않습니다”(질문지 버전 문자열은 `details` ‘기술 정보’ 안으로).
 
 `global.css`: `.answer-list { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 16px; } @media (width < 768px) { .answer-list { grid-template-columns: minmax(0, 1fr); } }`
 
-- [ ] **Step 4: 통과 확인** — Expected: PASS
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 4: 통과 확인** — Expected: PASS
+- [x] **Step 5: 검토 준비**
 
 ---
+
+#### Task 11 실행 기록 · 2026-10-27 (Codex)
+
+**진입 근거:** Claude가 Task 8~10 후속 N1~N4·F3 보호 테스트를 모두 해소로 판정하고 다음 묶음 진행을 권고했습니다. 해당 독립 검사와 앞선 Codex 전체 1,575건은 이전 증거로 보존하며 아래 결과와 합산하지 않습니다. S1 첫 DOM의 실패 안내는 이번에 다뤘고, S2 부분 미확인 로그 수준/소음은 M07 운영 관측 후속으로 남깁니다.
+
+| 범위 | 실제 변경 | 이번 증거/제한 |
+| --- | --- | --- |
+| 접수 대표 행동 | 미발급/폐기 발급, 방금 발급한 ACTIVE 복사, SUBMITTED 사전답변, EXPIRED 새 발급. ACTIVE 원문 없는 경우 대표 없음과 재발급 안내. 재발급/폐기는 접힌 더보기 안, 기존 확인 대화상자 유지 | 다섯 상태·원문 소실/취소·서버 canReassign별 카드 검사. 기존 409·결과 불명·발급 토큰 수명·이탈/세션 검사를 재실행 |
+| 접수 배치 | 링크 카드를 먼저 두고 담당 변경은 서버 권한이 있을 때 별도 카드. 상담 요약 유지, 중복 h1/하단 이동 줄/이미 연결된 기능의 미연결 안내 제거 | 공통 정보 줄 h1 또는 조회 불가 시 작업 공간 제목 하나. 접수 자체 상세 조회의 독립성 유지. 카드 실제 폭/키보드 조작은 Task 23 |
+| 원답 후보 | 공유 `deriveSafetyFlags(submission, null)`로 원답에서 나온 후보만 상단에 표시·해당 방문 확인 위치로 연결 | 방문 정정으로 원답 후보가 사라지거나 추가 유형 후보가 섞이지 않음. 진단 아님 명시. 기존 work.safetyFlags는 방문 추가/정정도 포함하므로 그대로 소비하지 않음(설계 6절 우선) |
+| 원답 묶음 | 공통/발톱/통증·인솔을 details로, 첫 묶음만 펼침. 문항 코드는 보조 글자, 제출 버전/동의 미정 안내는 기술 정보에 보존 | 계획의 45문항·13/16/17은 예시 수치. 실제 정의/조건에 맞는 유효 합성 원답은 13/13/17 표시 칸. 정의/질문/선택지·주의 기준 변경 없음 |
+| 이력·사진 | 원답·확인값·정정 이유·메모·확인자/시각, 추가 유형·정정 후 조건부 확인 기록을 별도 보존. 첨부 mediaIds만 기존 읽기 전용 MediaPanel로 표시 | 사진은 ② 마지막 묶음. ③ 현재 저장값 비교에는 `showPhotos=false`로 사진을 중복 표시하지 않음. 원본 조회 기능을 재사용하며 새 썸네일/파일 저장 기능을 추가한 것은 아님 |
+| S1 | `phase === loading`을 첫 안내/단계 조회 중 조건에 포함 | onMounted의 상태 변경이 DOM에 반영되기 전 스냅샷에서 실패 경고 없음·여섯 단계 확인 중. 실제 화면 낭독기 동작을 검증한 것은 아님 |
+
+**보존한 경계:** 접수 `load/issue/revoke/reassign/copyLink`와 이탈 처리, 작업 공간 변경 알림 대기, 방문 편집기의 load/save·409·결과 불명 고정 입력/버전은 변경하지 않았습니다. 서버/SQL/계약·의존성/lockfile 변경 없음. `OriginalAnswers` 제목은 `useId()`로 만들어 현재 저장값 비교와 함께 렌더될 때 ID가 중복되지 않게 했습니다. ②의 ‘방문상담 시작 →’ 행동 바는 Task 10 구현을 재사용합니다.
+
+**검사:** 처음 테스트 준비 단계의 지연 Map 초기화·검증 결과 필드명 오류는 수정 후 다시 실행했고 RED에 합산하지 않습니다. 수정 전 기대값/DOM 단언 실패 13건을 확인하고 통과시켰습니다. 사진 비교 경계는 기존 연결 상태에서 1건 실패 → `showPhotos=false` 연결 후 통과했습니다. 미지원 정의와 시술자 담당 변경 숨김은 기존부터 통과한 보호 사례입니다. 기존 테스트의 제거된 중복 제목 선택자는 정보 줄/상담 요약으로, 문항 코드 앞세우기 선택자는 `data-field-id`로 이전했습니다. N01의 반복 확인 링크는 의도대로 없어져 부정 검사로 바꾸되 원답·숨은 조건부 항목·방문 상태 검사는 유지했습니다.
+
+이번 관련 웹 **29파일·502건**, 전체 `npm test` **1,591건 = Vitest 1,408(웹821·API50·Worker5·api-core355·contracts115·질문 정의34·어댑터25·Storage 도구3) + Node183**, 실패 0. 신규 16건이며 부분/이전 검사와 합산하지 않습니다. 전체 타입·린트(경고0), 기존/Node 웹 production 빌드·번들 비밀값 검사 통과. API production 빌드·import 경계·postgres 패치 검사는 전체 테스트에 포함됩니다. 기존 chunk500kB 경고 유지. 테스트 소유 임시 HTTP 대역은 전체 검사 종료와 함께 정리됐으며 실제 DB/Auth/S3 통합 검사가 아닙니다.
+
+실제 DB/Auth/S3·Docker·기존 서버·브라우저/실기기·Deno·원격은 미실행입니다. 실제 카드 배치/접힘·초점·화면 낭독기, 보류한 기준선 캡처(BASELINE_COMMIT=0785c3a)는 Task23에 남습니다. M07/M08 승인 게이트와 미정 정책 유지. **Task11 구현/로컬 검증 완료·Claude 검토 대기, Task12 이후 미착수, 커밋/푸시/하위 에이전트 없음.**
+
+---
+
+#### Task 11 검토 후 소보완 · 2026-10-29 (Codex)
+
+사용자가 전달한 Claude의 Task 11 판정은 **다음 묶음 진행**입니다. Task 12 착수 전 요청된 두 건만 보완했으며, 위 2026-10-27 실행 기록과 검사 수치는 당시 증거로 보존합니다.
+
+- ② `OriginalAnswers.vue`: `deriveSafetyFlags(submission, null)`의 원답 후보 목록은 그대로 두고, 저장된 `visit.confirmations[questionId]?.status === "CONFIRMED"`이면 ‘확인됨’, 그 외(명시적 `UNCONFIRMED`·기록 없음)는 ‘미확인’을 항목마다 표시합니다. 제목은 **‘원답 기반 확인 후보 N · 미확인 M’**으로 바꿔 원답 후보 전체와 그중 미확인을 구분합니다. 방문에서 새로 생긴 후보는 이 목록에 추가하지 않으므로 공통 주의 배지와 집계 대상이 다를 수 있습니다. 원답/방문 이력·진단 아님 안내·`#confirmation-ID` 링크는 유지합니다.
+- ④는 **계획만 보완**했습니다. Task 13 머리에 질문지 출처 파일 제외와 ② 조회 안내를 명시했습니다. 현재 `visible()`은 제출 질문지 사진의 직원 조회를 허용하고 ④ `MediaPanel`도 반환 목록을 표시하므로, 실제 ④ 필터는 아직 미구현입니다. 서버 조회 권한·② 제출 사진·공개 질문지 경로는 바꾸지 않으며 촬영 요약의 기존 질문지 사진 제외와 일치시킵니다.
+- **이번 검사:** 새 회귀 1건과 기존 표시 검사 보강. 수정 전 제목/집계 단언 3건이 `AssertionError`로 실패했고, 수정 후 관련 웹 **13파일·315건**이 통과했습니다(`npm run test --workspace @outfoot/web -- src/components/work src/components/workspace src/app/uiCopy.test.ts`). 혼합 확인 상태, 명시적 미확인/기록 없음, 저장 상태 갱신, 후보·링크·입력 불변을 검사했습니다. `npm run typecheck`, `npm run lint -- --max-warnings=0` 통과. 이전 전체 1,591건과 합산하지 않습니다.
+- **범위/제한:** jsdom·서비스 대역 검사입니다. 전체 테스트·빌드·실제 DB/Auth/S3·서버·컨테이너·브라우저·실기기·원격 검사는 실행하지 않았습니다. 제품 코드는 `OriginalAnswers.vue`만 변경했고 계약·서버·미디어 구현은 그대로입니다. 커밋·푸시·하위 에이전트 없음. Task 12/13 구현은 시작하지 않습니다.
 
 ### Task 12: ③ 방문상담 재구성(구역·3택 확인·접기·촬영 요약)
 
@@ -2813,6 +2984,8 @@ Expected: PASS. 기존 방문 저장·충돌·결과 불명 테스트(`WorkDraft
 ---
 
 ### Task 13: ④ 발도장·사진 촬영 단계(좌우 카드에서 올리기)
+
+**환자 첨부 사진 기준(2026-10-29 보완):** ④ 직원용 화면 목록은 `source === "QUESTIONNAIRE"`를 제외하고 “환자 첨부 사진은 ② 사전답변에서 확인”을 안내합니다. 촬영 건수의 기존 환자 사진 제외 규칙과 맞추며, ②의 제출 `mediaIds` 읽기 전용 조회·공개 질문지 모드·서버 `visible()`의 조회 권한과 원본 보존은 유지합니다. 코드 변경과 혼합 출처 응답의 ④ 제외/② 보존 검사는 Task 13에서 수행합니다(현재 미구현).
 
 **Files:**
 - Create: `apps/web/src/components/media/MediaSlotCard.vue`, `MediaSlotCard.test.ts`
@@ -3256,7 +3429,7 @@ it("결과 불명 요청이 있으면 잠금 화면이 아니라 같은 요청�
   - `READ_ONLY`: 확정본 이력과 안내만(새 개정 버튼 없음).
   - `RECOVERY`: 기존 `[같은 요청으로 결과 확인]`과 고정된 편집 값.
   - `aside.customer-preview` 첫 줄: “고객 안내에는 주의 후보 목록·내부 메모·AI 원본이 들어가지 않습니다”. 고객용 주의 안내(`customer.precautions`)는 미리보기와 인쇄 모두에 나옵니다. 합성/mock·이전 개정·입력 변경 표시는 미리보기·인쇄에서 그대로 유지합니다.
-  - 단계 목록 상태 글자(Task 10 `stepStatusText`)는 ‘확정 r{revision}’ 표기입니다.
+  - 단계 목록 상태 글자(Task 10 `stepStatusText`)는 `inputCurrentness`에 따라 ‘확정 r{revision}’ / ‘확정 r{revision} · 현재 입력과 다름’ / ‘확정 r{revision} · 최신성 확인 불가’를 구분합니다. 개정 누락은 ‘확인 불가’이며 조회 시점의 안내가 저장·확정 API의 재검사를 대신하지 않습니다. [Task 10 검토 F6 보완 기록](#검토-f1f8-보완-기록--2026-10-27-codex)을 유지합니다.
 
 - [ ] **Step 7: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(기존 저장·확정·응답 유실·이전 개정·인쇄 테스트 포함)
 - [ ] **Step 8: 검토 준비**
@@ -3961,11 +4134,16 @@ it.each(["/admin/users", "/admin/records/consultations", "/admin/records/audit"]
 Run: `npm run typecheck && npm run lint && npm test && npm run build` + 전환 후 서버·DB 검사 명령(README 기준)
 Expected: 모두 통과. 실패는 그대로 기록하고 통과로 바꾸지 않음.
 
+- [ ] **Step 1b: 환경 띠 빌드 입력 실제 확인 — Step 2 전 환경 준비 전제(Task 5 남은 검증, 구현 재검토 P3)**
+
+Node 웹을 `OUTFOOT_SYNTHETIC_ENVIRONMENT=true`와 미지정(false)으로 각각 빌드해(`npm run web:build-node`, README 기준) 각 산출물을 로컬에서 띄우고 브라우저로 열어 **`.environment-banner` 요소가 렌더되는지(true) / 렌더되지 않는지(false)** 확인합니다. 번들 안 문자열 유무는 합격 기준이 아닙니다. 검수 이미지를 쓰는 경우 `npm run container:build`(명시 true) 결과도 같은 기준으로 확인하고, 인자 없는 Docker 빌드가 false라는 점은 정적 검사(`tools/container-local/build-input.test.ts`)로만 확인된 상태임을 구분해 적습니다. `container:build`는 보존 중인 `outfoot-m06a-api:local`·`outfoot-m06a-worker:local` 태그를 새 이미지로 바꾸므로, 실행 전 보존 대상(M06 원본·복원 대상)과의 관계를 확인하고 별도 승인을 받습니다. 기존 `.env`·private 설정·볼륨은 바꾸지 않습니다.
+Expected: true 산출물에서 띠 1개, false 산출물에서 0개. 실행하지 못했으면 미실행으로 적고 Task 5 남은 검증을 완료로 바꾸지 않음.
+
 - [ ] **Step 2: 폭별 캡처 비교(조회만)**
 
 **쓰기 차단(V4)**: Task 0과 같은 요청 가로채기(쓰기 요청 차단, 조회 요청과 Task 0이 허용한 공개 질문지 열기만 통과)를 이 Step 내내 유지하고 풀지 않습니다. 사진 업로드 관련 경로 — 업로드 예약 `POST /consultations/:id/media/upload-request`, 전송 `POST /consultations/:id/media/transfer`(Node) 또는 저장소 `PUT`(서명 주소), 완료 `POST /consultations/:id/media/complete`(현행 `apps/web/src/services/media.ts`, 착수 시 다시 대조) — 도 차단 대상입니다. 캡처·입력 방식 검수는 기준선 A·B 상담에서 조회·선택·취소까지만 합니다. 모달 층 ⑥·⑦은 아래 자체 절차(가로채기·미전송 증거·종료)를 그대로 따릅니다. 실제 업로드와 실기기 확인은 아래 **Step 2b**에서 따로 합니다(설계 12절 ‘합성 데이터·조회만, 쓰기는 별도 승인된 검증에서’).
 
-Task 0과 같은 방법·경로로 캡처(+ `/home`, `/capture/:id`). 시술자 경로는 **820×1180**(태블릿 세로, 배율 1)을 더하며 기준선이 없으므로 설계 15절 시안과 비교합니다. 관리자 경로(`/admin/*`)는 1440×900·1024×768만 배치를 비교하고, 768·360에서는 페이지 전체 가로 스크롤이 없는지만 봅니다(U1·U2). 확인 표를 `docs/15_TASKS.md` 작업 기록에 남김:
+Task 0 Step 4가 보류됐으므로(Task 0 실행 기록) 이 Step 전에 `BASELINE_COMMIT` 기준선 캡처를 같은 환경에서 먼저 수행합니다. Task 0과 같은 방법·경로로 캡처(+ `/home`, `/capture/:id`). 시술자 경로는 **820×1180**(태블릿 세로, 배율 1)을 더하며 기준선이 없으므로 설계 15절 시안과 비교합니다. 관리자 경로(`/admin/*`)는 1440×900·1024×768만 배치를 비교하고, 768·360에서는 페이지 전체 가로 스크롤이 없는지만 봅니다(U1·U2). 확인 표를 `docs/15_TASKS.md` 작업 기록에 남김:
 
 | 확인 | 기준 |
 | --- | --- |

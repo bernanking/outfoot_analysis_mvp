@@ -16,6 +16,8 @@ declare global {
     readonly VITE_SUPABASE_PUBLISHABLE_KEY?: string;
     /** 로그인 아이디를 내부 인증 이메일로 바꿀 때 쓰는 도메인(P20 제안, O13 전). 서버·준비 스크립트와 같은 값. */
     readonly VITE_AUTH_EMAIL_DOMAIN?: string;
+    /** 검수 환경 띠 표시(공개 표시용 불리언, 운영에는 넣지 않음). */
+    readonly VITE_SYNTHETIC_ENVIRONMENT?: "true" | "false";
   }
 }
 

@@ -13,7 +13,13 @@ export const writeLog: NodeLog = (entry) => { process.stdout.write(`${JSON.strin
 function logRequest(log: NodeLog, entry: ApiLogEntry) {
   const { level, requestId, route, status, code } = entry;
   const method = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(entry.method) ? entry.method : "OTHER";
-  log({ event: "request", level, requestId, method, route, status, ...(code ? { code } : {}) });
+  // 단계 요약의 고정 분류만 허용합니다. 다른 경로나 임의 detail 원문은 계속 버립니다.
+  const safeDetail = route === "workspace.steps" && (
+    status === 503 && code === "CONFIG_INVALID" && entry.detail === "workspace:steps_unconfigured" ||
+    status === 503 && code === "INTERNAL_ERROR" && entry.detail === "workspace:steps_unavailable" ||
+    status === 200 && code === undefined && entry.detail === "workspace:steps_partial"
+  );
+  log({ event: "request", level, requestId, method, route, status, ...(code ? { code } : {}), ...(safeDetail ? { detail: entry.detail } : {}) });
 }
 
 export type NodeServices = Pick<ApiDeps, "mediaService" | "publicQuestionnaireService" | "accountAdmin" | "staffAuthenticator" | "checkHealth" | "patientService" | "consultationService" | "visitService" | "footprintJobService" | "aiJobService" | "finalReportService" | "adminRecordsService">;

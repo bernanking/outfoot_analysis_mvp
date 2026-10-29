@@ -215,7 +215,7 @@ async function save(): Promise<void> {
     if (!(error instanceof ApiError)) {
       editMessage.value = { tone: "danger", title: "저장하지 못했습니다", body: errorText(error) };
     } else if (error.code === "VERSION_CONFLICT") {
-      editMessage.value = { tone: "warning", title: "다른 직원이 먼저 수정했습니다", body: "내 입력은 저장하지 않았고 아래에 그대로 있습니다. 현재 저장값을 확인한 뒤 다시 시작해 주세요." };
+      editMessage.value = { tone: "warning", title: "다른 사용자가 먼저 수정했습니다", body: "내 입력은 저장하지 않았고 아래에 그대로 있습니다. 현재 저장값을 확인한 뒤 다시 시작해 주세요." };
       await showLatest();
     } else if (error.code === "PATIENT_DUPLICATE_CANDIDATES") {
       candidates.value = error.duplicateCandidates;
@@ -330,7 +330,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
           <span v-if="historyState === 'ready'" id="history-count" class="muted" aria-live="polite">{{ historyCount }}</span>
         </div>
         <p class="field-help">회차에서 사전답변·방문상담을 열고, 접수 상세에서 담당자·질문지 링크를 관리합니다. 수정 가능 여부는 서버가 판단한 값입니다(담당 시술자·관리자).</p>
-        <p v-if="isAdmin" class="field-help">삭제된 상담은 이 목록에 나오지 않습니다. 관리자 상담 기록 조회는 아직 합성 예시입니다(T16).</p>
+        <p v-if="isAdmin" class="field-help">삭제된 상담은 이 목록에 나오지 않습니다.</p>
         <UiNotice v-if="historyState === 'loading'" live title="불러오는 중">상담 회차를 불러오고 있습니다.</UiNotice>
         <template v-else-if="historyState === 'error'">
           <UiNotice live tone="danger" title="상담 회차를 불러오지 못했습니다">잠시 후 다시 시도해 주세요.</UiNotice>

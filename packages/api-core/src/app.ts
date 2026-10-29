@@ -22,6 +22,7 @@ import type { PatientService } from "./modules/patients/patients.ts";
 import { patientRoutes } from "./modules/patients/routes.ts";
 import type { PublicQuestionnaireService } from "./modules/questionnaires/publicQuestionnaire.ts";
 import { publicQuestionnaireRoutes } from "./modules/questionnaires/routes.ts";
+import { workspaceRoutes } from "./modules/workspace/routes.ts";
 import { visitRoutes } from "./modules/visits/routes.ts";
 import type { VisitService } from "./modules/visits/visits.ts";
 import type { StaffAuthenticator, StaffPrincipal } from "./ports.ts";
@@ -212,6 +213,7 @@ export const apiRoutes: readonly ApiRoute[] = [
   ...patientRoutes,
   ...consultationRoutes,
   ...visitRoutes,
+  ...workspaceRoutes,
   ...aiJobRoutes, ...finalReportRoutes,
   ...footprintJobRoutes,
   ...mediaRoutes,

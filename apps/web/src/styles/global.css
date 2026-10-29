@@ -148,10 +148,11 @@ details.reference-box[open]:not(.surface-card) { padding-bottom: var(--space-3);
 .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-4); margin: 0; }
 .field-grid--short { grid-template-columns: repeat(auto-fill, minmax(180px, 280px)); }
 .field-grid label, .stacked-label, .action-row label, .preview-tools-field, .filter-bar label, .field-label { display: grid; align-content: start; gap: 6px; color: var(--color-ink); font-size: var(--text-md); font-weight: 600; }
-:where(.field-grid, .filter-bar, .stacked-label, .action-row, .preview-tools-field) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+/* 입력 기본 스타일은 클래스 범위와 무관하게 적용합니다(:where라 우선순위 0 — 컴포넌트 규칙이 그대로 덮어씀). 파일 입력은 제외합니다. */
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
   width: 100%; min-height: var(--control-height); padding: 10px 12px; border: 1px solid var(--color-control-border); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-ink); font-size: var(--text-base); font-weight: 400;
 }
-:where(.field-grid, .filter-bar, .stacked-label, .action-row, .preview-tools-field) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):hover:not(:disabled) { border-color: var(--color-control-hover); }
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea):hover:not(:disabled) { border-color: var(--color-control-hover); }
 :where(.field-grid, .stacked-label) textarea { min-height: 92px; resize: vertical; }
 /* 조회 전용·비활성은 흐리게 하지 않고 배경과 경계로 구분합니다. */
 :where(input, select, textarea):disabled { border-color: var(--color-disabled-border); background: var(--color-disabled-bg); color: var(--color-disabled-text); -webkit-text-fill-color: var(--color-disabled-text); cursor: not-allowed; opacity: 1; }
@@ -265,7 +266,12 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
 .answer-group > summary .muted { margin-left: auto; font-size: var(--text-sm); font-weight: 400; }
 
 /* 대화상자·팝오버: 떠 있는 요소에만 그림자를 씁니다. */
-.dialog-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(16 35 56 / 45%); }
+/* 공통 모달 층(R1). 표시 순서는 DOM 위치로 정하지 않습니다(재검토 N1): z-index는 층마다 modalLayerAttrs()가 인라인으로 50 + 모달 순서 깊이를 주고,
+   inert·data-modal-depth도 같은 순서를 씁니다. 미리 마운트된 패널은 DOM에서 앞쪽에 있어도 나중에 열리면 위에 보입니다. */
+.modal-layer { position: fixed; inset: 0; }
+/* 검수 환경 띠(Task 5). 레이아웃 격자의 모든 열을 가로지르는 첫 줄입니다. */
+.environment-banner { grid-column: 1 / -1; padding: 6px var(--space-4); background: #FFF4E5; color: #7A4A11; font-size: var(--text-sm); font-weight: 600; text-align: center; }
+.dialog-backdrop { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(16 35 56 / 45%); }
 .dialog-panel { display: grid; gap: var(--space-4); width: min(100%, 560px); max-height: calc(100vh - 32px); overflow-y: auto; padding: var(--space-5); border-radius: 16px; background: white; box-shadow: var(--shadow-float); }
 .dialog-panel > h2 { font-size: 20px; }
 .dialog-panel p { margin: 0; }
@@ -410,7 +416,7 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
 .request-id { margin-top: 20px; color: var(--color-muted); font-size: var(--text-sm); }
 
 /* 반응형 */
-@media (max-width: 1279px) {
+@media (1024px <= width < 1280px) {
   .staff-layout { grid-template-columns: 208px minmax(0, 1fr); }
   .staff-main { padding: 28px 28px 72px; }
   .sidebar-compact-toggle { display: block; }
@@ -430,7 +436,7 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
   .summary-panel { position: static; padding: 4px var(--space-4); }
   .summary-list { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); padding-bottom: var(--space-3); }
 }
-@media (min-width: 768px) and (max-width: 900px) {
+@media (768px <= width < 1024px) {
   .auth-page { grid-template-columns: 1fr; gap: 24px; max-width: 600px; padding: 48px 32px; }
   .brand--auth { margin-bottom: 16px; }
   .auth-intro h1 { max-width: none; font-size: 32px; }
@@ -439,7 +445,7 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
   .desktop-preview-badge { display: none; }
   .status-badge.mobile-preview-badge { display: inline-flex; }
 }
-@media (max-width: 767px) {
+@media (width < 768px) {
   :root { --sticky-offset: 140px; }
   .staff-layout { display: block; }
   .sidebar { position: fixed; z-index: 30; top: 0; bottom: 0; left: 0; width: min(280px, 85vw); transform: translateX(-100%); transition: transform .2s ease; overflow-y: auto; }
@@ -516,3 +522,112 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
    두 조건을 한 경계(768px) 기준의 범위 문법으로 나눠 767.5px 같은 소수 너비에서도 둘 다 보이거나 둘 다 숨지 않게 합니다. */
 @media (width >= 768px) { .mobile-only { display: none !important; } }
 @media (width < 768px) { .desktop-only { display: none !important; } }
+
+/* 공통 입력 부품(Task 6): 카드형 선택·0~10 점수 버튼·왼발/오른발 발가락 선택 */
+.choice-cards { display: grid; gap: var(--space-2); }
+.choice-cards > .checkbox-row { align-items: flex-start; min-height: 56px; padding: 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); background: var(--color-surface); }
+.choice-cards > .checkbox-row:has(input:checked) { border-color: var(--color-brand); background: var(--color-selected); }
+.choice-label { display: block; font-weight: 600; }
+.score-buttons { display: grid; grid-template-columns: repeat(11, minmax(36px, 1fr)); gap: 4px; }
+.score-button { position: relative; display: grid; place-items: center; min-height: var(--control-height); border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); cursor: pointer; }
+.score-button input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.score-button:has(input:checked) { border-color: var(--color-brand); background: var(--color-brand); color: #fff; font-weight: 700; }
+.score-button:has(input:focus-visible) { outline: 3px solid var(--color-teal); outline-offset: 2px; }
+.toe-select { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
+.toe-side { display: grid; gap: var(--space-2); margin: 0; padding: 0; border: 0; }
+.toe-side > .checkbox-row { padding: 8px 12px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-control); }
+.toe-side > .checkbox-row:has(input:checked) { border-color: var(--color-brand); background: var(--color-selected); font-weight: 600; }
+@media (width < 768px) { .score-buttons { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+/* 패널·빈 상태·로딩 부품(Task 7) */
+/* 층(.modal-layer, Task 4)이 position: fixed, modalLayerAttrs()가 z-index를 맡으므로 배경은 층 안을 채우기만 합니다(R1·재검토 N1). */
+.side-panel-backdrop { position: absolute; inset: 0; background: rgb(16 35 56 / 28%); }
+.side-panel { position: absolute; display: flex; flex-direction: column; background: var(--color-surface); box-shadow: 0 12px 32px rgb(16 35 56 / 16%); }
+.side-panel--right { top: 0; right: 0; bottom: 0; width: min(420px, 100%); }
+.side-panel--bottom { right: 0; bottom: 0; left: 0; max-height: 85vh; border-radius: 16px 16px 0 0; }
+.side-panel-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4); border-bottom: 1px solid var(--color-border); }
+.side-panel-body { overflow: auto; padding: var(--space-4); }
+.skeleton-line { display: block; height: 14px; margin: 8px 0; border-radius: 6px; background: var(--color-surface-subtle); }
+
+/* 상담 작업 공간 틀(Task 10). 실제 폭·가림·첫 화면은 Task 23에서 확인합니다. */
+/* 2026-10-18 Codex 지적 8: 숨김만 조건부로 적용하고 각 컴포넌트의 기본 display(flex·grid)는 건드리지 않습니다. */
+@media (width < 1280px) { .wide-only { display: none !important; } }
+@media (width >= 1280px) { .narrow-only { display: none !important; } }
+/* .mobile-only / .desktop-only(768px 경계)는 기존 global.css 규칙을 그대로 씁니다. */
+.workspace-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+/* 정보 줄 높이는 ResizeObserver로 --context-bar-height에 기록하고, 단계 목록·요약 패널·stickyFocus 오프셋이 같은 값을 씁니다. */
+@media (width >= 1280px) { .workspace-grid { grid-template-columns: 200px minmax(0, 1fr) 280px; align-items: start; } .step-rail, .summary-panel-wide { position: sticky; top: calc(var(--context-bar-height, 56px) + 12px); max-height: calc(100vh - var(--context-bar-height, 56px) - 24px); overflow: auto; } }
+.context-bar { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; background: var(--color-bg); border-bottom: 1px solid var(--color-border); }
+.context-title { margin: 0; font-size: var(--text-lg); }
+.step-rail ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.step-rail a { display: grid; grid-template-columns: 28px 1fr; min-height: 52px; padding: 8px 10px; border-radius: var(--radius-control); color: var(--color-ink); text-decoration: none; }
+.step-rail a small { grid-column: 2; color: var(--color-muted); }
+.step-rail a[aria-current="step"] { background: var(--color-selected); font-weight: 700; box-shadow: inset 3px 0 0 var(--color-teal); }
+/* U1: 6칸 고정 격자(768~1279px에서 줄바꿈·가로 스크롤 없음). 칸마다 짧은 이름 + 상태 글자 두 줄. */
+.step-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--color-border-strong); }
+.step-bar a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 56px; padding: 4px 2px; border-radius: var(--radius-control); text-align: center; color: var(--color-ink); text-decoration: none; }
+.step-bar .step-bar-label { font-weight: 600; white-space: nowrap; }
+.step-bar small { font-size: var(--text-xs); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.step-bar a[aria-current="step"] { background: var(--color-selected); color: var(--color-brand); font-weight: 700; box-shadow: inset 0 -3px 0 var(--color-teal); }
+/* U1 태블릿(768~1023px): 본문은 위 .workspace-grid 기본값(한 열) 그대로. 하단 행동 바는 한 줄 우선, 넘치면 줄바꿈 허용. */
+@media (768px <= width < 1024px) { .work-action-bar { flex-wrap: wrap; row-gap: var(--space-2); } }
+.work-action-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-border-strong); background: var(--color-bg); }
+.action-buttons { display: flex; gap: var(--space-2); }
+/* 2026-10-18 Codex 지적 7: CSS로 행동을 숨기지 않습니다. 화면마다 바에 보일 행동과 ‘더보기’로 옮길 행동을 템플릿에서 명시합니다. */
+@media (width < 768px) { .work-action-bar { flex-wrap: wrap; } .action-buttons { width: 100%; } .action-buttons > :is(.primary-button, .secondary-button) { flex: 1 1 0; } }
+
+.workspace { min-width: 0; }
+.workspace-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.workspace-body .work-page { min-width: 0; }
+.workspace [id^="confirmation-"], .workspace #visit-safety { scroll-margin-top: calc(var(--context-bar-height, 56px) + 16px); }
+.context-bar > .narrow-only { margin-inline-start: auto; }
+.badge-button { min-height: var(--control-height); border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill); padding: 6px 12px; background: var(--color-surface); font-size: var(--text-sm); }
+button.badge-button { cursor: pointer; }
+.badge-button--warning { color: #875514; background: #fff6e7; }
+.badge-button--success { color: var(--color-success); }
+.badge-button--unavailable { border-style: dashed; color: var(--color-muted); }
+.workspace-summary { min-width: 0; padding: var(--space-4); border-radius: var(--radius-card); background: var(--color-surface-subtle); }
+.workspace-summary h2 { font-size: var(--text-card-title); }
+.workspace-summary .summary-list { display: grid; gap: var(--space-3); }
+.workspace-summary dd { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.workspace-summary ul { padding-left: 18px; }
+.workspace-summary li + li { margin-top: var(--space-3); }
+.workspace-summary li p { margin: 4px 0; }
+.workspace-summary a { display: inline-flex; align-items: center; min-height: var(--control-height); }
+.step-select { width: 100%; margin-block: var(--space-3); }
+.action-status { margin: 0; font-size: var(--text-sm); }
+.action-status--warning { color: #875514; }
+.action-status--danger { color: var(--color-danger); }
+.action-status--success { color: var(--color-success); }
+.action-buttons { flex-wrap: wrap; align-items: center; }
+.more-menu { position: relative; }
+.more-menu summary { display: flex; align-items: center; min-height: var(--control-height); cursor: pointer; }
+.nav-icon { display: none; }
+@media (width >= 1024px) {
+  .staff-layout--rail { grid-template-columns: 64px minmax(0, 1fr); }
+  .staff-layout--rail .sidebar { padding: 12px 6px; }
+  .staff-layout--rail .brand { margin-left: 8px; }
+  .staff-layout--rail .brand > span:last-child, .staff-layout--rail .sidebar-caption, .staff-layout--rail .nav-heading, .staff-layout--rail .nav-subheading, .staff-layout--rail .nav-text { display: none; }
+  .staff-layout--rail .nav-icon { display: grid; place-items: center; width: 36px; height: 36px; }
+  .staff-layout--rail .nav-link { justify-content: center; padding: 4px; }
+  .staff-layout--rail .side-nav { margin-top: 16px; }
+}
+@media (768px <= width < 1024px) {
+  .staff-layout, .staff-layout--compact, .staff-layout--rail { grid-template-columns: 72px minmax(0, 1fr); }
+  .sidebar { padding: 12px 6px; }
+  .sidebar .brand { margin: 0; }
+  .brand--sidebar > span:last-child, .sidebar-caption, .nav-heading, .nav-subheading, .sidebar-compact-toggle { display: none; }
+  .nav-link { flex-direction: column; justify-content: center; min-height: 56px; padding: 4px; font-size: var(--text-xs); text-align: center; }
+  .nav-icon { display: block; font-size: var(--text-lg); }
+  .side-nav { display: flex; flex-direction: column; margin-top: 12px; }
+  .side-nav > a[href="/consultations/new"] { order: -1; }
+  .staff-main { padding: 20px 16px 60px; }
+}
+
+/* Task 11: 원답과 저장된 방문 확인값은 한 항목 안에서 따로 표시합니다. */
+.answer-list { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 16px; margin: 0; }
+.answer-list > div { display: contents; }
+.answer-list dt { grid-column: 1; padding-top: .75rem; }
+.answer-list dd { grid-column: 2; margin: 0; }
+.answer-list .original-value { padding-top: .75rem; }
+@media (width < 768px) { .answer-list { grid-template-columns: minmax(0, 1fr); } .answer-list dd { grid-column: 1; } }

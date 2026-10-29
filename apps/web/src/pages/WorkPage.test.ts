@@ -5,6 +5,7 @@ import { createMemoryHistory } from "vue-router";
 import ConsultationWorkPage from "./ConsultationWorkPage.vue";
 import { createAppRouter } from "../router";
 import { signInForTest } from "../test/session";
+import { appRoot, bodyGet } from "../test/dom";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -16,7 +17,7 @@ async function open(path: string, role: "PRACTITIONER" | "ADMIN" = "PRACTITIONER
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount(ConsultationWorkPage, { attachTo: document.body, global: { plugins: [pinia, router] } });
+  const wrapper = mount(ConsultationWorkPage, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
   mounted.push(wrapper);
   return { wrapper, router };
 }
@@ -51,7 +52,7 @@ describe("consultation work screen", () => {
     await wrapper.get('.work-actions a.primary-link').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/consultations/c-102/visit");
-    const dialog = wrapper.get('[role="dialog"]');
+    const dialog = bodyGet('[role="dialog"]');
     expect(dialog.text()).toContain("저장하지 않은 변경이 있습니다");
     await dialog.findAll("button").find((button) => button.text() === "저장하지 않고 이동")!.trigger("click");
     await flushPromises();

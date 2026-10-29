@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from "pinia";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, DOMWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PrimeVue from "primevue/config";
 import { createMemoryHistory, RouterView } from "vue-router";
@@ -10,6 +10,7 @@ import { signInForTest, syntheticMe } from "../../test/session";
 import { useSessionStore } from "../../stores/session";
 import { ApiError } from "../../services/http";
 import { getConsultationWork, saveConsultationVisit } from "../../services/consultationWork";
+import { appRoot, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
 
 vi.mock("../../services/consultationWork", () => ({ getConsultationWork: vi.fn(), saveConsultationVisit: vi.fn() }));
 vi.mock("../../services/aiJobs", () => ({ listAiJobs: vi.fn(async () => ({ version: 4, canRequest: true, mockEligible: false, jobs: [] })), requestAiJob: vi.fn() }));
@@ -42,11 +43,12 @@ async function open(tab = "visit") {
   const pinia = createPinia(); setActivePinia(pinia); const auth = await signInForTest(pinia);
   const router = createAppRouter(createMemoryHistory()); stops.push(installSessionRedirect(router));
   await router.push(`/consultations/${id}/${tab}`); await router.isReady();
-  const wrapper = mount({ components: { RouterView }, template: "<RouterView />" }, { attachTo: document.body, global: { plugins: [pinia, router, PrimeVue] } }); mounted.push(wrapper); await flushPromises();
+  const wrapper = mount({ components: { RouterView }, template: "<RouterView />" }, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } }); mounted.push(wrapper); await flushPromises();
   return { wrapper, router, pinia, auth };
 }
 type Wrapper = ReturnType<typeof mount>;
-const button = (wrapper: Wrapper, label: string) => wrapper.findAll("button").find(item => item.text() === label)!;
+// 지금 조작할 수 있는 층의 버튼: 모달이 열려 있으면 최상위 모달 층(bodyButton과 같은 기준, R1·R7), 아니면 화면.
+const button = (wrapper: Wrapper, label: string) => (topModalLayer() ? [...topModalLayer()!.querySelectorAll("button")].map((item) => new DOMWrapper(item)) : wrapper.findAll("button")).find((item) => item.text() === label)!;
 const deferred = <T,>() => { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 async function changeAndSave(wrapper: Wrapper, text = "합성 새 입력") { await wrapper.get("#visit-V02").setValue(text); await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises(); }
 function saved(body: VisitSaveRequest): ConsultationWorkResponse {
@@ -78,20 +80,21 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(wrapper.find(".original-value").exists()).toBe(true);
     expect(wrapper.find("textarea").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("합성 상담 내용 예시");
-    expect(wrapper.get(".desktop-preview-badge").text()).toBe("실제 서버 연결 화면");
+    expect(wrapper.find(".preview-badge").exists()).toBe(false);   // Task 5: 실제 연결 화면에는 개발용 배지 없음
     expect(wrapper.find(`a[href="/consultations/${id}/visit#confirmation-N02"]`).exists()).toBe(true);
   });
   it("blocks unknown definition and unsubmitted visits, and makes actual later steps explicitly unavailable", async () => {
     const work = fixture(); work.submission!.definitionVersion = "future-version"; work.safetyFlags = []; work.permissions.canSave = false; getWork.mockResolvedValue(work);
     const unsupported = await open(); expect(unsupported.wrapper.text()).toContain("제출 당시 정의를 찾을 수 없어");
-    expect(unsupported.wrapper.get('.context-strip').text()).toContain('주의신호 판정 불가');
-    expect(unsupported.wrapper.get('.context-strip').text()).not.toContain('주의신호 0');
-    expect(button(unsupported.wrapper, "작성 중으로 저장").attributes("disabled")).toBeDefined();
+    expect(unsupported.wrapper.get('[data-test="context-bar"]').text()).toContain('판정 불가 · 지원하지 않는 질문지');
+    expect(unsupported.wrapper.get('[data-test="context-bar"]').text()).not.toContain('주의 없음');
+    expect(button(unsupported.wrapper, "작성 중으로 저장")).toBeUndefined();
     getWork.mockResolvedValue({ ...fixture(), submission: null });
     const missing = await open(); expect(missing.wrapper.text()).toContain("사전질문지가 아직 제출되지 않았습니다"); expect(missing.wrapper.find("textarea").exists()).toBe(false);
+    expect(missing.wrapper.get('[data-test="context-bar"]').text()).toContain("판정 불가 · 원답 없음");   // 작업 공간은 제출 원답으로 사유를 구분(R4)
     getWork.mockResolvedValue(fixture());
     const later = await open("analysis"); expect(later.wrapper.text()).toContain("분석 공급자 미구성"); expect(later.wrapper.find("textarea").exists()).toBe(false); expect(later.wrapper.text()).not.toContain("분석 원본 · 합성");
-    expect(later.wrapper.find(`a[href="/consultations/${id}/analysis"][aria-current="page"]`).exists()).toBe(true);
+    expect(later.wrapper.find(`a[href="/consultations/${id}/analysis"][aria-current="step"]`).exists()).toBe(true);
     expect(saveVisit).not.toHaveBeenCalled();
   });
   it("does not interpret unsupported submission answers as current visit questions", async () => {
@@ -109,7 +112,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(wrapper.text()).not.toContain("사전 불편점수");
     expect(wrapper.find("fieldset.visit-form").exists()).toBe(false);
     expect(wrapper.find("#visit-V02").exists()).toBe(false);
-    expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeDefined();
+    expect(button(wrapper, "작성 중으로 저장")).toBeUndefined();
   });
   it("preserves original conditional answers but replaces hidden confirmation links with exclusion guidance", async () => {
     const work = withVisit(fixture());
@@ -120,23 +123,39 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const original = clone(work.submission!.answers);
     getWork.mockResolvedValue(work);
     const { wrapper, router } = await open("questionnaire");
-    const row = wrapper.findAll(".original-list > div").find(item => item.get("dt").text().startsWith("N05 ·"))!;
+    const row = wrapper.get('[data-field-id="N05"]');
     expect(row.get(".original-value").text()).toBe("신발");
     expect(row.text()).toContain("현재 확인 대상에서 제외된 항목");
     expect(row.find("a").exists()).toBe(false);
-    expect(wrapper.find(`a[href="/consultations/${id}/visit#confirmation-N01"]`).exists()).toBe(true);
+    // Task 11: 모든 원답의 링크 반복 대신 원답 주의 후보만 상단에 연결합니다(N01은 후보가 아님).
+    expect(wrapper.find(`a[href="/consultations/${id}/visit#confirmation-N01"]`).exists()).toBe(false);
     await router.push(basePath()); await flushPromises();
     expect(wrapper.find("#confirmation-N05").exists()).toBe(false);
     expect(work.submission!.answers).toEqual(original);
   });
+  it("방문의 현재 저장값 비교에서는 원답을 보존하되 질문지 사진을 다시 열지 않는다", async () => {
+    const work = withVisit(fixture());
+    work.submission!.mediaIds = ["00000000-0000-4000-8000-000000000901"];
+    getWork.mockResolvedValue(work);
+    const { wrapper } = await open();
+    await wrapper.get("#visit-V02").setValue("보존할 입력");
+    getWork.mockResolvedValueOnce({ ...work, consultation: { ...work.consultation, version: 5 } });
+    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    const comparison = wrapper.get('[aria-label="현재 저장값 비교"]');
+    expect(comparison.text()).toContain("합성 원답 주호소");
+    expect(comparison.find(".media-panel").exists()).toBe(false);
+    expect(comparison.text()).not.toContain("환자 첨부 사진");
+    expect(wrapper.get<HTMLTextAreaElement>("#visit-V02").element.value).toBe("보존할 입력");
+    expect(saveVisit).not.toHaveBeenCalled();
+  });
   it("keeps saved status and zero score separate from draft and restores the stored baseline", async () => {
     const work = withVisit(fixture()); work.visit!.completionState = "COMPLETE"; getWork.mockResolvedValue(work);
     const { wrapper } = await open();
-    expect(wrapper.get("#connected-summary").text()).toContain("0 / 10");
+    expect(wrapper.get('[data-test="summary-panel"]').text()).toContain("0 / 10");
     expect(wrapper.text()).toContain("확인 완료 · 개정 1");
     await wrapper.get("#visit-V04").setValue("7"); await wrapper.get("#visit-V02").setValue("수정 중");
-    expect(wrapper.get("#connected-summary").text()).toContain("0 / 10");
-    expect(wrapper.get(".work-tabs").text()).toContain("확인 완료");
+    expect(wrapper.get('[data-test="summary-panel"]').text()).toContain("0 / 10");
+    expect(wrapper.get('[data-test="step-rail"]').text()).toContain("확인 완료");
     await button(wrapper, "변경 취소").trigger("click");
     expect((wrapper.get("#visit-V04").element as HTMLSelectElement).value).toBe("0");
     expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 저장 주호소");
@@ -156,7 +175,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(saveVisit).toHaveBeenCalledOnce();
     expect(saveVisit.mock.calls[0]![1]).toMatchObject({ version: 4, confirmedTypes: ["NAIL", "PAIN_INSOLE"], fields: { V04: 0 }, completionState: "DRAFT" });
     expect(wrapper.text()).toContain("방문 기록을 저장했습니다");
-    expect(wrapper.get("#connected-summary").text()).toContain("0 / 10");
+    expect(wrapper.get('[data-test="summary-panel"]').text()).toContain("0 / 10");
   });
   it("requires completion fields locally and handles server field errors without losing input", async () => {
     const { wrapper } = await open();
@@ -178,8 +197,8 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     await wrapper.get("#confirm-reason-N02").setValue("합성 방문 재확인"); await wrapper.get("#confirm-note-N02").setValue("합성 확인 메모");
     await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
     expect(saveVisit.mock.calls[0]![1].confirmations.N02).toEqual({ status: "CONFIRMED", value: ["외관만"], reason: "합성 방문 재확인", note: "합성 확인 메모" });
-    expect(wrapper.get("#safety-flags-title").element.parentElement!.textContent).toContain("붉음");
-    expect(wrapper.get("#safety-flags-title").element.parentElement!.textContent).toContain("확인됨");
+    expect(wrapper.get('[data-test="safety-list"]').text()).toContain("붉음");
+    expect(wrapper.get('[data-test="safety-list"]').text()).toContain("확인됨");
   });
   it("exposes confirmation for new additional-branch caution answers", async () => {
     const { wrapper } = await open(); await wrapper.get('input[value="PAIN_INSOLE"]').setValue(true);
@@ -199,7 +218,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const latest = withVisit(fixture(), { V02: "서버의 최신 기록", V04: 3 }); latest.consultation.version = 8; getWork.mockResolvedValue(latest);
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises();
     expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(wrapper.text()).toContain("편집 기준 버전 4");
-    expect(wrapper.get("#connected-summary").text()).toContain("3 / 10");
+    expect(wrapper.get('[data-test="summary-panel"]').text()).toContain("3 / 10");
     await button(wrapper, "내 입력 버리고 현재 값으로 다시 시작").trigger("click");
     expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("서버의 최신 기록");
     saveVisit.mockImplementation(async (_id, next) => ({ work: saved(next), changed: true }));
@@ -209,21 +228,21 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const { wrapper } = await open(); saveVisit.mockRejectedValue(new ApiError(409, "VERSION_CONFLICT")); await changeAndSave(wrapper);
     expect(wrapper.text()).toContain("다른 저장 내용과 충돌");
     getWork.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR")); await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises();
-    expect(wrapper.text()).toContain("마지막으로 불러온 값입니다"); expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("마지막으로 불러온 값입니다"); expect(button(wrapper, "작성 중으로 저장")).toBeUndefined();
     const latest = withVisit(fixture()); latest.consultation.version = 9; getWork.mockResolvedValue(latest);
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises();
-    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeDefined();
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장")).toBeUndefined();
     await button(wrapper, "내 입력 버리고 현재 값으로 다시 시작").trigger("click"); expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeUndefined();
   });
   it.each(["FORBIDDEN", "NOT_FOUND"] as const)("keeps input and disables writes after %s", async code => {
     const { wrapper } = await open(); saveVisit.mockRejectedValue(new ApiError(code === "FORBIDDEN" ? 403 : 404, code)); await changeAndSave(wrapper);
-    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeDefined();
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장")).toBeUndefined();
   });
   it("shows initial not-found, readonly permissions, and refresh permission loss without synthetic fallback", async () => {
     getWork.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND")); const missing = await open(); expect(missing.wrapper.text()).toContain("상담을 찾을 수 없습니다"); expect(missing.wrapper.text()).not.toContain("합성 방문 환자");
     const { wrapper } = await open(); await wrapper.get("#visit-V02").setValue("남겨둘 초안"); getWork.mockResolvedValue({ ...fixture(), permissions: { canSave: false } });
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises();
-    expect(wrapper.text()).toContain("조회 전용 · 저장할 수 없습니다"); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("남겨둘 초안"); expect(wrapper.get("fieldset.visit-form").attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-test="context-bar"]').text()).toContain("조회 전용"); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("남겨둘 초안"); expect(wrapper.get("fieldset.visit-form").attributes("disabled")).toBeDefined();
   });
   it("guards tab/consultation changes and beforeunload, then mounts isolated target data", async () => {
     const { wrapper, router } = await open(); await wrapper.get("#visit-V02").setValue("A 상담 초안");
@@ -235,7 +254,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
   });
   it("waits for leave settlement before applying a late success and never changes the chosen destination", async () => {
     const { wrapper, router } = await open(); const saving = deferred<{ work: ConsultationWorkResponse; changed: boolean }>(); saveVisit.mockReturnValue(saving.promise); await changeAndSave(wrapper);
-    await router.push("/error"); await flushPromises(); expect(wrapper.text()).toContain("저장 요청을 처리하는 중");
+    await router.push("/error"); await flushPromises(); expect(bodyGet('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중");
     const leaving = deferred<void>(); const remove = router.beforeEach(to => to.path === "/error" ? leaving.promise : undefined); stops.push(remove);
     await button(wrapper, "결과를 보지 않고 이동").trigger("click"); await flushPromises();
     saving.resolve({ work: saved(saveVisit.mock.calls[0]![1]), changed: true }); await flushPromises(); expect(wrapper.text()).not.toContain("방문 기록을 저장했습니다");
@@ -250,7 +269,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
   it("clears private input on forced session end even if a late save succeeds", async () => {
     const { wrapper, router, pinia, auth } = await open(); const saving = deferred<{ work: ConsultationWorkResponse; changed: boolean }>(); saveVisit.mockReturnValue(saving.promise); await changeAndSave(wrapper);
     useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken); await flushPromises(); expect(router.currentRoute.value.path).toBe("/login");
-    saving.resolve({ work: saved(saveVisit.mock.calls[0]![1]), changed: true }); await flushPromises(); expect(wrapper.text()).not.toContain("합성 새 입력"); expect(wrapper.text()).not.toContain("합성 원답"); expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    saving.resolve({ work: saved(saveVisit.mock.calls[0]![1]), changed: true }); await flushPromises(); expect(wrapper.text()).not.toContain("합성 새 입력"); expect(wrapper.text()).not.toContain("합성 원답"); expect(bodyFind('[role="dialog"]')).toBeNull();
   });
   it("uses combined correction values for dependent representative options and preserves original toes", async () => {
     const { wrapper } = await open();
@@ -288,9 +307,9 @@ describe("T08 실제 상담 원답·방문 화면", () => {
   });
   it("clears a busy-leave prompt when the request settles while waiting", async () => {
     const { wrapper, router } = await open(); const request = deferred<{ work: ConsultationWorkResponse; changed: boolean }>(); saveVisit.mockReturnValue(request.promise); await changeAndSave(wrapper);
-    await router.push("/error"); await flushPromises(); expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+    await router.push("/error"); await flushPromises(); expect(bodyFind('[role="dialog"]')).not.toBeNull();
     request.resolve({ work: saved(saveVisit.mock.calls[0]![1]), changed: true }); await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false); expect(wrapper.text()).toContain("방문 기록을 저장했습니다"); expect(router.currentRoute.value.path).toBe(`/consultations/${id}/visit`);
+    expect(bodyFind('[role="dialog"]')).toBeNull(); expect(wrapper.text()).toContain("방문 기록을 저장했습니다"); expect(router.currentRoute.value.path).toBe(`/consultations/${id}/visit`);
   });
   it("hides and clears manual measurements when changed to unmeasured, without writing zero as a substitute", async () => {
     const { wrapper } = await open(); await wrapper.get('input[value="PAIN_INSOLE"]').setValue(true);
@@ -308,7 +327,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     getWork.mockResolvedValue(work);
     const { wrapper, router } = await open("questionnaire");
     expect(wrapper.get(".confirmed-value").text()).toContain("확인자 A"); expect(wrapper.get(".confirmed-value").text()).not.toContain("저장자 B");
-    expect(wrapper.get("#connected-summary").text()).toContain("개정 저장자 저장자 B");
+    expect(wrapper.get('[data-test="summary-panel"]').text()).toContain("개정 저장자 저장자 B");
     await router.push(`/consultations/${id}/visit`); await flushPromises();
     let result: ConsultationWorkResponse;
     saveVisit.mockImplementation(async (_id, body) => {
@@ -330,7 +349,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     getWork.mockResolvedValue(withVisit(fixture())); const { wrapper } = await open();
     const latest = withVisit(fixture(), { V02: "다른 직원이 갱신한 기록", V04: 6 }); latest.consultation.version = 9; getWork.mockResolvedValue(latest);
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises();
-    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("다른 직원이 갱신한 기록"); expect(wrapper.get("#connected-summary").text()).toContain("6 / 10");
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("다른 직원이 갱신한 기록"); expect(wrapper.get('[data-test="summary-panel"]').text()).toContain("6 / 10");
     saveVisit.mockImplementation(async (_id, body) => ({ work: saved(body), changed: true })); await changeAndSave(wrapper); expect(saveVisit.mock.calls[0]![1].version).toBe(9);
   });
   it("opens and focuses an allowlisted confirmation anchor after async load and on same-page hash navigation", async () => {
@@ -338,7 +357,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(wrapper.find("#confirmation-C02").exists()).toBe(false); response.resolve(fixture()); await flushPromises();
     expect(wrapper.get<HTMLDetailsElement>("#confirmation-C02").element.open).toBe(true); expect(document.activeElement?.id).toBe("confirmation-C02");
     await wrapper.get("#visit-V02").setValue("그대로 둘 초안"); await router.push(`${basePath()}#confirmation-C04`); await flushPromises();
-    expect(document.activeElement?.id).toBe("confirmation-C04"); expect(wrapper.find('[role="dialog"]').exists()).toBe(false); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("그대로 둘 초안");
+    expect(document.activeElement?.id).toBe("confirmation-C04"); expect(bodyFind('[role="dialog"]')).toBeNull(); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("그대로 둘 초안");
     expect(wrapper.get("#confirmation-C09").text()).toContain("환자 원답(미응답)"); expect(wrapper.get("#confirm-reason-C09").attributes("maxlength")).toBe("1000");
   });
   it.each(["AUTH_INVALID", "ACCOUNT_DISABLED"] as const)("keeps a valid current session recoverable after an old-token %s response", async code => {
@@ -347,7 +366,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     await button(wrapper, "다시 시도").trigger("click"); await flushPromises(); expect(wrapper.find("#visit-V02").exists()).toBe(true);
     saveVisit.mockRejectedValueOnce(new ApiError(code === "AUTH_INVALID" ? 401 : 403, code)); await changeAndSave(wrapper);
     expect(useSessionStore(pinia).status).toBe("authenticated"); expect(router.currentRoute.value.path).toBe(basePath()); expect(wrapper.text()).toContain("현재 로그인 상태로 다시 확인해 주세요");
-    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeDefined();
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장")).toBeUndefined();
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises(); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeUndefined();
   });
   it("allows common and full selected branch fields in a completed revision without equating 0 with missing", async () => {

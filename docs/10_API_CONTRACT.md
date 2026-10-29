@@ -253,6 +253,24 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 - 안전 후보는 출처 문항·해당 응답·저장된 확인 상태/메모를 보여주며 진단·위험점수는 없습니다. 원답 후보는 정정해도 삭제하지 않고 새 확인값·추가 유형의 후보도 합칩니다. 원답·추가 답·방문 입력은 별개입니다.
 - `POST /consultations/search`에 concernType(ALL/NAIL/PAIN_INSOLE)·safety(ALL/NONE/UNREVIEWED/REVIEWED/UNAVAILABLE)를 추가했습니다. 유형은 최신 확인 유형 우선, 주의 NONE은 지원되는 제출의 후보 0개, UNREVIEWED는 미확인 후보 있음, REVIEWED는 후보가 있고 모두 확인, UNAVAILABLE은 미제출/미지원 버전입니다. 목록·환자 회차의 safetyFlagCount/unreviewedSafetyFlagCount는 이 기준의 건수(null은 판정 불가)이며 필터는 서버 SQL에서 페이지 제한 전에 적용합니다.
 
+## 상담 단계 요약 · UI Task 9 (2026-10-26)
+
+`GET /api/v1/consultations/:id/steps`는 현재 직원 인증을 거친 읽기 전용 경로다. UUID를 검사하고 기존 media/footprintJobs/aiJobs/finalReports의 `list(principal, id)`를 조합한다. 각 서비스의 기관·현재 권한·삭제 검사를 재사용하며, 401/403/404를 부분 성공으로 감추지 않는다. SQL·쓰기·분석 실행·다운로드 URL 발급을 추가하지 않는다.
+
+응답은 `{data: WorkStepSummary}`이고 계약은 `packages/contracts/src/workSteps.ts`다.
+
+| 항목 | 값·의미 |
+| --- | --- |
+| capture | null 또는 `{left, right, photoCount, needsQualityCheck}`. 좌우는 FILE/NOT_PROVIDED/CAPTURE_UNAVAILABLE. 건수는 READY인 STAFF 파일만 세며 환자 질문지 사진은 제외한다. photoCount는 발도장을 제외하고, needsQualityCheck는 NEEDS_REVIEW 파일 수다. |
+| footprint·ai | 각각 null 또는 NONE/NOT_CONFIGURED/RUNNING/SUCCEEDED_CURRENT/SUCCEEDED_CHANGED/FAILED/UNKNOWN. 최신 작업 기준이며 QUEUED도 RUNNING, OUTCOME_UNKNOWN은 UNKNOWN으로 요약한다. |
+| result | null 또는 `{state: NONE/DRAFT/FINALIZED, revision: 양의 정수 또는 null, inputCurrentness: CURRENT/STALE/null}`. 현재 확정 개정의 `basis.inputHash`와 기존 `currentInputHash` 비교 결과만 전달하며 해시는 노출하지 않는다. 미작성/초안은 개정 번호·최신성 모두 null. 현재 확정 개정을 찾지 못하면 result 전체가 null이다. |
+
+부분 미구성·일반 조회 장애는 해당 항목 null(확인 불가), 정상 조회의 작업 없음은 NONE이다. 네 서비스가 모두 미구성이면 503 CONFIG_INVALID, 구성된 서비스가 있지만 모든 조회가 실패하면 503 INTERNAL_ERROR다(2026-10-27 검토 F8). 어느 조회에서도 상담 존재를 확인할 수 없으면 존재/부재를 단정하지 않으며 200 전부 null로 숨기지 않는다. 하나라도 발생한 401/403/404는 그대로 전달한다.
+
+요청 로그에는 `workspace:steps_unconfigured`(503 CONFIG_INVALID), `workspace:steps_unavailable`(503 INTERNAL_ERROR), `workspace:steps_partial`(200이지만 일부 항목 null)의 고정 분류만 추가한다(같은 날 후속 N4). 부분 미확인은 서비스 미구성·조회 실패·확정 개정 누락 등을 포괄하며 개별 원인을 추정하지 않는다. 분류는 응답 DTO에 포함하지 않는다. Node 로그는 `workspace.steps` 경로·HTTP 상태·오류 코드·위 세 문자열이 맞을 때만 detail을 허용하며 다른 detail은 계속 제외한다.
+
+원시 오류·원답·분석 결과를 반환하지 않는다. 네 조회를 하나의 DB snapshot으로 만들지는 않으며, 이 요약은 단계 안내용이다. `inputCurrentness`도 조회 시점의 입력 일치 표시이지 수정·최종확정의 권한/최신성 판단을 대신하지 않는다. 저장·확정 API는 기존대로 현재 상태를 다시 검사한다. 로컬 계약/서비스 대역과 API handler 검증을 수행했고 실제 DB/Auth/화면 통합은 UI Task 23에서 확인한다.
+
 ## T09 비공개 파일 API (2026-10-13, 구현 제안)
 
 | 경로 | 접근·동작 |

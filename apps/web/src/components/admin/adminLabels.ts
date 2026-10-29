@@ -1,8 +1,8 @@
 // 직원 화면 표시용. API 식별자는 그대로 유지합니다.
 const labels:Record<string,string>={
  reason:'사유',collectedAt:'수집시각',PASSWORD_MISMATCH:'비밀번호 불일치',
- STAFF:'직원',QUESTIONNAIRE_LINK:'질문지 링크',INTERNAL:'내부 실행기',AUTH:'인증 서버',UNVERIFIED:'행위자 미확인',UNKNOWN:'미확인',
- APP_USER:'직원 계정',PATIENT:'환자',CONSULTATION:'상담',QUESTIONNAIRE_SUBMISSION:'환자 제출',MEDIA_ASSET:'파일',AI_JOB:'AI 작업',FOOTPRINT_JOB:'발도장 작업',
+ STAFF:'시술자·관리자',QUESTIONNAIRE_LINK:'환자(질문지 링크)',INTERNAL:'내부 실행기',AUTH:'인증 서버',UNVERIFIED:'행위자 미확인',UNKNOWN:'미확인',
+ APP_USER:'사용자 계정',PATIENT:'환자',CONSULTATION:'상담',QUESTIONNAIRE_SUBMISSION:'환자 제출',MEDIA_ASSET:'파일',AI_JOB:'AI 작업',FOOTPRINT_JOB:'발도장 작업',
  SUCCEEDED:'성공',FAILED:'실패',OUTCOME_UNKNOWN:'결과 불명',REQUESTED:'요청 접수',
  INTAKE:'접수',QUESTIONNAIRE:'사전질문',IN_VISIT:'방문상담',ANALYSIS_REVIEW:'분석 검토',FINALIZED:'종결',CARE_PLANNED:'합성 관리 결론',REFER_MEDICAL:'의료기관 우선',ON_HOLD:'보류',
  ACTIVE:'사용 중',INACTIVE:'사용 중지',PENDING:'준비 중',NAIL:'발톱',PAIN_INSOLE:'통증·인솔',

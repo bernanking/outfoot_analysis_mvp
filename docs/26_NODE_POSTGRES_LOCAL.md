@@ -55,7 +55,7 @@ Node 전용 `GET /api/v1/ready`는 같은 확인 DTO, 현재503/no-store다. API
 
 ## 같은 출처 Vue
 
-`apps/web/vite.node.config.ts`: envDir=false/envPrefix=[]·고정 VITE_PLATFORM=node·API=/api/v1, 별도 `dist/node`, sourcemap/publicDir 없음. 기존 Supabase `vite.config.ts`/SDK/세션 코드는 보존하지만 Node 모드의 staffAuth는 캐시/SDK 접근 전에 미연결 오류로 거부한다. 로그인 폼 대신 인증 미연결 안내를 표시한다. 기존 `.env`나 프로세스 VITE_*로 Supabase 설정을 끼워 넣지 못한다. 기존 웹 `npm run build`는 dist/node도 정리하므로 두 모드를 함께 검사할 때 기존 웹 빌드 뒤 Node 웹을 빌드한다.
+`apps/web/vite.node.config.ts`: envDir=false/envPrefix=[]·고정 VITE_PLATFORM=node·API=/api/v1, 별도 `dist/node`, sourcemap/publicDir 없음. UI 재설계 Task 5부터 공개 빌드 입력 `OUTFOOT_SYNTHETIC_ENVIRONMENT` 하나만 더 받아 정확히 `true`일 때만 검수 환경 띠를 켠다(미지정·그 밖의 값은 false, Docker 전달은 [M06A 기록](34_DOCKER_LOCAL.md)). 기존 Supabase `vite.config.ts`/SDK/세션 코드는 보존하지만 Node 모드의 staffAuth는 캐시/SDK 접근 전에 미연결 오류로 거부한다. 로그인 폼 대신 인증 미연결 안내를 표시한다. 기존 `.env`나 프로세스 VITE_*로 Supabase 설정을 끼워 넣지 못한다. 기존 웹 `npm run build`는 dist/node도 정리하므로 두 모드를 함께 검사할 때 기존 웹 빌드 뒤 Node 웹을 빌드한다.
 
 정적 제공은 실제 Vue route allowlist만 SPA fallback한다. /api 및 /api/*의 오류, 없는 자산, 비허용 메서드가 HTML200이 되지 않는다. GET/HEAD, MIME/nosniff, HTML no-store, hash 자산 immutable, 그 밖 자산 재검증 캐시. API는 기존 no-store. raw URL 인코딩/이중 인코딩·dotfile·상위 경로·소스/map·디렉터리·루트 밖 symlink를 차단한다. self CSP/script/connect, 프레임 금지·referrer 비전송. 정적 build directory는 배포자가 소유한 신뢰 파일이며 실행 중 변경/사용자 업로드를 허용하는 저장소가 아니다.
 

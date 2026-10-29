@@ -4,7 +4,10 @@ WORKDIR /build
 COPY . .
 RUN test ! -e .local && test ! -e .git && test ! -e apps/web/.env.m06a-canary
 RUN npm ci --no-audit --no-fund && node scripts/patch-postgres.mjs --check
-RUN npm run web:build-node && npm run api:build && npm run worker:build
+# Public review-banner boolean (not a secret). Production default false; container:build passes an explicit true
+# for local synthetic review images. Declared after npm ci and only in this stage, so final images do not carry it.
+ARG OUTFOOT_SYNTHETIC_ENVIRONMENT=false
+RUN OUTFOOT_SYNTHETIC_ENVIRONMENT="$OUTFOOT_SYNTHETIC_ENVIRONMENT" npm run web:build-node && npm run api:build && npm run worker:build
 # Keep the lockfile as the only dependency authority. Runtime has no installation step.
 RUN node deploy/docker/runtime-deps.mjs /runtime-api zod @aws-sdk/client-s3 @aws-sdk/s3-request-presigner better-auth @better-auth/kysely-adapter pg @hono/node-server
 

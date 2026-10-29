@@ -29,6 +29,20 @@ afterEach(() => {
 });
 
 describe("sticky bar focus guard (V2)", () => {
+  it("새 하단 행동 바에 가린 초점을 올린다", () => {
+    document.querySelector(".work-actions")!.className = "work-action-bar";
+    document.getElementById("field")!.focus();
+    expect(scrollBy).toHaveBeenCalledWith({ top: 80 });
+  });
+  it("정보 줄에 가린 초점은 아래로 내리고, 두 막대 사이의 초점은 움직이지 않는다", () => {
+    document.body.insertAdjacentHTML("afterbegin", '<header class="context-bar" style="position: sticky"><button id="context-button">요약</button></header>');
+    rect(document.querySelector<HTMLElement>(".context-bar")!, 0, 90);
+    rect(document.getElementById("field")!, 65, 109);
+    rect(document.getElementById("context-button")!, 20, 64);
+    document.getElementById("field")!.focus(); expect(scrollBy).toHaveBeenLastCalledWith({ top: -41 });
+    scrollBy.mockClear(); document.getElementById("context-button")!.focus(); expect(scrollBy).not.toHaveBeenCalled();
+    rect(document.getElementById("field")!, 120, 164); document.getElementById("field")!.focus(); expect(scrollBy).not.toHaveBeenCalled();
+  });
   it("scrolls a keyboard-focused field out from under the sticky bar by the overlap", () => {
     document.getElementById("field")!.focus();
     expect(scrollBy).toHaveBeenCalledTimes(1);
@@ -37,6 +51,16 @@ describe("sticky bar focus guard (V2)", () => {
 
   it("does not move the background page for focus inside a dialog", () => {
     document.getElementById("dialog-button")!.focus();
+    expect(scrollBy).not.toHaveBeenCalled();
+  });
+  // 공통 모달 층(R1): 위험 행동 확인(alertdialog)과 모달 층 안의 요소(패널 제목 등)도 배경을 움직이지 않습니다.
+  it.each([
+    ["alertdialog", '<div role="alertdialog"><button id="modal-target">취소</button></div>'],
+    ["modal layer", '<div class="modal-layer"><section><button id="modal-target">닫기</button></section></div>'],
+  ])("does not move the background page for focus inside a %s", (_kind, html) => {
+    document.body.insertAdjacentHTML("beforeend", html);
+    rect(document.getElementById("modal-target")!, 640, 684);
+    document.getElementById("modal-target")!.focus();
     expect(scrollBy).not.toHaveBeenCalled();
   });
 

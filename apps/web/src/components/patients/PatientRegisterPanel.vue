@@ -115,7 +115,7 @@ async function submit(): Promise<void> {
         <p class="muted">기본정보를 입력합니다. 같은 전화번호로 등록된 환자가 있으면 저장하기 전에 확인합니다.</p>
       </div>
     </div>
-    <UiNotice title="환자 관리는 실제 서버에 연결되어 있습니다">입력한 내용은 업무 DB에 저장되며 전화번호는 암호화해 보관합니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요(동의·보관 정책 O07 확정 전).</UiNotice>
+    <UiNotice title="환자 관리는 실제 서버에 연결되어 있습니다">입력한 내용은 저장되며 전화번호는 암호화해 보관합니다. 실제 환자정보 수집 전에는 합성 정보만 입력해 주세요(동의·보관 정책 확정 전).</UiNotice>
     <UiNotice v-if="fromIntake" title="상담 접수에서 이동했습니다">등록을 마치면 상담 접수로 돌아가 이 환자를 선택합니다. 같은 전화번호 환자가 있으면 기존 환자인지 먼저 확인해 주세요.</UiNotice>
     <form class="form-stack" novalidate @submit.prevent="submit">
       <section class="surface-card form-stack" aria-labelledby="patient-basic-title">

@@ -12,6 +12,7 @@ import { requestData } from "../services/http";
 import { useSessionStore } from "../stores/session";
 import { useWorkDraftStore } from "../stores/workDraft";
 import { syntheticMe } from "../test/session";
+import { appRoot, bodyFind, bodyGet } from "../test/dom";
 
 // 결함 2 회귀 테스트: 실제 직원 레이아웃·상담 작업 화면·라우터·세션 스토어를 함께 띄우고 인증 연동과 /me 응답만 바꿉니다.
 const apiBaseUrl = "http://127.0.0.1:54321/functions/v1/api/v1";
@@ -31,13 +32,13 @@ async function openWork(path = "/consultations/c-101/visit") {
   stops.push(installSessionRedirect(router));
   await router.push(path);
   await router.isReady();
-  const wrapper = mount({ components: { RouterView }, template: "<RouterView />" }, { attachTo: document.body, global: { plugins: [pinia, router, PrimeVue] } });
+  const wrapper = mount({ components: { RouterView }, template: "<RouterView />" }, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } });
   mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router };
 }
 const v02 = (wrapper: ReturnType<typeof mount>) => wrapper.get<HTMLTextAreaElement>('[placeholder="오늘 가장 먼저 다룰 불편과 목표"]');
-const dialogButton = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.get('[role="dialog"]').findAll("button").find((button) => button.text() === label)!;
+const dialogButton = (wrapper: ReturnType<typeof mount>, label: string) => bodyGet('[role="dialog"]').findAll("button").find((button) => button.text() === label)!;
 
 beforeEach(() => {
   vi.stubEnv("VITE_API_BASE_URL", apiBaseUrl);
@@ -60,7 +61,7 @@ describe("결함 2 · 미저장 입력과 로그아웃·인증 종료", () => {
     await v02(wrapper).setValue("합성 주호소");
     await wrapper.get(".logout-link").trigger("click");
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
     expect(useSessionStore().status).toBe("authenticated");
     expect(service.signOut).not.toHaveBeenCalled();
     await dialogButton(wrapper, "계속 작성").trigger("click");
@@ -90,7 +91,7 @@ describe("결함 2 · 미저장 입력과 로그아웃·인증 종료", () => {
     await expect(requestData("/patients", z.unknown())).rejects.toMatchObject({ code: "AUTH_INVALID" });
     await flushPromises();
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("login"));
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
     expect(useSessionStore().notice).toBe("EXPIRED");
     expect(Object.keys(useWorkDraftStore().drafts)).toEqual([]);
   });
@@ -102,7 +103,7 @@ describe("결함 2 · 미저장 입력과 로그아웃·인증 종료", () => {
     otherTabSignOut();
     await flushPromises();
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("login"));
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
     expect(Object.keys(useWorkDraftStore().drafts)).toEqual([]);
   });
 

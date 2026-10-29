@@ -452,7 +452,7 @@ onUnmounted(() => {
       <template v-if="selected.status === 'PENDING'">
         <section class="dialog-section">
           <h3>생성 미완료</h3>
-          <p class="muted">업무 DB 예약은 있지만 인증 계정 생성 결과를 확인하지 못했습니다. 이 상태로는 로그인할 수 없습니다. 이어서 하면 인증 계정을 확인·생성하고 새 임시 비밀번호를 발급합니다.</p>
+          <p class="muted">사용자 등록 예약은 있지만 인증 계정 생성 결과를 확인하지 못했습니다. 이 상태로는 로그인할 수 없습니다. 이어서 하면 인증 계정을 확인·생성하고 새 임시 비밀번호를 발급합니다.</p>
           <div class="action-row">
             <button class="secondary-button" type="button" :disabled="busy" @click="resumeProvisioning(selected)">생성 이어서 하기</button>
             <button v-if="confirming !== 'cancel'" class="danger-button" type="button" :disabled="busy" @click="confirming = 'cancel'">생성 취소</button>
@@ -467,7 +467,7 @@ onUnmounted(() => {
       <template v-else>
         <section v-if="selected.authSyncRequired" class="dialog-section">
           <h3>로그인 차단 동기화 필요</h3>
-          <p class="muted">업무 DB 상태({{ statusLabel[selected.status] }})를 인증 서버 로그인 차단에 아직 맞추지 못했습니다. 업무 기능 사용 여부는 이미 업무 DB 상태를 따릅니다.</p>
+          <p class="muted">업무 상태({{ statusLabel[selected.status] }})를 인증 서버 로그인 차단에 아직 맞추지 못했습니다. 업무 기능 사용 여부는 이미 업무 상태를 따릅니다.</p>
           <button class="secondary-button" type="button" :disabled="busy" @click="retryAuthSync(selected)">로그인 차단 다시 맞추기</button>
         </section>
         <section class="dialog-section">

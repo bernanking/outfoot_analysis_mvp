@@ -110,7 +110,7 @@ onMounted(() => { void run(store.query); });
       <div><UiBreadcrumb :items="[{ label: '환자 관리' }, { label: '환자 목록' }]" /><h1>환자 관리</h1><p class="muted">이름이나 전화번호로 환자를 찾고 기본정보와 상담 회차를 확인합니다.</p></div>
       <RouterLink class="primary-link" to="/patients/new">신규 환자 등록</RouterLink>
     </div>
-    <UiNotice title="환자 관리는 실제 서버에 연결되어 있습니다">같은 기관의 환자만 보이며 목록의 전화번호는 가운데를 가립니다. 실제 환자정보 수집 전에는 합성 정보만 입력·검색해 주세요(동의·보관 정책 O07 확정 전).</UiNotice>
+    <UiNotice title="환자 관리는 실제 서버에 연결되어 있습니다">같은 기관의 환자만 보이며 목록의 전화번호는 가운데를 가립니다. 실제 환자정보 수집 전에는 합성 정보만 입력·검색해 주세요(동의·보관 정책 확정 전).</UiNotice>
     <section class="surface-card list-card" aria-labelledby="patient-list-title">
       <div class="surface-heading"><h2 id="patient-list-title">환자 목록</h2></div>
       <form class="filter-bar filter-bar--short" role="search" @submit.prevent="submit">

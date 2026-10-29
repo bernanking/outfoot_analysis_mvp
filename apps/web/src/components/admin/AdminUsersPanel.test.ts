@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from "pinia";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, DOMWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import AdminPage from "../../pages/AdminPage.vue";
@@ -7,6 +7,7 @@ import { createAppRouter, installSessionRedirect } from "../../router";
 import { useSessionStore } from "../../stores/session";
 import { installFakeAdminApi, seedAdminUsers } from "../../test/adminApi";
 import { signInForTest, syntheticMe } from "../../test/session";
+import { appRoot, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
 
 // 사용자 관리 화면(T03 후속)의 실제 API 연결 동작. 서버는 가짜 관리자 API(합성 데이터, 네트워크 흉내)이며
 // 실제 서버 규칙·Supabase Auth 동작은 api-core 테스트와 로컬 통합 검사(npm run auth:check-admin-local)에서 따로 확인합니다.
@@ -31,24 +32,25 @@ async function openUsers(options: Parameters<typeof installFakeAdminApi>[0] = {}
   stops.push(installSessionRedirect(router));
   await router.push("/admin/users");
   await router.isReady();
-  const wrapper = mount(AdminPage, { attachTo: document.body, global: { plugins: [pinia, router] } });
+  const wrapper = mount(AdminPage, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
   mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router, api, session: useSessionStore(pinia) };
 }
 
 const rowFor = (wrapper: ReturnType<typeof mount>, text: string) => wrapper.findAll("tbody tr").find((row) => row.text().includes(text))!;
-const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll("button").find((item) => item.text() === label)!;
+// 지금 조작할 수 있는 층의 버튼: 모달이 열려 있으면 최상위 모달 층(bodyButton과 같은 기준, R1·R7), 아니면 화면.
+const button = (wrapper: ReturnType<typeof mount>, label: string) => (topModalLayer() ? [...topModalLayer()!.querySelectorAll("button")].map((item) => new DOMWrapper(item)) : wrapper.findAll("button")).find((item) => item.text() === label)!;
 async function openAccount(wrapper: ReturnType<typeof mount>, name: string) {
   await wrapper.get(`button[aria-label="${name} 계정 관리"]`).trigger("click");
   await flushPromises();
-  return wrapper.get('[role="dialog"]');
+  return bodyGet('[role="dialog"]');
 }
 
 describe("사용자 목록: 실제 API 연결", () => {
   it("marks the screen as connected, shows server statuses, and keeps synthetic sections labelled", async () => {
     const { wrapper, api, router } = await openUsers();
-    expect(wrapper.text()).toContain("사용자 관리는 실제 서버(업무 DB·인증 서버)에 연결되어 있으며");
+    expect(wrapper.text()).toContain("기관의 시술자·관리자 계정을 등록하고 사용 상태를 관리합니다.");   // Task 5: 화면별 한 줄 설명
     expect(api.adminRequests().map(r => r.path)).toEqual(["/admin/users", "/admin/recent-logins"]);
     expect(api.adminRequests().every(r => r.authorization?.startsWith("Bearer "))).toBe(true);
     expect(wrapper.text()).toContain("미확인");
@@ -111,7 +113,7 @@ describe("사용자 등록", () => {
   it("validates on the client, shows the normalized id, and never sends organization or role grounds", async () => {
     const { wrapper, api } = await openUsers();
     await button(wrapper, "사용자 등록").trigger("click");
-    const dialog = wrapper.get('[role="dialog"]');
+    const dialog = bodyGet('[role="dialog"]');
     await dialog.findAll("input")[0].setValue("신규 직원");
     await dialog.findAll("input")[1].setValue("bad id");
     await dialog.get("form").trigger("submit");
@@ -129,7 +131,7 @@ describe("사용자 등록", () => {
   it("blocks duplicate submits while the request is pending and shows the temporary password only in the handoff dialog", async () => {
     const { wrapper, api, router } = await openUsers();
     await button(wrapper, "사용자 등록").trigger("click");
-    const dialog = wrapper.get('[role="dialog"]');
+    const dialog = bodyGet('[role="dialog"]');
     await dialog.findAll("input")[0].setValue("신규 직원");
     await dialog.findAll("input")[1].setValue("new.staff");
     api.state.hold = { method: "POST", pathPrefix: "/admin/users" };
@@ -141,14 +143,14 @@ describe("사용자 등록", () => {
     api.release();
     await flushPromises();
     expect(api.adminRequests().filter((request) => request.method === "POST")).toHaveLength(1);
-    const handoff = wrapper.get('[role="dialog"]');
+    const handoff = bodyGet('[role="dialog"]');
     expect(handoff.text()).toContain("임시 비밀번호 전달");
     expect(handoff.get('[data-testid="temporary-password"]').text()).toBe("Synth-Temp-0001");
     expect(rowFor(wrapper, "신규 직원").text()).toContain("임시 비밀번호");
     expect(rowFor(wrapper, "신규 직원").text()).not.toContain("Synth-Temp-0001");
     // 바깥 클릭으로는 닫히지 않고, 닫으면 화면·URL·브라우저 저장소 어디에도 남지 않음
-    await wrapper.get(".dialog-backdrop").trigger("click");
-    expect(wrapper.find('[data-testid="temporary-password"]').exists()).toBe(true);
+    await bodyGet(".dialog-backdrop").trigger("click");
+    expect(bodyFind('[data-testid="temporary-password"]')).not.toBeNull();
     await button(wrapper, "전달했습니다 · 닫기").trigger("click");
     await flushPromises();
     expect(document.body.innerHTML).not.toContain("Synth-Temp-0001");
@@ -160,7 +162,7 @@ describe("사용자 등록", () => {
   it("maps duplicate ids and server field errors to the form, and explains a lost response", async () => {
     const { wrapper, api } = await openUsers();
     await button(wrapper, "사용자 등록").trigger("click");
-    const dialog = wrapper.get('[role="dialog"]');
+    const dialog = bodyGet('[role="dialog"]');
     await dialog.findAll("input")[0].setValue("중복");
     await dialog.findAll("input")[1].setValue("Practitioner.Kim");
     await dialog.get("form").trigger("submit");
@@ -308,13 +310,13 @@ describe("계정 상태·역할·비밀번호", () => {
     await button(wrapper, "초기화 확정").trigger("click");
     await flushPromises();
     expect(dialog.text()).toContain("합성 PASSWORD_RESET_FAILED");
-    expect(wrapper.find('[data-testid="temporary-password"]').exists()).toBe(false);
+    expect(bodyFind('[data-testid="temporary-password"]')).toBeNull();
     await button(wrapper, "비밀번호 초기화").trigger("click");
     await button(wrapper, "초기화 확정").trigger("click");
     await flushPromises();
     expect(api.adminRequests().filter((request) => request.path.endsWith("/password-reset")).map((request) => request.body)).toEqual([{ version: 2 }, { version: 2 }]);
-    expect(wrapper.get('[role="dialog"]').text()).toContain("기존 로그인 세션은 끝났습니다");
-    expect(wrapper.get('[data-testid="temporary-password"]').text()).toBe("Synth-Temp-0001");
+    expect(bodyGet('[role="dialog"]').text()).toContain("기존 로그인 세션은 끝났습니다");
+    expect(bodyGet('[data-testid="temporary-password"]').text()).toBe("Synth-Temp-0001");
   });
 
   it("disables changes to the caller's own account", async () => {
@@ -333,7 +335,7 @@ describe("계정 상태·역할·비밀번호", () => {
     await openAccount(wrapper, "예약 직원");
     await button(wrapper, "생성 이어서 하기").trigger("click");
     await flushPromises();
-    expect(wrapper.get('[data-testid="temporary-password"]').text()).toBe("Synth-Temp-0001");
+    expect(bodyGet('[data-testid="temporary-password"]').text()).toBe("Synth-Temp-0001");
     await button(wrapper, "전달했습니다 · 닫기").trigger("click");
     expect(rowFor(wrapper, "pending.staff").text()).toContain("사용 중");
     await openAccount(wrapper, "예약 직원 둘");
@@ -354,7 +356,7 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
     const patchIndex = requests.findIndex((request) => request.method === "PATCH");
     return requests.slice(patchIndex + 1).map((request) => `${request.method} ${request.path}`);
   };
-  const dialogNotice = (wrapper: ReturnType<typeof mount>) => wrapper.get('[role="dialog"] .notice').text();
+  const dialogNotice = () => bodyGet('[role="dialog"] .notice').text();   // 대화상자는 Teleport되므로 화면 전체에서 찾음(R7)
 
   it("deactivation FAILED with a stale INACTIVE answer, but the re-read shows another admin reactivated", async () => {
     const { wrapper, api } = await openUsers();
@@ -367,7 +369,7 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
     expect(requestsAfterPatch(api)).toEqual(["GET /admin/users"]);
-    const notice = dialogNotice(wrapper);
+    const notice = dialogNotice();
     expect(notice).toContain("다른 변경이 반영되어 지금은 '사용 중' 상태입니다");
     expect(notice).toContain("업무 기능은 쓸 수 있습니다");
     expect(notice).toContain("차단 해제가 적용됐는지는 확인하지 못했습니다");
@@ -387,7 +389,7 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
     await button(wrapper, "다시 사용 확정").trigger("click");
     await flushPromises();
     expect(requestsAfterPatch(api)).toEqual(["GET /admin/users"]);
-    const notice = dialogNotice(wrapper);
+    const notice = dialogNotice();
     expect(notice).toContain("다른 변경이 반영되어 지금은 '사용 중지' 상태입니다");
     expect(notice).toContain("업무 기능 사용은 막혀 있습니다");
     expect(notice).toContain("차단이 적용됐는지는 확인하지 못했습니다");
@@ -405,15 +407,16 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
     expect(requestsAfterPatch(api)).toEqual(["GET /admin/users"]);
-    const notice = dialogNotice(wrapper);
+    const notice = dialogNotice();
     expect(notice).toContain("현재 업무 상태와 로그인 차단 반영 여부를 확인하지 못했습니다");
     expect(notice).not.toContain("업무 기능 사용은 이미 막혔습니다");
     expect(notice).not.toContain("업무 기능은 쓸 수 있습니다");
     // 과거 응답(INACTIVE)을 현재 상태로 표시하지 않고, 마지막으로 불러온 값임을 표시
     expect(rowFor(wrapper, "시술자 김").text()).toContain("상태 확인 필요");
     expect(rowFor(wrapper, "시술자 김").text()).not.toContain("사용 중지");
-    expect(wrapper.get('[role="dialog"]').text()).toContain("마지막으로 불러온 값 · 확인 필요");
-    // 다시 불러오기에 성공하면 표시가 풀림
+    expect(bodyGet('[role="dialog"]').text()).toContain("마지막으로 불러온 값 · 확인 필요");
+    // 다시 불러오기에 성공하면 표시가 풀림. ‘목록 새로 고침’은 화면에 있으므로 대화상자를 닫은 뒤 누릅니다(열린 동안 화면은 inert, R1).
+    await bodyGet('[role="dialog"]').trigger("keydown", { key: "Escape" }); await flushPromises();
     await button(wrapper, "목록 새로 고침").trigger("click");
     await flushPromises();
     expect(rowFor(wrapper, "시술자 김").text()).not.toContain("상태 확인 필요");
@@ -427,12 +430,12 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
     expect(requestsAfterPatch(api)).toEqual(["GET /admin/users"]);
-    expect(dialogNotice(wrapper)).toContain("업무 기능 사용은 이미 막혔습니다");
-    expect(dialogNotice(wrapper)).toContain("로그인 차단이 적용됐는지 확인하지 못했습니다");
+    expect(dialogNotice()).toContain("업무 기능 사용은 이미 막혔습니다");
+    expect(dialogNotice()).toContain("로그인 차단이 적용됐는지 확인하지 못했습니다");
     api.state.authSync = "APPLIED";
     await button(wrapper, "로그인 차단 다시 맞추기").trigger("click");
     await flushPromises();
-    expect(dialogNotice(wrapper)).toContain("로그인 차단 상태를 다시 맞췄습니다");
+    expect(dialogNotice()).toContain("로그인 차단 상태를 다시 맞췄습니다");
   });
 
   it("reports that another request already synced the auth block when the re-read shows no pending sync", async () => {
@@ -444,8 +447,8 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
     await button(wrapper, "계정 사용 중지").trigger("click");
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
-    expect(dialogNotice(wrapper)).toContain("다른 요청이 지금 상태에 맞춰 로그인 차단을 처리했습니다");
-    expect(dialogNotice(wrapper)).toContain("업무 기능 사용은 막혀 있습니다");
+    expect(dialogNotice()).toContain("다른 요청이 지금 상태에 맞춰 로그인 차단을 처리했습니다");
+    expect(dialogNotice()).toContain("업무 기능 사용은 막혀 있습니다");
   });
 });
 
@@ -454,10 +457,10 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
 // PATCH 응답과 후속 GET은 따로 제어하고(보류·응답 지정), 판정은 요청 순서로 합니다.
 describe("안내 대상 연결·대상 누락·조회 복구", () => {
   const pageNotices = (wrapper: ReturnType<typeof mount>) => wrapper.findAll(".notice").filter((notice) => !notice.element.closest('[role="dialog"]')).map((notice) => notice.text());
-  const closeWithEscape = async (wrapper: ReturnType<typeof mount>) => {
-    await wrapper.get('[role="dialog"]').trigger("keydown", { key: "Escape" });
+  const closeWithEscape = async () => {
+    await bodyGet('[role="dialog"]').trigger("keydown", { key: "Escape" });
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
   };
   const adminCalls = (api: ReturnType<typeof installFakeAdminApi>) => api.adminRequests().filter(r => r.path.startsWith("/admin/users")).map((request) => `${request.method} ${request.path}`);
 
@@ -471,12 +474,12 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     await flushPromises();
     // FAILED 응답은 왔고, 이어진 목록 GET이 보류 중
     expect(adminCalls(api).slice(-2)).toEqual(["PATCH /admin/users/00000000-0000-4000-8000-000000000011", "GET /admin/users"]);
-    await closeWithEscape(wrapper);
+    await closeWithEscape();
     await openAccount(wrapper, "시술자 이");
     api.state.hold = null;
     api.release();
     await flushPromises();
-    const dialog = wrapper.get('[role="dialog"]');
+    const dialog = bodyGet('[role="dialog"]');
     expect(dialog.text()).toContain("시술자 이 계정 관리");
     expect(dialog.find(".notice").exists()).toBe(false);
     expect(dialog.text()).not.toContain("업무 기능 사용은 이미 막혔습니다");
@@ -493,12 +496,12 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     await button(wrapper, "계정 사용 중지").trigger("click");
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
-    await closeWithEscape(wrapper);
+    await closeWithEscape();
     await openAccount(wrapper, "시술자 이");
     api.state.hold = null;
     api.release();
     await flushPromises();
-    expect(wrapper.get('[role="dialog"]').find(".notice").exists()).toBe(false);
+    expect(bodyGet('[role="dialog"]').find(".notice").exists()).toBe(false);
     expect(pageNotices(wrapper).join("\n")).toContain("시술자 김(practitioner.kim) 계정: 다른 변경이 먼저 반영되었습니다");
   });
 
@@ -510,7 +513,7 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     await button(wrapper, "계정 사용 중지").trigger("click");
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
-    await closeWithEscape(wrapper);
+    await closeWithEscape();
     await wrapper.findAll("nav.local-tabs a").find((link) => link.text() === "상담 기록")!.trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/admin/records/consultations");
@@ -550,13 +553,13 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     await button(wrapper, "계정 사용 중지").trigger("click");
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
-    await closeWithEscape(wrapper);
+    await closeWithEscape();
     await openAccount(wrapper, "시술자 이");
     api.state.hold = null;
     api.release();
     await flushPromises();
-    expect(wrapper.get('[role="dialog"]').text()).toContain("시술자 이 계정 관리");
-    expect(wrapper.get('[role="dialog"]').find(".notice").exists()).toBe(false);
+    expect(bodyGet('[role="dialog"]').text()).toContain("시술자 이 계정 관리");
+    expect(bodyGet('[role="dialog"]').find(".notice").exists()).toBe(false);
     expect(pageNotices(wrapper).join("\n")).toContain("시술자 김(practitioner.kim) 계정을 목록에서 확인하지 못했습니다");
   });
 
@@ -578,7 +581,7 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     await flushPromises();
     expect(pageNotices(wrapper).join("\n")).toContain("목록을 새로 고치지 못했습니다");
     expect(rowFor(wrapper, "시술자 김").text()).toContain("상태 확인 필요");
-    await closeWithEscape(wrapper);
+    await closeWithEscape();
     await button(wrapper, "목록 새로 고침").trigger("click");
     await flushPromises();
     const page = pageNotices(wrapper).join("\n");

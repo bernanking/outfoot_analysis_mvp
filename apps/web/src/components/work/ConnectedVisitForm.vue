@@ -134,7 +134,7 @@ function fieldError(id: string): string | undefined { return props.errors[`field
       </details>
     </section>
     <UiNotice v-if="draft.confirmedTypes.includes('PAIN_INSOLE')" title="PV09 · 발도장 상태 / PV10 · 분석 결과·보완"><RouterLink v-if="mediaPath" class="text-link" :to="mediaPath">사진·발도장 관리에서 좌우 파일과 촬영 불가 사유 확인</RouterLink><p>분석 원본·보완은 이후 단계 연결 예정입니다. 파일 등록으로 자동 측정값이나 분석 결과를 만들지 않습니다.</p></UiNotice>
-    <p class="field-help">입력 항목·선택지·주의 후보는 구현 제안입니다. 의료 진단이나 정상 판정이 아닙니다. 일반 케어 확정과 분석 기준은 O04·O05 결정 전입니다.</p>
+    <p class="field-help">입력 항목·선택지·주의 후보는 구현 제안입니다. 의료 진단이나 정상 판정이 아닙니다. 일반 케어 확정과 분석 기준은 아직 정해지지 않았습니다.</p>
   </fieldset>
 </template>
 

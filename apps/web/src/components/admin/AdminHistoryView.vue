@@ -20,7 +20,7 @@ const labels={VISIT:'방문 확인 개정',SUBMISSION:'환자 원답 · 제출 �
         <p>확정 개정 {{ item.record.revision }} · 확정자 {{ item.record.identity.finalizerName }} · {{ item.record.content.decision }}</p>
         <p>{{ item.record.basis.dataOrigin }} / {{ item.record.basis.analysisOrigin }} · 확정 당시 내용입니다. 현재 입력의 최신성을 뜻하지 않습니다.</p>
         <p>이전 개정 {{ item.record.previousRevisionId??'없음' }} · 개정 사유 {{ item.record.content.revisionReason||'없음' }}</p>
-        <details><summary>직원 내부 결론</summary><p class="preserve-lines">{{ item.record.content.internalConclusion }}</p></details>
+        <details><summary>내부 결론 · 고객 안내에 나오지 않음</summary><p class="preserve-lines">{{ item.record.content.internalConclusion }}</p></details>
         <h4>확정 고객 안내</h4><p class="preserve-lines">{{ item.record.content.customer.summary }}</p><p class="preserve-lines">{{ item.record.content.customer.direction }}</p><p class="preserve-lines">{{ item.record.content.customer.precautions }}</p>
         <p>추후 확인 {{ item.record.content.customer.followUpDate??item.record.content.customer.followUpReason }}</p>
       </template>

@@ -160,7 +160,7 @@ const closedStates: Record<string, { title: string; body: string; tone: "info" |
           <h2>발톱 사진 · 선택</h2>
           <p>전체 발과 불편한 발톱 사진을 올리면 상담 준비에 도움이 됩니다. 올리지 않아도 제출할 수 있습니다.</p>
           <div class="action-row"><button class="secondary-button" type="button" disabled>사진 선택</button><span class="pending-note">사진 올리기 기능 연결 예정</span></div>
-          <p class="muted">JPG·PNG·WEBP, 파일당 10MiB, 최대 4장은 운영 확정 전 제안값입니다.</p>
+          <p class="muted">JPG·PNG·WEBP, 파일당 10MiB 이하로 최대 4장까지 올릴 수 있습니다.</p>
         </section>
 
         <section v-else-if="current.group === 'review'" class="form-stack">

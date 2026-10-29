@@ -38,6 +38,8 @@ npm run container:check-config
 npm run container:finish
 ```
 
+**빌드 입력 · 2026-10-26(UI 재설계 Task 5 후속, 재검토 P3)** — 공개 설정 `OUTFOOT_SYNTHETIC_ENVIRONMENT`(검수 환경 띠 표시용 불리언, 비밀값 아님) 하나를 추가했다. `deploy/docker/Dockerfile` build 단계가 `npm ci` 뒤 `ARG`(기본 `false`)로 받아 `npm run web:build-node`에 넘기고, `apps/web/vite.node.config.ts`가 값이 정확히 `true`일 때만 화면 맨 위 띠를 켠다. 값은 이미지를 만들 때 정해지며 컨테이너 실행 환경변수로는 바뀌지 않는다. `npm run container:build`(로컬 합성 검수 이미지)는 api·worker 두 target에 같은 명시 `true`를 넘겨 build 단계를 공유하고, 인자 없이 만든 이미지(운영 기본)는 `false`다. 최종 api/worker 단계에는 선언하지 않는다. 이번 변경은 코드·정적 검사(`tools/container-local/build-input.test.ts`)까지다. 보존 중인 M06 이미지·컨테이너·볼륨은 이 변경 전에 만든 그대로이며 다시 만들지 않았다. 실제 이미지와 브라우저에서 띠가 보이는지(true)·안 보이는지(false)는 UI 재설계 계획 Task 23 전 환경 준비에서 확인한다.
+
 기존 이미지에서 앱 코드만 새로 빌드했다면 `container:recreate-apps`로 소유가 확인된 API/Worker만 교체한다. 일반 앱 시작에는 migration/seed/계정·bucket 생성이 없다. `prepare`만 새 대상에 기존 역할/업무 migration의 이력·checksum을 확인해 적용하고 제한 연결 계정·bucket/CORS·설정을 준비한다. 기존 M02A/M04A 도구를 임의 대상으로 우회 호출하지 않는다.
 
 재개는 `container:up` 후 `container:start`로 한다. `start`와 `recreate-apps`는 소유/클러스터 확인 후 DB 연결 및 제한 S3 계정의 두 공간 읽기 준비를 최대60초 확인한다. 이 로컬 준비 단계는 객체를 쓰지 않으며 production에 포함되지 않는다. 마지막 재개 검사에서 S3 준비 전에 API가 시작해 exit1로 안전하게 거부한 사실을 발견하여 이 대기를 추가했다. 이후 같은 대상의 재개→실제12개 검사→API healthy→`finish` exit0을 다시 확인했다. API 자체의 시작 실패나 쓰기 재시도 규칙은 완화하지 않았다.

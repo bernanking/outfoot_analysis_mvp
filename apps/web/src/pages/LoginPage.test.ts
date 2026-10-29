@@ -54,13 +54,16 @@ describe("staff login page (real authentication)", () => {
     expect(wrapper.text()).not.toContain("실제 서버에 연결되어 있습니다");
     expect(network).not.toHaveBeenCalled();
   });
-  it("states which screens are connected after login without calling every screen real or every screen synthetic (T05·T06)", async () => {
-    const { wrapper } = await openLogin();
-    const note = wrapper.get(".auth-footnote").text();
-    expect(note).toContain("분석 작업·최종결과·고객 안내 인쇄와 사용자·기록 관리(관리자)는 실제 서버에 연결");
-    expect(note).toContain("분석과 일반 결론 확정은 승인된 합성 자료와 mock으로 검증");
-    expect(note).toContain("별도 예시 경로의 상담과 관리 기록은 합성 시안");
-    expect(note).not.toContain("업무 기능은 연결 전");
+  // Task 5: 연결 현황 장문은 없애고, 검수 환경 안내는 화면 맨 위 띠 하나로 대신합니다(설계 9절).
+  it("does not list connected screens and shows the review banner only when the public setting is true", async () => {
+    vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "true");
+    const on = await openLogin();
+    expect(on.wrapper.find(".auth-footnote").exists()).toBe(false);
+    expect(on.wrapper.get(".environment-banner").text()).toBe("합성 데이터 검수 환경 · 실제 환자 정보를 입력하지 마세요");
+    on.wrapper.unmount();
+    vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "false");
+    const off = await openLogin();
+    expect(off.wrapper.find(".environment-banner").exists()).toBe(false);
   });
 
   it("has no preview state tools and asks for both fields before calling Auth", async () => {

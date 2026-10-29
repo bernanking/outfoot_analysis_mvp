@@ -98,6 +98,6 @@ export function mockAiDraft(input: Omit<AiInputSnapshot, "organizationId">): AiD
   return { schemaVersion: "ai-draft-v1", caseSummary: "합성 자료의 상담 검토 초안입니다. 원답과 방문 확인값을 검토하세요.",
     footFindings: { left: [], right: [], comparison: [] }, evidence: [{ statement: "합성 원답이 제공되었습니다.", sourceRefs: [source.id], side: "UNSPECIFIED", kind: "SOURCE_SUMMARY" }],
     missingInformation: ["발도장 수치와 승인된 전문 판단기준을 생성하지 않았습니다."], followUpQuestions: ["원답과 방문 확인값의 차이를 확인해 주세요."], safetyConsiderations: [],
-    careDirectionDraft: [], patientFriendlyDraft: "상담 내용을 직원이 검토 중입니다. 이 합성 문구는 고객에게 공개하지 않습니다.",
+    careDirectionDraft: [], patientFriendlyDraft: "상담 내용을 시술자가 검토 중입니다. 이 합성 문구는 고객에게 공개하지 않습니다.",
     limitations: ["합성 mock이며 실제 AI 분석이나 임상 판단이 아닙니다.", "모든 내용은 시술자의 검토가 필요합니다."] };
 }

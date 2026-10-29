@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from "pinia";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, DOMWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import PrimeVue from "primevue/config";
 import { createMemoryHistory, RouterView } from "vue-router";
@@ -9,6 +9,7 @@ import { getPatient } from "../../services/patients";
 import { usePatientListStore } from "../../stores/patientList";
 import { installFakePatientApi, seedFakePatients } from "../../test/patientApi";
 import { signInForTest, syntheticMe } from "../../test/session";
+import { appRoot, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
 
 // 환자 관리 화면(T05)의 실제 API 연결 동작. 서버는 가짜 환자 API(합성 데이터, 네트워크 흉내)이며
 // 실제 서버 규칙(기관 경계·암호화·중복 잠금·버전)은 api-core 테스트와 로컬 통합 검사(npm run patients:check-local)에서 따로 확인합니다.
@@ -33,13 +34,14 @@ async function openApp(path: string, options: Parameters<typeof installFakePatie
   stops.push(installSessionRedirect(router));
   await router.push(path);
   await router.isReady();
-  const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: document.body, global: { plugins: [pinia, router, PrimeVue] } });
+  const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } });
   mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router, api, pinia, session: useSessionStore(pinia) };
 }
 type Wrapper = ReturnType<typeof mount>;
-const button = (wrapper: Wrapper, label: string) => wrapper.findAll("button").find((item) => item.text() === label)!;
+// 지금 조작할 수 있는 층의 버튼: 모달이 열려 있으면 최상위 모달 층(bodyButton과 같은 기준, R1·R7), 아니면 화면.
+const button = (wrapper: Wrapper, label: string) => (topModalLayer() ? [...topModalLayer()!.querySelectorAll("button")].map((item) => new DOMWrapper(item)) : wrapper.findAll("button")).find((item) => item.text() === label)!;
 const rows = (wrapper: Wrapper) => wrapper.findAll("tbody tr");
 async function search(wrapper: Wrapper, text: string) {
   await wrapper.get("#patient-search").setValue(text);
@@ -61,7 +63,7 @@ describe("환자 목록: 실제 API 연결", () => {
   it("lists the organization's patients from the server with masked phones only and labels the screen as connected", async () => {
     const { wrapper, api } = await openApp("/patients");
     expect(wrapper.text()).toContain("환자 관리는 실제 서버에 연결되어 있습니다");
-    expect(wrapper.text()).toContain("실제 서버 연결 화면");
+    expect(wrapper.find(".preview-badge").exists()).toBe(false);   // Task 5: 실제 연결 화면에는 개발용 배지 없음
     expect(api.patientRequests()).toEqual([expect.objectContaining({ method: "POST", path: "/patients/search", body: { query: "" }, authorization: expect.stringMatching(/^Bearer /) })]);
     expect(rows(wrapper)).toHaveLength(3);
     const first = rows(wrapper)[0].text();
@@ -226,7 +228,7 @@ describe("신규 환자 등록", () => {
     await fillRegister(wrapper, { name: "합성 작성 중" });
     await wrapper.get(".action-bar a").trigger("click");
     await flushPromises();
-    expect(wrapper.get('[role="dialog"]').text()).toContain("저장하지 않은 입력이 있습니다");
+    expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 입력이 있습니다");
     await button(wrapper, "계속 작성").trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/patients/new");
@@ -314,7 +316,7 @@ describe("환자 상세·수정·회차", () => {
     const target = api.find("00000000-0000-4000-8000-0000000000a1")!;
     Object.assign(target, { name: "합성 환자 가(다른 직원)", version: 2, updatedAt: "2026-10-05T03:00:00.000Z" });
     await submitForm(wrapper);
-    expect(wrapper.text()).toContain("다른 직원이 먼저 수정했습니다");
+    expect(wrapper.text()).toContain("다른 사용자가 먼저 수정했습니다");
     expect(wrapper.text()).toContain("현재 저장값");
     expect(wrapper.text()).toContain("합성 환자 가(다른 직원)");
     expect((wrapper.get("#edit-sex").element as HTMLSelectElement).value).toBe("UNDISCLOSED");
@@ -361,7 +363,7 @@ describe("환자 상세·수정·회차", () => {
     await router.push("/patients").catch(() => undefined);
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1");
-    expect(wrapper.get('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");
+    expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");
     await button(wrapper, "저장하지 않고 이동").trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/patients");
@@ -380,13 +382,13 @@ describe("검토 보완 재현(2026-10-05)", () => {
     await wrapper.get('a.nav-link[href="/consultations"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/patients/new");
-    const dialog = wrapper.get('[role="dialog"]').text();
+    const dialog = bodyGet('[role="dialog"]').text();
     expect(dialog).toContain("저장 요청을 처리하는 중입니다");
     expect(dialog).toContain("요청은 취소되지 않");
     api.release();
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/patients/new");
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
     expect(wrapper.text()).toContain("등록 결과를 확인하지 못했습니다");
     expect((wrapper.get("#register-name").element as HTMLInputElement).value).toBe("합성 지연 등록");
   });
@@ -402,7 +404,7 @@ describe("검토 보완 재현(2026-10-05)", () => {
     await wrapper.get('a.nav-link[href="/patients"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1");
-    expect(wrapper.get('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
+    expect(bodyGet('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
     api.release();
     await flushPromises();
     expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다");
@@ -433,7 +435,7 @@ describe("검토 보완 재현(2026-10-05)", () => {
     await wrapper.get("#edit-name").setValue("합성 내 수정");
     Object.assign(api.find("00000000-0000-4000-8000-0000000000a1")!, { name: "합성 다른 직원 수정", version: 2 });
     await submitForm(wrapper);
-    expect(wrapper.text()).toContain("다른 직원이 먼저 수정했습니다");
+    expect(wrapper.text()).toContain("다른 사용자가 먼저 수정했습니다");
     await button(wrapper, "수정 취소").trigger("click");
     expect(wrapper.get("h1").text()).toBe("합성 다른 직원 수정");
   });
@@ -483,7 +485,7 @@ describe("검토 보완 추가 확인(2026-10-05)", () => {
     await submitForm(wrapper);
     await wrapper.get('a.nav-link[href="/consultations"]').trigger("click");
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(true);
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
     api.release();
     await flushPromises();
     expect(router.currentRoute.value.path).toMatch(/^\/patients\/00000000-0000-4000-8000-00000000f001$/);
@@ -500,7 +502,7 @@ describe("검토 보완 추가 확인(2026-10-05)", () => {
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/patients/new");
     expect(session.status).toBe("authenticated");
-    expect(wrapper.get('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
+    expect(bodyGet('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
     await button(wrapper, "기다리기").trigger("click");
     // 처리 중에 다른 업무 요청이 현재 토큰으로 ACCOUNT_DISABLED를 받으면(관리자가 사용 중지) 세션이 끝나고 강제 이동은 막지 않음
     api.failNext("GET", "/patients/00000000-0000-4000-8000-0000000000a1", { status: 403, code: "ACCOUNT_DISABLED" });
@@ -567,7 +569,7 @@ describe("재검토 보완(2026-10-05): 이동 확정 뒤 늦은 등록 결과",
     expect(app.api.isHeld("POST", "/patients")).toBe(true);
     await app.wrapper.get('a.nav-link[href="/admin/users"]').trigger("click");
     await flushPromises();
-    expect(app.wrapper.get('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
+    expect(bodyGet('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
     app.api.holdNext("GET", "/me");
     await button(app.wrapper, "결과를 보지 않고 이동").trigger("click");
     await flushPromises();

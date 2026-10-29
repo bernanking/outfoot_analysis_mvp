@@ -8,6 +8,7 @@ import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
 import { installFakeAdminApi } from "../test/adminApi";
 import { signInForTest } from "../test/session";
+import { appRoot, bodyButton, bodyFind, bodyGet } from "../test/dom";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -21,7 +22,7 @@ async function open(component: Parameters<typeof mount>[0], path: string, role: 
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount(component, { attachTo: document.body, global: { plugins: [pinia, router] } });
+  const wrapper = mount(component, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
   mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router };
@@ -41,19 +42,19 @@ describe("T04A preview review fixes", () => {
     const { wrapper, router } = await open(AdminPage, "/admin/users", "ADMIN");
     await wrapper.get('input[type="search"]').setValue("시술자 김");
     await wrapper.get("button.text-button").trigger("click");
-    expect(wrapper.get('[role="dialog"]').text()).toContain("시술자 김 계정 관리");
+    expect(bodyGet('[role="dialog"]').text()).toContain("시술자 김 계정 관리");
     await router.push("/preview/admin/records/consultations");
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
     expect((wrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe("");
     await wrapper.findAll("tbody tr").find((row) => row.text().includes("합성 환자 가 · 1회"))!.get("button.text-button").trigger("click");
-    const confirm = wrapper.get('[role="dialog"]');
+    const confirm = bodyGet('[role="dialog"]');
     expect(confirm.text()).toContain("상담 삭제 확인");
     expect(confirm.text()).toContain("합성 환자 가");
     expect(confirm.text()).toContain("1회 · 2026-09-23");
     await router.push("/admin/users");
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
   });
 
   it("applies administrator user filters and preview record filters", async () => {
@@ -72,11 +73,16 @@ describe("T04A preview review fixes", () => {
     expect(deletedRow.text()).toContain("합성 중복 접수 정리 예시");
     expect(deletedRow.find("button").text()).toBe("삭제 정보 보기");
     await deletedRow.get("button").trigger("click");
-    const info = wrapper.get('[role="dialog"]');
+    const info = bodyGet('[role="dialog"]');
     expect(info.text()).toContain("상담 삭제 정보");
     expect(info.text()).toContain("관리자 박");
     expect(info.text()).toContain("2026-09-24 11:00");
     expect(info.text()).not.toContain("상담 삭제 확인");
+    // 재검토 P3: 모달이 열린 동안 배경은 inert라 사용자가 조작할 수 없습니다. 먼저 닫고 배경이 다시 열린 뒤 필터를 바꿉니다.
+    await bodyButton("닫기").trigger("click");
+    await flushPromises();
+    expect(bodyFind('[role="dialog"]')).toBeNull();
+    expect(appRoot().hasAttribute("inert")).toBe(false);
     await wrapper.get("select").setValue("ACTIVE");
     expect(wrapper.findAll("tbody tr")).toHaveLength(8);
     expect(wrapper.text()).not.toContain("합성 중복 접수 정리 예시");
@@ -161,7 +167,7 @@ describe("T04B registration, intake, and admin flows", () => {
     trigger.element.focus();
     await trigger.trigger("click");
     await flushPromises();
-    const dialog = wrapper.get('[role="dialog"]');
+    const dialog = bodyGet('[role="dialog"]');
     expect(dialog.attributes("aria-modal")).toBe("true");
     expect(document.activeElement?.textContent).toBe("시술자 이 계정 관리");
     expect(dialog.text()).toContain("practitioner.lee");
@@ -169,7 +175,7 @@ describe("T04B registration, intake, and admin flows", () => {
     expect(dialog.text()).toContain("비밀번호 초기화");
     await dialog.trigger("keydown", { key: "Escape" });
     await flushPromises();
-    expect(wrapper.find('[role="dialog"]').exists()).toBe(false);
+    expect(bodyFind('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(trigger.element);
   });
 });

@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import {isNodeWeb} from "../services/config";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 
+import UiEnvironmentBanner from "../components/ui/UiEnvironmentBanner.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import { useSessionStore } from "../stores/session";
 import { installStickyFocusGuard } from "../app/stickyFocus";
+import { stepFromRouteName } from "../app/workSteps";
 import { consultationFor } from "../data/preview";
 
-const nodeWeb=isNodeWeb();
 const route = useRoute();
 const router = useRouter();
 const menuOpen = ref(false);
@@ -26,6 +26,7 @@ async function logout(): Promise<void> {
   loggingOut.value = false;
 }
 const navSection = computed(() => route.meta.nav);
+const workspaceRoute = computed(() => route.matched.some(record => stepFromRouteName(String(record.name)) !== null) && !consultationFor(route.params.consultationId));
 const connectedScreen = computed(() => route.meta.connected === true || route.meta.connectedWork === true && !consultationFor(route.params.consultationId));
 // 768~1279px에서는 본문 공간을 위해 좌측 메뉴를 축소 상태로 시작합니다. 1280px 이상에는 영향이 없습니다.
 const compactMenu = ref(true);
@@ -83,9 +84,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="staff-layout" :class="{ 'staff-layout--compact': compactMenu }">
+  <div class="staff-layout" :class="{ 'staff-layout--compact': compactMenu, 'staff-layout--rail': workspaceRoute }">
+    <UiEnvironmentBanner />
     <div v-if="menuOpen" class="mobile-scrim" @click="closeMenu()" />
-    <aside id="staff-menu" class="sidebar" :class="{ 'sidebar--open': menuOpen }" aria-label="직원용 메뉴">
+    <aside id="staff-menu" class="sidebar" :class="{ 'sidebar--open': menuOpen }" aria-label="주 메뉴">
       <div class="sidebar-header">
         <RouterLink class="brand brand--sidebar" to="/consultations" @click="onSidebarNavigation">
           <span class="brand-mark" aria-hidden="true">O</span><span>OUTFOOT</span>
@@ -94,27 +96,23 @@ onUnmounted(() => {
       </div>
       <p class="sidebar-caption">족부 상담 기록</p>
       <nav ref="sideNav" class="side-nav" aria-label="주요 메뉴">
-        <button class="sidebar-compact-toggle" type="button" :aria-expanded="!compactMenu" @click="compactMenu = !compactMenu">{{ compactMenu ? '메뉴 펼치기' : '메뉴 축소' }}</button>
+        <button v-if="!workspaceRoute" class="sidebar-compact-toggle" type="button" :aria-expanded="!compactMenu" @click="compactMenu = !compactMenu">{{ compactMenu ? '메뉴 펼치기' : '메뉴 축소' }}</button>
         <p class="nav-heading">상담 관리</p>
-        <RouterLink to="/consultations" class="nav-link" :class="{ 'nav-link--active': navSection === 'consultations' }" title="상담 목록" @click="onSidebarNavigation">상담 목록</RouterLink>
-        <RouterLink to="/consultations/new" class="nav-link" :class="{ 'nav-link--active': navSection === 'consultation-new' }" title="신규 상담 접수" @click="onSidebarNavigation">신규 상담 접수</RouterLink>
+        <RouterLink to="/consultations" class="nav-link" :class="{ 'nav-link--active': navSection === 'consultations' }" title="상담 목록" aria-label="상담 목록" @click="onSidebarNavigation"><span class="nav-icon" aria-hidden="true">상</span><span class="nav-text">상담 목록</span></RouterLink>
+        <RouterLink to="/consultations/new" class="nav-link" :class="{ 'nav-link--active': navSection === 'consultation-new' }" title="신규 상담 접수" aria-label="신규 상담 접수" @click="onSidebarNavigation"><span class="nav-icon" aria-hidden="true">신</span><span class="nav-text">신규 상담 접수</span></RouterLink>
         <p class="nav-heading">환자 관리</p>
-        <RouterLink to="/patients" class="nav-link" :class="{ 'nav-link--active': navSection === 'patients' }" @click="onSidebarNavigation">환자 목록</RouterLink>
-        <RouterLink to="/patients/new" class="nav-link" :class="{ 'nav-link--active': navSection === 'patient-new' }" @click="onSidebarNavigation">신규 환자 등록</RouterLink>
+        <RouterLink to="/patients" class="nav-link" :class="{ 'nav-link--active': navSection === 'patients' }" aria-label="환자 목록" @click="onSidebarNavigation"><span class="nav-icon" aria-hidden="true">환</span><span class="nav-text">환자 목록</span></RouterLink>
+        <RouterLink to="/patients/new" class="nav-link" :class="{ 'nav-link--active': navSection === 'patient-new' }" aria-label="신규 환자 등록" @click="onSidebarNavigation"><span class="nav-icon" aria-hidden="true">신</span><span class="nav-text">신규 환자 등록</span></RouterLink>
         <template v-if="isAdmin">
           <p class="nav-heading">운영 관리</p>
-          <RouterLink to="/admin/users" class="nav-link" :class="{ 'nav-link--active': navSection === 'admin-users' }" @click="onSidebarNavigation">사용자 관리</RouterLink>
+          <RouterLink to="/admin/users" class="nav-link" :class="{ 'nav-link--active': navSection === 'admin-users' }" aria-label="사용자 관리" @click="onSidebarNavigation"><span class="nav-icon" aria-hidden="true">사</span><span class="nav-text">사용자 관리</span></RouterLink>
           <p class="nav-subheading">기록 관리</p>
-          <RouterLink to="/admin/records/consultations" class="nav-link nav-link--child" :class="{ 'nav-link--active': navSection === 'admin-consultation-records' }" @click="onSidebarNavigation">상담 기록</RouterLink>
-          <RouterLink to="/admin/records/audit" class="nav-link nav-link--child" :class="{ 'nav-link--active': navSection === 'admin-audit-records' }" @click="onSidebarNavigation">감사 기록</RouterLink>
+          <RouterLink to="/admin/records/consultations" class="nav-link nav-link--child" :class="{ 'nav-link--active': navSection === 'admin-consultation-records' }" aria-label="상담 기록" @click="onSidebarNavigation"><span class="nav-icon" aria-hidden="true">상</span><span class="nav-text">상담 기록</span></RouterLink>
+          <RouterLink to="/admin/records/audit" class="nav-link nav-link--child" :class="{ 'nav-link--active': navSection === 'admin-audit-records' }" aria-label="감사 기록" @click="onSidebarNavigation"><span class="nav-icon" aria-hidden="true">감</span><span class="nav-text">감사 기록</span></RouterLink>
         </template>
       </nav>
       <div class="sidebar-foot">
         <button class="sidebar-logout" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
-        <p>로그인: 실제 인증 연결</p>
-        <p v-if="nodeWeb">전환 검증: 직원 로그인·현재 권한·관리자 계정관리·감사 조회 연결. 파일·분석 실행은 후속 연결 대상입니다.</p>
-        <p v-else>실제 연결: 환자·상담·질문지·방문·사진·분석 작업·최종결과·인쇄{{ isAdmin ? ' · 사용자·기록 관리' : '' }}</p>
-        <p>합성 시안: 예시 상담 작업(사진·분석·결과 포함){{ isAdmin ? '·기록 예시' : '' }} 화면</p>
       </div>
     </aside>
 
@@ -124,17 +122,10 @@ onUnmounted(() => {
         <button ref="menuToggle" class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="staff-menu" aria-label="메뉴 열기" @click="openMenu()">☰</button>
         <div class="topbar-organization">
           <span class="organization-name">{{ session.me?.organization.name }}</span><span class="organization-short">OUTFOOT</span>
-          <template v-if="connectedScreen">
-            <UiStatusBadge class="desktop-preview-badge" :label="nodeWeb ? 'Node 전환 검증' : '실제 서버 연결 화면'" tone="success" />
-            <UiStatusBadge class="mobile-preview-badge" label="실제" tone="success" />
-          </template>
-          <template v-else>
-            <UiStatusBadge class="desktop-preview-badge" label="업무 화면 시안 · 합성 데이터" tone="info" />
-            <UiStatusBadge class="mobile-preview-badge" label="시안" tone="info" />
-          </template>
+          <UiStatusBadge v-if="!connectedScreen" class="preview-badge" label="시안" tone="info" />
         </div>
         <div class="topbar-user">
-          <span class="current-user" title="로그인한 계정(업무 DB 기준 역할)">{{ session.displayName }} · {{ session.roleLabel }}</span>
+          <span class="current-user" title="로그인한 계정">{{ session.displayName }} · {{ session.roleLabel }}</span>
           <button class="logout-link" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
         </div>
       </header>
