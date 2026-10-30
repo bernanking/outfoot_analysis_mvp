@@ -10,6 +10,9 @@ import { formatDateTime } from "../patients/patientFormat";
 import UiNotice from "../ui/UiNotice.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import AiAnalysisStatus from "./AiAnalysisStatus.vue";
+import UiEmptyState from "../ui/UiEmptyState.vue";
+import AnalysisJobHistory from "./AnalysisJobHistory.vue";
+import { jobStateLabel, analysisErrorText } from "./analysisPresentation";
 
 const props = defineProps<{ consultationId: string }>();
 const session = useSessionStore(), requests = useAiRequestsStore();
@@ -21,8 +24,7 @@ const pending = computed(() => requests.pending[props.consultationId]);
 const active = computed(() => data.value?.jobs.some(job => job.status === "QUEUED" || job.status === "RUNNING"));
 const canRequest = computed(() => fresh.value && data.value?.canRequest && !active.value && !pending.value && !busy.value);
 const canNewRequest = computed(() => canRequest.value && !["FAILED", "OUTCOME_UNKNOWN"].includes(data.value?.jobs[0]?.status ?? ""));
-const labels = { QUEUED: "실행 대기", RUNNING: "실행 중", SUCCEEDED: "분석 처리 완료", FAILED: "분석 실패", OUTCOME_UNKNOWN: "실행 결과 확인 필요", NOT_CONFIGURED: "분석 공급자 미구성" } as const;
-const errors = { SAFETY_REFUSAL: "공급자가 안전상 이유로 거부했습니다.", INPUT_INCOMPLETE: "입력이 부족합니다. 원답과 방문 기록을 확인해 주세요.", PROVIDER_FAILED: "공급자가 실패를 반환했습니다.", PROVIDER_OUTPUT_INVALID: "공급자 출력 검증에 실패했습니다.", PROVIDER_NOT_CONFIGURED: "실제 분석 공급자가 연결되지 않았습니다.", OUTCOME_UNKNOWN: "실행 결과를 확인할 수 없어 자동 재호출을 중단했습니다.", ACCESS_REVOKED: "실행 직전 권한 또는 상담 상태가 바뀌었습니다.", MAX_ATTEMPTS: "허용된 실행 시도 횟수를 모두 사용했습니다.", CONFIG_BLOCKED: "현재 서버 설정에서 이 작업을 실행할 수 없습니다.", PRE_DISPATCH_TRANSIENT: "전송 전 일시 오류로 재실행을 기다립니다." } as const;
+const unconfigured = computed(() => fresh.value && data.value?.mockEligible === false);
 let generation = 0, disposed = false, timer: ReturnType<typeof setTimeout> | undefined;
 function stopTimer() { if (timer) clearTimeout(timer); timer = undefined; }
 function valid(gen: number, id: string) { return !disposed && generation === gen && props.consultationId === id && session.status === "authenticated"; }
@@ -84,31 +86,33 @@ onUnmounted(() => { disposed = true; generation++; stopTimer(); });
 
 <template>
   <section class="surface-card form-stack ai-jobs" aria-label="AI 상담 검토 초안">
-    <h2>AI 상담 검토 초안</h2>
+    <h2>AI 검토 초안</h2>
     <p class="field-help">서버에 저장된 상담·방문 기록·파일을 기준으로 요청합니다. 방문 확인 완료는 분석 허가나 임상 승인을 뜻하지 않습니다.</p>
     <UiNotice v-if="error" live tone="warning" title="최신 상태 확인 실패">{{ error }} 마지막 조회 기록은 바뀌었을 수 있습니다. 새 작업을 요청하기 전에 다시 확인해 주세요.</UiNotice>
     <UiNotice v-if="pending" live tone="warning" title="요청 접수 여부 확인 필요">새 작업을 만들기 전에 이력을 새로고침하거나 같은 요청으로 접수 여부를 확인해 주세요. 화면을 다시 열어도 이 로그인 동안 요청 키를 유지합니다.</UiNotice>
     <UiNotice v-if="data?.mockEligible" tone="warning" title="합성 검증 승인 상담">이 상담 개정은 서버에서 합성 검증용으로 승인되었습니다. 요청 시 mock을 사용하며 실제 AI 분석을 호출하지 않습니다.</UiNotice>
-    <UiNotice v-else-if="data" title="분석 공급자 미구성">실제 분석 공급자가 없습니다. 요청 결과는 미구성으로 기록됩니다.</UiNotice>
+    <UiEmptyState v-if="unconfigured" title="샘플 검증 후 제공 예정" description="분석 공급자 미구성입니다. 아래 보조 행동은 실제 분석 없이 미구성 기록을 남깁니다." />
     <div class="action-row">
       <button type="button" class="secondary-button" :disabled="busy || session.status !== 'authenticated'" @click="load">작업 새로고침</button>
       <button v-if="pending && !creating" type="button" class="secondary-button" :disabled="busy || !data" @click="submit(null, true)">같은 요청으로 접수 확인</button>
-      <button v-else type="button" class="primary-button" :disabled="!canNewRequest" @click="submit()">{{ creating ? '분석 요청 중…' : '분석 요청' }}</button>
+      <button v-else type="button" :class="unconfigured || retryTarget ? 'secondary-button' : 'primary-button'" :disabled="!canNewRequest" @click="submit()">{{ creating ? '분석 요청 중…' : unconfigured ? '미구성 기록 남기기' : 'AI 검토 초안 요청' }}</button>
     </div>
     <p v-if="data && !data.canRequest" class="field-help">조회 전용입니다. 담당 시술자·관리자만 종결 전 상담에 요청할 수 있습니다.</p>
     <p v-if="data?.jobs[0] && ['FAILED', 'OUTCOME_UNKNOWN'].includes(data.jobs[0].status)" class="field-help">실패·결과 불명 뒤에는 이력의 수동 재시도로 새 작업을 요청해 주세요.</p>
     <p v-if="busy && !data" role="status">작업을 불러오는 중…</p>
     <p v-else-if="data && !data.jobs.length">저장된 작업 없음</p>
-    <template v-if="data?.jobs.length">
-      <label for="ai-job-history">작업 이력 · 최근 20건</label>
-      <select id="ai-job-history" v-model="selectedId" :disabled="busy" @change="retryTarget = null; acknowledged = false"><option v-for="job in data.jobs" :key="job.id" :value="job.id">{{ formatDateTime(job.createdAt) }} · {{ labels[job.status] }} · 입력 {{ job.inputVersion }}</option></select>
-    </template>
+    <AnalysisJobHistory v-if="data" :jobs="data.jobs" :selected-id="selectedId" :busy="busy" :fresh="fresh" @select="selectedId = $event; retryTarget = null; acknowledged = false" />
     <template v-if="selected">
-      <UiStatusBadge :label="labels[selected.status]" :tone="selected.status === 'FAILED' || selected.status === 'OUTCOME_UNKNOWN' ? 'warning' : 'neutral'" />
-      <UiNotice v-if="selected.provenance.kind === 'MOCK' && !selected.result" tone="warning" title="합성 mock 분석 · 실제 측정 아님">이 작업은 합성 검증용입니다.</UiNotice>
-      <UiNotice v-if="selected.currentness === 'STALE' && !selected.result" tone="warning" title="오래된 입력">상담 입력이 바뀌었습니다. 이 작업을 최신 결과로 확정할 수 없습니다.</UiNotice>
-      <p>입력 버전 {{ selected.inputVersion }} · 실행 시도 {{ selected.attempt }} / {{ selected.maxAttempts }} · {{ fresh ? '최근 조회 기준' : '최신 여부 확인 필요' }}</p>
-      <p v-if="selected.errorCode && !selected.result">{{ errors[selected.errorCode] }}</p>
+      <UiStatusBadge v-bind="jobStateLabel(selected.status, selected.currentness, fresh)" />
+      <UiNotice v-if="selected.provenance.kind === 'MOCK' && !selected.result" tone="warning" title="합성 mock 분석 · 실제 AI 분석 아님">이 작업은 합성 검증용입니다.</UiNotice>
+      <UiNotice v-if="fresh && selected.currentness === 'STALE' && !selected.result" tone="warning" title="오래된 입력">상담 입력이 바뀌었습니다. 이 작업을 최신 결과로 확정할 수 없습니다.</UiNotice>
+      <details data-tech>
+        <summary>기술 정보</summary>
+        <p>입력 버전 {{ selected.inputVersion }} · 실행 시도 {{ selected.attempt }} / {{ selected.maxAttempts }} · {{ fresh ? '최근 조회 기준' : '최신 여부 확인 필요' }}</p>
+        <p>공급자 {{ selected.provenance.provider }} · {{ selected.provenance.providerVersion }}</p>
+        <p>입력 해시 {{ selected.inputSnapshotHash }}</p><p v-if="selected.errorCode">오류 코드 {{ selected.errorCode }}</p>
+      </details>
+      <p v-if="selected.errorCode && !selected.result">{{ analysisErrorText[selected.errorCode] }}</p>
       <p v-if="selected.status === 'QUEUED' || selected.status === 'RUNNING'" class="field-help">화면을 닫아도 서버의 주기 실행과 복구가 계속됩니다. 상태를 주기적으로 확인합니다.</p>
       <p v-if="selected.retryOf" class="field-help">이전 작업을 보존한 수동 재시도입니다. 확인 시각 {{ formatDateTime(selected.retryAcknowledgedAt!) }}</p>
       <AiAnalysisStatus v-if="selected.result" :result="selected.result" :currentness="fresh ? selected.currentness : null" />

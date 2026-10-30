@@ -3352,6 +3352,10 @@ Task14 이후는 시작하지 않는다. 다음 요청문은 생성될 Task13 �
 
 ### Task 14: ⑤ 분석 단계 재구성
 
+**후속 상태(2026-10-30): Claude 검토 완료·다음 묶음(Task15) 진행 가능.** [최종 검토 기록](#task-14-claude-최종-검토-완료--2026-10-30)을 따른다. 아래 검토 대기는 구현 당시 기록이다.
+
+**현재 구현 기준(2026-10-30):** 아래 예제는 계획 당시 기록이다. 실제 workspace 연결·정확한 버튼 선택자·상태 우선순위와 검증은 이 절 끝의 [Task 14 실행 기록](#task-14-실행-기록--2026-10-30-codex)을 따른다. 구현·로컬 검증 완료, Claude 검토 대기이며 Task 15 이후는 시작하지 않았다.
+
 **Files:**
 - Create: `apps/web/src/components/work/AnalysisStep.vue`, `AnalysisStep.test.ts`
 - Modify: `apps/web/src/components/work/FootprintJobsPanel.vue`, `AiJobsPanel.vue`, `AiAnalysisStatus.vue`, `FootprintAnalysisStatus.vue`
@@ -3392,6 +3396,53 @@ it("상태는 한국어로 보이고 SUMMARY_ONLY·버전·CURRENT는 기술 정
 - [ ] **Step 3: 구현** — `AnalysisStep.vue`: ① `h2 “요청 전 확인”` 목록(방문 확인 완료 ✓/!, 왼쪽·오른쪽 발도장 ✓/! + 부족 시 `RouterLink` 해당 단계; “표시 기준이며 요청 가능 여부는 서버가 판단합니다” 보조 문장), ② `FootprintJobsPanel`(`data-test="footprint-card"`), ③ `AiJobsPanel`(`data-test="ai-card"`). 각 패널: 제목을 `h2`로, 대표 버튼 라벨을 `발도장 분석 요청`/`AI 검토 초안 요청`으로, `mockEligible`이 아니고 공급자 미구성이면 `UiEmptyState title="샘플 검증 후 제공 예정"` + 보조 `[미구성 기록 남기기]`(기존 요청 동작 그대로), 이력 `<select>` → 최근 5건 `ol.job-history`(버튼으로 선택, 나머지는 `details “이전 실행 N”`). `AiJobsPanel.vue:108`의 ‘실제 측정 아님’ → ‘실제 AI 분석 아님’. `AiAnalysisStatus.vue:16-17`의 `SUMMARY_ONLY · 버전` 줄과 오류 코드는 `details > summary “기술 정보”` 안으로, 상태 문장은 `jobStateLabel`.
 - [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(기존 AI·발도장 패널 요청 유실·재진입·수동 재시도 테스트 포함)
 - [ ] **Step 5: 검토 준비**
+
+#### Task 14 실행 기록 — 2026-10-30 Codex
+
+기준 `6299c77`·착수 시 작업 트리 깨끗함. **UI Task 14 구현·로컬 검증 완료 / Claude 검토 대기**이며 실제 공급자 연결 T14가 아니다. Task13 검토 완료와 이전 검사 수치는 이 작업의 실행 증거로 재사용하지 않았다. Task15 이후·커밋·푸시·하위 에이전트·실제 환경 접근 없음.
+
+**구현과 계획 차이**
+
+- `AnalysisStep.vue`는 workspaceKey의 저장 work/steps/stepsLoading와 기존 편집기의 조회 상태를 사용한다. 별도 /work 조회·draft 복사·새 요청 허가 조건은 없다. 순서는 요청 전 확인 → 발도장 → AI이고 부족/미확인 항목은 실제 ③/④로 연결한다. FILE/NOT_PROVIDED/CAPTURE_UNAVAILABLE, 로딩/실패/부분 미확인, 품질 확인 필요를 구분한다.
+- 두 패널의 `load/submit/schedule/watch/onUnmounted`와 pending/권한 판단은 그대로다. 이력 표시만 공통 `AnalysisJobHistory.vue`로 분리해 최근5/나머지를 접고 선택 ID와 전체20건의 진행 여부 판정을 보존한다. 과거 작업 선택 뒤 재조회·수동 재시도는 같은 대상 ID를 사용한다. 선택 스타일은 포커스 outline을 덮지 않는다.
+- `analysisPresentation.ts`의 공통 helper는 작업 상태를 항상 보존한다. !fresh 또는 비교 불가(null)는 최신 여부 확인 필요가 우선, fresh+STALE는 입력 변경됨·확정에 사용 불가, SUCCEEDED+CURRENT+fresh만 현재 입력과 일치다. 실패/불명/미구성에 성공 표시를 붙이지 않으며 INPUT_INCOMPLETE는 오류 코드 그대로다. workspace 요약 enum을 작업 enum으로 쓰지 않는다.
+- 현재 서버 계약에서 fresh 조회의 mockEligible=false는 실제 공급자 미구성 경로이므로 빈 상태+보조 기록 행동을 쓴다. 실패/최초 로딩에서 추정하지 않는다. 향후 실제 공급자 연결 시에는 이 전제를 재검토해야 하며 이번에 계약을 추가하지 않았다. 수동 재시도 확인 중에는 기존 새 요청 버튼의 스타일만 보조로 바꿔 대표 버튼을 하나로 유지한다.
+- AI/발도장 결과는 기존 스키마 검증을 유지한다. 합성/mock·오래됨·초안·사용자 오류 설명·안전 거부·근거/한계는 기술 정보 밖에 남기고, 공급자/버전/해시/내부 코드만 details로 접는다. AI 문구는 ‘실제 AI 분석 아님’이다. 발도장 결과 내부 제목은 상위 h2 순서를 위해 h3로 둔다. SUMMARY_ONLY만 요청하며 저장 결과/입력 해시/원본/최종본은 수정하지 않는다.
+- 새 `test/analysisJobs.ts`는 실제 계약 parse를 통과하는 합성 저장 결과 fixture다. 실제 공급자 실행 대역이 아니다. 기존 두 JobsPanel 테스트는 변경된 정확한 버튼 이름만 이전하고 요청 본문·호출 수·권한 기대값을 유지했다. 계획의 화면 전체 ‘분석 요청’ 부정 검사는 새 ‘발도장 분석 요청’과 겹치므로 사용하지 않는다. 첫 보조 버튼 대신 정확한 이름으로 조회해 ‘작업 새로고침’과도 구분한다.
+
+**이번 검증**
+
+| 구분 | 실행·결과 | 범위/한계 |
+|---|---|---|
+| 최초 RED | AnalysisPanels/AnalysisStep: 15 AssertionError, 기존 조건9통과 | 필요한 제목/순서/버튼/이력/메타데이터/조회 실패 표시의 기대값 실패. 모듈/fixture 오류0. 기존 진행 작업 사례의 실패는 새 버튼 이름 부재이며 기존 잠금 결함으로 주장하지 않음 |
+| GREEN 및 후속 RED | 최초24통과, 확대7파일97→103통과. 대표 버튼 중복2 AssertionError→스타일 보완 후 통과 | 부분 실행·이전 수치와 합산하지 않음 |
+| 추가 경계 | 상태6×현재성3×fresh2, 과거 retryOf·403/5xx 고정 키/버전·409 구분·여섯 번째 RUNNING·poll 실패/재개·안전 거부/출력 오류·실제 편집기 draft/저장값 분리 | 이미 보존된 동작은 새 결함 재현으로 세지 않음. 추가 draft 테스트의 최초 전체 문자열 부정 검사1건은 안내 문구와 겹쳐 첫 상태 행으로 범위를 좁힘(기능 RED 아님) |
+| 웹 전체 | `npm run test --workspace @outfoot/web`: **63파일1,032건 통과**, 기본 병렬·9.97초 | jsdom·메모리 라우터/실제 편집기·Pinia·서비스/fetch/timer 대역. 이전1,722/952·중간1,027/1,031·부분·Claude 수치와 합산하지 않음 |
+| 타입·린트 | `npm run typecheck`, `npm run lint -- --max-warnings=0` 통과 | 최초 lint의 details 줄바꿈 경고3건은 수정. 최종 경고0 |
+| 웹 산출물 | `npm run build`, `npm run web:build-node` 통과. 번들 비밀값 검사 client3/node4파일 통과 | 기존 500kB 청크 경고 유지. 이후 변경은 테스트/문서뿐이며 제품 코드 산출물은 최종 코드 기준 |
+| 변경 검사 | `git diff --check` 통과·신규7파일 공백 오류0 | 문서 기록 후 확인. 기존 기록 삭제 없음 |
+
+로그는 Git 밖 `/private/tmp/outfoot-task14-*.log`에 보존하며 검사 설정/timeout/권한 조건을 약화하지 않았다. 임시 HTTP 서버도 이번 웹 검증에서 새로 시작하지 않았다. 제품 변경은 웹 표시/연결뿐이고 services/stores/편집기·workspace·packages/서버/SQL/설정/lockfile은 기준과 동일하다. 루트 전체 npm test·Deno·API/Worker 빌드·Docker·실제 DB/Auth/S3/Worker·브라우저/실기기·원격 검사는 실행하지 않았다.
+
+**인계/완료 범위:** Task15는 기존 확정/개정 권한·CURRENT/STALE/null 의미를 그대로 사용한다. Task17 QR/선택 시 확인 고정, Task23 실제 높이·태블릿·고정 바 가림·초점·화면 낭독기/접힌 이력 조작과 보류 기준선은 미실행이다. Task13의 ② 별도 품질 기록/원본 변경 금지는 웹 전체 회귀로 확인했으며 같은 유형/쪽 사진 이름 중복은 Task23 선택 항목으로 유지한다. D30·O11·P38·원본/개정 불변·미정 임상 기준·M07/M08 승인 게이트는 바뀌지 않았다. Claude 검토를 기다리고 다음 Task를 시작하지 않는다.
+
+#### Task 14 Claude 최종 검토 완료 — 2026-10-30
+
+사용자가 전달한 판정은 **다음 묶음(Task15) 진행**이다. 요청 전 확인/저장값, 상태·현재성·fresh, 미구성/기술 정보, 이력/요청 수명, 권한/원본 보존의 다섯 항목에 확인된 결함·회귀가 없다고 보고했다. 보호 범위와 요청/조회/폴링 수명이 유지되고 진행 작업을 이력20건 전체에서 판단함을 확인했다. 앞선 구현·검사 기록은 보존하고 Claude 검토 대기 상태를 이 기록으로 갱신한다.
+
+**증거 구분:** Claude는 직전 검토에서 웹 전체63파일1,032건(jsdom/서비스 대역), typecheck 오류0·lint 경고0·git diff --check 통과를 직접 확인했다고 보고했다. 동일 요청이 다시 전달된 회차에는 변경 없음만 확인하고 테스트를 재실행하지 않았다. 이 숫자를 Codex의 이전 검사와 합산하거나 이번 기록 작업의 실행 결과로 사용하지 않는다. 루트 전체 npm test·build/번들·API/Worker 빌드·실제 공급자/Worker/DB·서버/브라우저/실기기/원격은 Claude 검토에서 미실행이다.
+
+**선택 P3 인계:** AiAnalysisStatus.vue의 ‘시술자 검토 전 초안’ 안내가 result.draft 없는 실패/미구성/결과 불명에도 보인다. 현재 코드에서 확인했으며 Task15 진행을 막는 항목은 아니다. Task15에서 초안 안내를 result.draft에 맞추는 방식을 검토하고, 합성/mock 출처·미구성/실패/결과 불명·최신성·오류 고지는 그대로 유지한다. 이번 회차에서는 제품 코드를 수정하지 않았다.
+
+이번 Codex 작업은 HEAD6299c77·작업 트리 확인과 문서/진행 기록 갱신뿐이며 테스트/빌드 재실행·커밋/푸시·Task15 구현은 하지 않았다. 실제 높이·초점·화면 낭독기/고정 바 검수는 Task23, M07/M08과 실제 AI 공급자 T14는 별도 미완료 게이트로 유지한다.
+
+#### Task 14 커밋 전 검증 — 2026-10-30
+
+사용자의 커밋 요청으로 현재 트리를 다시 검사했다. 첫 `npm test`는 샌드박스의 loopback `listen EPERM`으로 API30·Storage HTTP 대역15건이 실패했다. 테스트가 소유·종료하는 로컬 HTTP 대역을 허용한 동일 명령 재실행에서 **전체1,802건(Vitest1,619 + Node183) 통과**, 실패0을 확인했다. 웹63파일1,032건은 이 전체 검사의 부분이며 이전·부분·Claude 수치와 합산하지 않는다.
+
+전체 `npm run typecheck`·`npm run lint -- --max-warnings=0`·`git diff --check`·신규7파일 공백 검사를 통과했다. API production 빌드/import 경계/postgres 패치 검사는 이번 npm test에 포함된다. 웹 production 빌드/번들 검사는 제품 코드가 검토 이후 동일하므로 이번 커밋 회차에 반복하지 않았고 앞선 Task14 실행 기록의 증거와 구분한다. 테스트 소유 HTTP 대역 외 기존 서버·DB·실제 S3/Worker·브라우저·실기기·원격을 사용하지 않았다.
+
+커밋 범위는 Task14 코드/테스트15파일(수정8·신규7)과 문서6파일, 총21파일이다. Git 제외 진행 기록·로그·로컬 설정·빌드 산출물은 추가하지 않는다. 선택 P3는 Task15 인계로 남기며 Task15 구현·푸시는 하지 않는다. 아래 실행 당시 ‘커밋 미실행’은 그 회차 기록이다.
 
 ---
 

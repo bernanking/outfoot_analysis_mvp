@@ -24,3 +24,15 @@ it("invalid result is hidden instead of showing unsafe raw text", () => {
   const w = mount(AiAnalysisStatus, { props: { result: raw, currentness: "CURRENT" } });
   expect(w.text()).toContain("AI 결과 계약 오류"); expect(w.text()).not.toContain("DO NOT DISPLAY");
 });
+it.each(["SAFETY_REFUSAL", "PROVIDER_OUTPUT_INVALID"] as const)("%s의 조치 설명은 기술 정보 밖에 남고 정상 초안을 표시하지 않는다", code => {
+  const failed = aiAnalysisResultSchema.parse({ ...result(), status: "FAILED", draft: null,
+    error: { code, retryable: false }, validation: { status: "NOT_RUN", reasons: [] } });
+  const w = mount(AiAnalysisStatus, { props: { result: failed, currentness: "CURRENT" } });
+  const visible = w.element.cloneNode(true) as HTMLElement;
+  visible.querySelectorAll("details[data-tech]").forEach(node => node.remove());
+  expect(visible.textContent).toContain(code === "SAFETY_REFUSAL" ? "안전상 이유로 거부" : "형식이나 근거를 확인하지 못했습니다");
+  expect(visible.textContent).toContain("정상 초안이 생성되지 않았습니다");
+  expect(visible.textContent).not.toContain("현재 입력과 일치"); expect(visible.textContent).not.toContain(code);
+  expect(w.get("details[data-tech]").text()).toContain(code);
+  expect(w.find("h3").exists()).toBe(false); w.unmount();
+});

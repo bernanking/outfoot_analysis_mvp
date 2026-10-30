@@ -35,13 +35,13 @@ describe("T13 분석 작업 화면", () => {
   });
   it("중복 클릭을 막고 서버 작업 ID를 선택하며 QUEUED를 미구성으로 표시하지 않는다", async () => {
     const pending = deferred<Awaited<ReturnType<typeof requestAiJob>>>(); request.mockReturnValue(pending.promise);
-    const { wrapper } = await open(); await button(wrapper, "분석 요청").trigger("click"); await button(wrapper, "분석 요청 중…").trigger("click");
+    const { wrapper } = await open(); await button(wrapper, "AI 검토 초안 요청").trigger("click"); await button(wrapper, "분석 요청 중…").trigger("click");
     expect(request).toHaveBeenCalledOnce(); const queued = job({ idempotencyKey: request.mock.calls[0]![1].idempotencyKey }); pending.resolve({ created: true, job: queued }); await flushPromises();
     expect(wrapper.text()).toContain("실행 대기"); expect(wrapper.text()).toContain("합성 mock 분석"); expect(wrapper.text()).not.toContain("분석 공급자 미구성");
   });
   it("응답 유실 후 재진입하면 동일 키·입력으로만 생성 결과를 확인한다", async () => {
     request.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR")); const { wrapper, pinia } = await open();
-    await button(wrapper, "분석 요청").trigger("click"); await flushPromises(); const first = request.mock.calls[0]![1];
+    await button(wrapper, "AI 검토 초안 요청").trigger("click"); await flushPromises(); const first = request.mock.calls[0]![1];
     expect(wrapper.text()).toContain("요청 접수 여부 확인 필요"); wrapper.unmount(); wrappers = [];
     const again = mount(AiJobsPanel, { props: { consultationId: id }, global: { plugins: [pinia] } }); wrappers.push(again); await flushPromises();
     request.mockResolvedValue({ created: false, job: job({ idempotencyKey: first.idempotencyKey }) });
@@ -50,13 +50,13 @@ describe("T13 분석 작업 화면", () => {
   });
   it("유실된 요청이 이력에 있으면 재생성 없이 복구한다", async () => {
     request.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR")); const { wrapper } = await open();
-    await button(wrapper, "분석 요청").trigger("click"); await flushPromises();
+    await button(wrapper, "AI 검토 초안 요청").trigger("click"); await flushPromises();
     list.mockResolvedValue(response([job({ idempotencyKey: request.mock.calls[0]![1].idempotencyKey })]));
     await button(wrapper, "작업 새로고침").trigger("click"); await flushPromises(); expect(request).toHaveBeenCalledOnce(); expect(wrapper.text()).not.toContain("요청 접수 여부 확인 필요");
   });
   it("접수 재확인의 권한 오류로 이전 요청이 없었다고 단정하지 않는다", async () => {
     request.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR")).mockRejectedValueOnce(new ApiError(403, "FORBIDDEN"));
-    const { wrapper } = await open(); await button(wrapper, "분석 요청").trigger("click"); await flushPromises();
+    const { wrapper } = await open(); await button(wrapper, "AI 검토 초안 요청").trigger("click"); await flushPromises();
     await button(wrapper, "같은 요청으로 접수 확인").trigger("click"); await flushPromises();
     expect(wrapper.text()).toContain("요청 접수 여부 확인 필요"); expect(request.mock.calls[1]![1]).toEqual(request.mock.calls[0]![1]);
   });
@@ -76,13 +76,13 @@ describe("T13 분석 작업 화면", () => {
   });
   it("로그아웃 후 늦은 생성 응답을 버리고 요청 기억을 지운다", async () => {
     const delayed = deferred<Awaited<ReturnType<typeof requestAiJob>>>(); request.mockReturnValue(delayed.promise); const { wrapper, pinia, auth } = await open();
-    await button(wrapper, "분석 요청").trigger("click"); useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken);
+    await button(wrapper, "AI 검토 초안 요청").trigger("click"); useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken);
     delayed.resolve({ created: true, job: job() }); await flushPromises(); expect(wrapper.text()).not.toContain("합성 mock 분석"); expect(wrapper.text()).not.toContain("실행 대기");
   });
   it("조회 실패 후 마지막 기록을 최신이라고 표시하거나 새 작업을 만들지 않는다", async () => {
     list.mockResolvedValue(response([job({ status: "FAILED", errorCode: "PROVIDER_FAILED", finishedAt: time })])); const { wrapper } = await open();
     list.mockRejectedValue(new ApiError(0, "NETWORK_ERROR")); await button(wrapper, "작업 새로고침").trigger("click"); await flushPromises();
-    expect(wrapper.text()).toContain("최신 상태 확인 실패"); expect(button(wrapper, "분석 요청").attributes("disabled")).toBeDefined(); expect(button(wrapper, "수동 재시도").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("최신 상태 확인 실패"); expect(button(wrapper, "AI 검토 초안 요청").attributes("disabled")).toBeDefined(); expect(button(wrapper, "수동 재시도").attributes("disabled")).toBeDefined();
   });
   it("조회 응답의 상담 ID가 다르면 결과를 표시하지 않는다", async () => {
     list.mockResolvedValue(response([job({ consultationId: other })])); const { wrapper } = await open();

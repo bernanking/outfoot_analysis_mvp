@@ -2,6 +2,8 @@
 import { computed } from "vue";
 import { aiAnalysisResultSchema, type AiAnalysisResult } from "@outfoot/contracts";
 import UiNotice from "../ui/UiNotice.vue";
+import UiStatusBadge from "../ui/UiStatusBadge.vue";
+import { jobStateLabel, analysisErrorText } from "./analysisPresentation";
 const props = defineProps<{ result: AiAnalysisResult; currentness: "CURRENT" | "STALE" | null }>();
 const result = computed(() => { const p = aiAnalysisResultSchema.safeParse(props.result); return p.success ? p.data : null; });
 const reasons = { HUMAN_REVIEW_REQUIRED: "시술자 검토 필요", STRUCTURE_INVALID: "출력 구조 위반", REFERENCE_INVALID: "근거 참조 오류", LATERALITY_INVALID: "좌우 근거 불일치", MEASUREMENT_UNAVAILABLE: "없는 측정값 인용", SUMMARY_ONLY_VIOLATION: "요약 전용 범위 위반", RAW_TOO_LARGE: "응답 크기 초과", INPUT_CONFLICT: "원답과 확인값 차이 확인 필요", SOURCE_UNAVAILABLE: "미확인 근거 사용" };
@@ -12,9 +14,14 @@ const reasons = { HUMAN_REVIEW_REQUIRED: "시술자 검토 필요", STRUCTURE_IN
     <UiNotice v-if="result.provenance.kind === 'MOCK'" tone="warning" title="합성 mock 분석 · 실제 AI 분석 아님">시술자 검토 전 초안입니다. 진단·케어 확정·최종본이 아닙니다.</UiNotice>
     <UiNotice v-if="currentness === 'STALE'" tone="warning" title="오래된 입력">입력이나 분석 기준이 바뀌었습니다. 이 초안을 최신 결과로 확정할 수 없습니다.</UiNotice>
     <UiNotice v-else-if="currentness === null" tone="warning" title="최신 여부 확인 필요">마지막 조회 기록입니다. 현재 입력과의 일치를 확인하지 못했습니다.</UiNotice>
-    <p v-else>현재 입력과 일치 · 시술자 검토 전 초안</p>
-    <p>요약 전용 · {{ result.provenance.providerVersion }} · {{ result.configuration.promptVersion }} · {{ result.configuration.knowledgeVersion }}</p>
-    <p v-if="result.error" role="status">초안 생성 실패/미구성: {{ result.error.code }}. 정상 초안이 생성되지 않았습니다.</p>
+    <UiStatusBadge v-bind="jobStateLabel(result.status, currentness, true)" />
+    <p>시술자 검토 전 초안 · 진단·케어 확정·최종본이 아닙니다.</p>
+    <details data-tech>
+      <summary>기술 정보</summary>
+      <p>요약 전용 · {{ result.mode }} · {{ result.provenance.providerVersion }} · {{ result.configuration.promptVersion }} · {{ result.configuration.knowledgeVersion }}</p>
+      <p v-if="result.error">오류 코드 {{ result.error.code }}</p>
+    </details>
+    <p v-if="result.error" role="status">{{ analysisErrorText[result.error.code] }} 정상 초안이 생성되지 않았습니다.</p>
     <ul v-if="result.validation.reasons.length"><li v-for="reason in result.validation.reasons" :key="reason">{{ reasons[reason] }}</li></ul>
     <template v-if="result.draft">
       <h3>상담 검토 초안</h3><p>{{ result.draft.caseSummary }}</p>
