@@ -11,6 +11,8 @@ import { ApiError } from "../../services/http";
 import { signInForTest } from "../../test/session";
 import { useSessionStore } from "../../stores/session";
 import { appRoot, bodyButton, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+import { chooseFile } from "../../test/files";
+import { stubMatchMedia } from "../../test/media";
 import { openModalCount } from "../../app/modalStack";
 
 vi.mock("../../services/media", () => ({ listMedia: vi.fn(), requestMediaUpload: vi.fn(), completeMediaUpload: vi.fn(), prepareMediaUpload: vi.fn(), putMediaFile: vi.fn(), transferMediaFile: vi.fn(), removeMedia: vi.fn(), assessMedia: vi.fn(), saveMediaSlot: vi.fn(), fetchMediaBlob: vi.fn() }));
@@ -45,10 +47,10 @@ async function openWithFootprints(sides: Array<"LEFT" | "RIGHT">, canEdit = true
 }
 async function choose(wrapper: VueWrapper) {
   const file = new File(["synthetic image"], "private-name.png", { type: "image/png" });
-  Object.defineProperty(wrapper.get('input[type="file"]').element, "files", { value: [file], configurable: true });
-  await wrapper.get('input[type="file"]').trigger("change"); return file;
+  Object.defineProperty(wrapper.get(wrapper.find('[data-slot="FOOT_PHOTO"]').exists() ? '[data-slot="FOOT_PHOTO"] [data-test="upload-input"]' : 'input[type="file"]').element, "files", { value: [file], configurable: true });
+  await wrapper.get(wrapper.find('[data-slot="FOOT_PHOTO"]').exists() ? '[data-slot="FOOT_PHOTO"] [data-test="upload-input"]' : 'input[type="file"]').trigger("change"); return file;
 }
-async function upload(wrapper: VueWrapper) { const file = await choose(wrapper); await button(wrapper, "파일 올리기").trigger("click"); await flushPromises(); return file; }
+async function upload(wrapper: VueWrapper) { const file = await choose(wrapper); if (!wrapper.find('[data-slot="FOOT_PHOTO"]').exists()) await button(wrapper, "파일 올리기").trigger("click"); await flushPromises(); return file; }
 
 describe("T09 파일 화면 · 가짜 업무 API", () => {
   it("Node 전송을 직접 저장소 PUT과 구분하고 상담 전환 시 취소한다", async () => {
@@ -81,7 +83,7 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
   it("retries an unknown reservation with the same request key and original File", async () => {
     api.requestMediaUpload.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
     const { wrapper } = await open(); const file = await upload(wrapper);
-    expect(wrapper.text()).toContain("파일 처리 결과 확인 필요"); expect(wrapper.get("fieldset.media-upload").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("파일 처리 결과 확인 필요"); expect(wrapper.findAll('input[type="file"]').every(input => input.attributes("disabled") !== undefined)).toBe(true);
     await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
     expect(api.requestMediaUpload.mock.calls[0]![1]).toEqual(api.requestMediaUpload.mock.calls[1]![1]); expect(api.prepareMediaUpload).toHaveBeenCalledOnce();
     expect(api.putMediaFile).toHaveBeenCalledWith(expect.any(String), file, expect.any(AbortSignal));
@@ -145,10 +147,10 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
   it("uses current assessment and slot versions and requires unavailability reasons", async () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()])); api.assessMedia.mockResolvedValue(syntheticMediaAsset()); api.saveMediaSlot.mockResolvedValue(syntheticMediaList().slots[0]!);
     const { wrapper } = await open(); const card = wrapper.get(".media-card");
-    await card.get("select").setValue("UNUSABLE"); await button(wrapper, "품질 확인 기록 저장").trigger("click"); expect(api.assessMedia).not.toHaveBeenCalled();
+    await card.get('input[value="UNUSABLE"]').setValue(true); await button(wrapper, "품질 확인 기록 저장").trigger("click"); expect(api.assessMedia).not.toHaveBeenCalled();
     await card.get("textarea").setValue("합성 흐림"); await button(wrapper, "품질 확인 기록 저장").trigger("click"); await flushPromises();
     expect(api.assessMedia).toHaveBeenCalledWith(syntheticMediaAsset().id, { version: 0, quality: "UNUSABLE", reason: "합성 흐림" });
-    const left = wrapper.get(".media-slots .reference-box"); await left.get("select").setValue("CAPTURE_UNAVAILABLE"); await button(wrapper, "왼쪽 상태 저장").trigger("click"); expect(api.saveMediaSlot).not.toHaveBeenCalled();
+    const left = wrapper.get(".media-slots .reference-box"); await left.get('input[value="CAPTURE_UNAVAILABLE"]').setValue(true); await button(wrapper, "왼쪽 상태 저장").trigger("click"); expect(api.saveMediaSlot).not.toHaveBeenCalled();
     await left.get("textarea").setValue("합성 촬영 불가"); await button(wrapper, "왼쪽 상태 저장").trigger("click"); await flushPromises();
     expect(api.saveMediaSlot).toHaveBeenCalledWith(syntheticMediaConsultationId, "LEFT", { version: 0, state: "CAPTURE_UNAVAILABLE", reason: "합성 촬영 불가" });
   });
@@ -166,12 +168,13 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset(), syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000902" })]));
     const { wrapper } = await open({ readonlyIds: [syntheticMediaAsset().id] }); expect(wrapper.findAll(".media-card")).toHaveLength(1); expect(wrapper.find('input[type="file"]').exists()).toBe(false);
   });
-  it("preserves questionnaire originals in staff views while allowing separate quality records", async () => {
-    api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset({ source: "QUESTIONNAIRE" })]));
-    const { wrapper } = await open();
+  it("명시 연결 없는 readonlyIds는 질문지 원본 조회만 허용한다", async () => {
+    const asset = syntheticMediaAsset({ source: "QUESTIONNAIRE" });
+    api.listMedia.mockResolvedValue(syntheticMediaList([asset]));
+    const { wrapper } = await open({ readonlyIds: [asset.id] });
     expect(wrapper.text()).toContain("제출 원본 사진은 보존");
     expect(button(wrapper, "다른 파일로 교체")).toBeUndefined(); expect(button(wrapper, "파일 삭제")).toBeUndefined();
-    expect(button(wrapper, "사진 보기")).toBeDefined(); expect(button(wrapper, "품질 확인 기록 저장")).toBeDefined();
+    expect(button(wrapper, "사진 보기")).toBeDefined(); expect(button(wrapper, "품질 확인 기록 저장")).toBeUndefined();
   });
   it("guards unsaved quality and slot reasons and preserves their input and original versions across reload", async () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()]));
@@ -287,4 +290,260 @@ describe("삭제 확인 대상의 수명", () => {
     await confirmIfShown();
     expect(api.removeMedia).not.toHaveBeenCalled(); noModalLeft();
   });
+});
+
+
+describe("Task 13 카드 작업 화면", () => {
+  it("신규 사진·좌우 발도장 네 칸에서 대상이 고정된 입력을 제공한다", async () => {
+    const { wrapper } = await open();
+    expect(wrapper.findAll('[data-slot]')).toHaveLength(4);
+    for (const slot of ["FOOTPRINT-LEFT", "FOOTPRINT-RIGHT", "FOOT_PHOTO", "NAIL_PHOTO"]) {
+      expect(wrapper.find(`[data-slot="${slot}"] [data-test="upload-input"]`).exists()).toBe(true);
+    }
+    expect(wrapper.find('[data-test="capture-input"]').exists()).toBe(false);
+  });
+  it("④에서는 환자 사진을 제외하고 ②의 제출 ID 읽기는 보존한다", async () => {
+    const patient = syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000909", source: "QUESTIONNAIRE" });
+    api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset(), patient]));
+    const { wrapper, selected } = await open();
+    expect(wrapper.find(`[data-media-id="${patient.id}"]`).exists()).toBe(false);
+    expect(wrapper.text()).toContain("환자 첨부 사진은 ② 사전답변에서 확인");
+    selected.value = { access, readonlyIds: [patient.id] }; await flushPromises();
+    expect(wrapper.find(`[data-media-id="${patient.id}"]`).exists()).toBe(true);
+    expect(wrapper.findAll('input[type="file"]')).toHaveLength(0);
+  });
+  it("좌우 슬롯 ID를 그대로 조회 전용 나란히 보기에 사용한다", async () => {
+    api.fetchMediaBlob.mockResolvedValue(new Blob(["synthetic"]));
+    const { wrapper, ids } = await openWithFootprints(["LEFT", "RIGHT"], false);
+    expect(wrapper.find('[data-test="side-by-side"]').exists()).toBe(true);
+    await wrapper.get('[data-test="side-by-side"]').trigger("click"); await flushPromises();
+    expect(api.fetchMediaBlob.mock.calls.map(call => call[1])).toEqual([ids.LEFT, ids.RIGHT]);
+    expect(bodyGet('[data-test="side-by-side-viewer"]').findAll('figure').map(el => el.attributes('data-media-id'))).toEqual([ids.LEFT, ids.RIGHT]);
+  });
+});
+
+describe("Task 13 카드 연결·기존 요청 수명", () => {
+  it("터치 판별 변경은 네 카드의 행동만 바꾸며 미지원 PC에서도 업로드가 가능하다", async () => {
+    const query = stubMatchMedia(true); const { wrapper } = await open();
+    expect(wrapper.findAll('[data-test="capture-input"]')).toHaveLength(4);
+    expect(wrapper.findAll('[data-test="upload-input"]')).toHaveLength(4);
+    query.set(false); await flushPromises(); expect(wrapper.findAll('[data-test="capture-input"]')).toHaveLength(0);
+    expect(wrapper.findAll('button').filter(b=>b.text()==='이미지 업로드')).toHaveLength(4);
+    expect(wrapper.findAll('a[href*="capture"]')).toHaveLength(0);
+  });
+  it.each([
+    ["FOOTPRINT-LEFT", "FOOTPRINT", "LEFT"], ["FOOTPRINT-RIGHT", "FOOTPRINT", "RIGHT"],
+    ["FOOT_PHOTO", "FOOT_PHOTO", "UNSPECIFIED"], ["NAIL_PHOTO", "NAIL_PHOTO", "UNSPECIFIED"],
+  ])("%s에서 고른 파일의 대상을 고정한다", async (slot, mediaType, laterality) => {
+    const { wrapper } = await open(); const file = await chooseFile(wrapper.get(`[data-slot="${slot}"] [data-test="upload-input"]`));
+    expect(api.prepareMediaUpload).toHaveBeenCalledWith(file, { mediaType, laterality, toeNumber: null, replaceAssetId: null });
+    expect(api.requestMediaUpload).toHaveBeenCalledOnce();
+  });
+  it("발톱 교체 뒤 신규 사진에 이전 ID·좌우·발가락이 남지 않고 여러 장을 올린다", async () => {
+    const nail=syntheticMediaAsset({mediaType:'NAIL_PHOTO',laterality:'RIGHT',toeNumber:4});
+    api.listMedia.mockResolvedValue(syntheticMediaList([nail]));
+    const {wrapper}=await open({},'ADMIN');
+    await chooseFile(wrapper.get(`[data-media-id="${nail.id}"] [data-test="replace-input"]`));
+    expect(api.prepareMediaUpload.mock.calls[0]?.[1]).toEqual({mediaType:'NAIL_PHOTO',laterality:'RIGHT',toeNumber:4,replaceAssetId:nail.id});
+    const card=wrapper.get('[data-slot="NAIL_PHOTO"]');
+    await card.get('[data-test="laterality"]').setValue('LEFT');await card.get('[data-test="toe-number"]').setValue('2');
+    await chooseFile(card.get('[data-test="upload-input"]'));
+    await chooseFile(card.get('[data-test="upload-input"]'));
+    expect(api.prepareMediaUpload.mock.calls.slice(1).map(c=>c[1])).toEqual(Array(2).fill({mediaType:'NAIL_PHOTO',laterality:'LEFT',toeNumber:2,replaceAssetId:null}));
+    expect(api.requestMediaUpload).toHaveBeenCalledTimes(3);
+  });
+  it("준비 중 중복 선택은 새 예약 없이 원래 File과 대상을 사용한다", async () => {
+    const gate=deferred<ReturnType<typeof syntheticUploadBody>>();api.prepareMediaUpload.mockReturnValue(gate.promise);
+    const {wrapper}=await open();const file=await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] [data-test="upload-input"]'));
+    await chooseFile(wrapper.get('[data-slot="FOOTPRINT-RIGHT"] [data-test="upload-input"]'));
+    expect(api.prepareMediaUpload).toHaveBeenCalledOnce();expect(api.requestMediaUpload).not.toHaveBeenCalled();
+    gate.resolve(syntheticUploadBody());await flushPromises();
+    expect(api.putMediaFile).toHaveBeenCalledWith(expect.any(String),file,expect.any(AbortSignal));
+  });
+  it("조회 실패는 파일 없음이 아니며 이전 카드의 쓰기 입력은 잠긴다", async () => {
+    const {wrapper}=await open();api.listMedia.mockRejectedValueOnce(new ApiError(503,'INTERNAL_ERROR'));
+    await button(wrapper,'파일 목록 다시 확인').trigger('click');await flushPromises();
+    expect(wrapper.text()).toContain('파일 목록을 확인하지 못했습니다');
+    expect(wrapper.findAll('[data-test="upload-input"]').every(input=>input.attributes('disabled')!==undefined)).toBe(true);
+    expect(api.requestMediaUpload).not.toHaveBeenCalled();
+  });
+  it("슬롯 409도 원래 버전·사유로만 재확인하고 미저장 입력을 보존한다", async () => {
+    const {wrapper}=await open();const card=wrapper.get('[data-slot="FOOTPRINT-LEFT"]');
+    await card.get('input[value="CAPTURE_UNAVAILABLE"]').setValue(true);await card.get('textarea').setValue('합성 사유');
+    api.saveMediaSlot.mockRejectedValue(new ApiError(409,'VERSION_CONFLICT'));
+    await button(wrapper,'왼쪽 상태 저장').trigger('click');await flushPromises();
+    const latest=syntheticMediaList();latest.slots[0]!.version=9;latest.slots[0]!.reason='다른 기록';api.listMedia.mockResolvedValue(latest);
+    await button(wrapper,'파일 목록 다시 확인').trigger('click');await flushPromises();
+    expect((card.get('textarea').element as HTMLTextAreaElement).value).toBe('합성 사유');
+    await button(wrapper,'같은 파일 요청 다시 확인').trigger('click');await flushPromises();
+    expect(api.saveMediaSlot.mock.calls.map(call=>call[2])).toEqual(Array(2).fill({version:0,state:'CAPTURE_UNAVAILABLE',reason:'합성 사유'}));
+  });
+  it("선택 파일의 로컬 검사 실패는 예약 없이 입력 취소와 이탈 보호를 제공한다", async () => {
+    api.prepareMediaUpload.mockRejectedValue(new Error('합성 크기 초과'));const {wrapper,router}=await open();
+    await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] [data-test="upload-input"]'));
+    expect(wrapper.text()).toContain('합성 크기 초과');expect(api.requestMediaUpload).not.toHaveBeenCalled();
+    await router.push('/away');await flushPromises();expect(router.currentRoute.value.path).toBe('/media');
+    await bodyButton('계속 작성').trigger('click');await button(wrapper,'파일 선택 취소').trigger('click');
+    await router.push('/away');await flushPromises();expect(router.currentRoute.value.path).toBe('/away');
+  });
+});
+
+describe("Task 13 좌우 보기의 권한·요청·주소 수명", () => {
+  it.each([401,403,404,503])("오른쪽 %s 실패만 다시 조회하고 왼쪽 원본·변환은 그대로다", async status => {
+    let count=0;vi.mocked(URL.createObjectURL).mockImplementation(()=>`blob:pair-${++count}`);
+    const code= status===401?'AUTH_INVALID':status===403?'FORBIDDEN':status===404?'NOT_FOUND':'INTERNAL_ERROR';
+    api.fetchMediaBlob.mockImplementation(async (_access,id)=>{ if(id===footprintIds.RIGHT) throw new ApiError(status,code); return new Blob(['left']); });
+    const {wrapper}=await openWithFootprints(['LEFT','RIGHT'],false);await wrapper.get('[data-test="side-by-side"]').trigger('click');await flushPromises();
+    const left=bodyGet('figure[data-side="LEFT"]'),right=bodyGet('figure[data-side="RIGHT"]');
+    expect(left.get('img').attributes('src')).toBe('blob:pair-1');expect(right.find('img').exists()).toBe(false);
+    expect(right.text()).toContain('오른쪽 발도장을 불러오지 못했습니다');
+    await left.findAll('button').find(b=>b.text()==='90도 회전')!.trigger('click');
+    expect(left.get('img').attributes('style')).toContain('rotate(90deg)');
+    api.fetchMediaBlob.mockResolvedValueOnce(new Blob(['right']));await right.get('button').trigger('click');await flushPromises();
+    expect(api.fetchMediaBlob.mock.calls.map(call=>call[1])).toEqual([footprintIds.LEFT,footprintIds.RIGHT,footprintIds.RIGHT]);
+    expect(right.get('img').attributes('src')).toBe('blob:pair-2');expect(api.assessMedia).not.toHaveBeenCalled();
+    await bodyButton('닫기').trigger('click');await flushPromises();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:pair-1');expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:pair-2');
+  });
+  it.each(['close','consultation','session','unmount'] as const)("%s 때 진행 요청을 취소하고 늦은 바이트는 URL도 만들지 않는다",async boundary=>{
+    const gate=deferred<Blob>();api.fetchMediaBlob.mockReturnValue(gate.promise);
+    const {wrapper,selected,pinia,auth}=await openWithFootprints(['LEFT','RIGHT']);
+    await wrapper.get('[data-test="side-by-side"]').trigger('click');await flushPromises();
+    const signals=api.fetchMediaBlob.mock.calls.map(call=>call[2]!);
+    if(boundary==='close') await bodyButton('닫기').trigger('click');
+    if(boundary==='consultation') selected.value={access:{kind:'staff',consultationId:'00000000-0000-4000-8000-000000000199'}};
+    if(boundary==='session') useSessionStore(pinia).expire('ACCOUNT_DISABLED',auth.stored()!.accessToken);
+    if(boundary==='unmount') { mounted.splice(mounted.indexOf(wrapper),1);wrapper.unmount(); }
+    await flushPromises();expect(signals.every(signal=>signal.aborted)).toBe(true);
+    gate.resolve(new Blob(['late']));await flushPromises();expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(bodyFind('[data-test="side-by-side-viewer"]')).toBeNull();expect(openModalCount()).toBe(0);expect(appRoot().hasAttribute('inert')).toBe(false);
+  });
+  it("같은 상담에서 닫고 재열어도 첫 조회의 늦은 응답이 새 보기를 덮지 않는다", async()=>{
+    const old=deferred<Blob>();api.fetchMediaBlob.mockReturnValueOnce(old.promise).mockReturnValueOnce(old.promise);
+    const {wrapper}=await openWithFootprints(['LEFT','RIGHT']);await wrapper.get('[data-test="side-by-side"]').trigger('click');await flushPromises();
+    await bodyButton('닫기').trigger('click');await flushPromises();api.fetchMediaBlob.mockResolvedValue(new Blob(['new']));
+    await wrapper.get('[data-test="side-by-side"]').trigger('click');await flushPromises();expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    old.resolve(new Blob(['old']));await flushPromises();expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+    expect(bodyGet('[data-test="side-by-side-viewer"]').findAll('img')).toHaveLength(2);
+  });
+  it.each(['missing','pending','wrong-side','wrong-type'] as const)("%s 참조는 좌우 보기를 열지 않는다",async defect=>{
+    const list=syntheticMediaList([syntheticMediaAsset({id:footprintIds.LEFT,mediaType:'FOOTPRINT',laterality:'LEFT'}),syntheticMediaAsset({id:footprintIds.RIGHT,mediaType:'FOOTPRINT',laterality:'RIGHT'})]);
+    list.slots=list.slots.map(slot=>({...slot,state:'FILE',mediaId:footprintIds[slot.laterality]}));
+    if(defect==='missing') list.assets.pop();
+    if(defect==='pending') list.assets[1]!.status='PENDING';
+    if(defect==='wrong-side') list.assets[1]!.laterality='LEFT';
+    if(defect==='wrong-type') list.assets[1]!.mediaType='FOOT_PHOTO';
+    api.listMedia.mockResolvedValue(list);const {wrapper}=await open();
+    expect(wrapper.find('[data-test="side-by-side"]').exists()).toBe(false);expect(api.fetchMediaBlob).not.toHaveBeenCalled();
+  });
+});
+
+it("검증 거부 이력 카드는 빈 좌우 칸의 선택자와 겹치지 않고 변경 행동을 만들지 않는다", async () => {
+  const rejected=syntheticMediaAsset({mediaType:'FOOTPRINT',laterality:'LEFT',status:'REJECTED'});
+  api.listMedia.mockResolvedValue(syntheticMediaList([rejected]));const {wrapper}=await open();
+  expect(wrapper.findAll('[data-slot="FOOTPRINT-LEFT"]')).toHaveLength(1);
+  const card=wrapper.get(`[data-media-id="${rejected.id}"]`);expect(card.text()).toContain('파일 검증 거부');
+  expect(card.findAll('input,button,textarea,select')).toHaveLength(0);
+});
+it.each(['consultation','session','unmount'] as const)("받은 좌우 이미지도 %s 경계에서 모두 해제한다",async boundary=>{
+  let count=0;vi.mocked(URL.createObjectURL).mockImplementation(()=>`blob:loaded-${++count}`);api.fetchMediaBlob.mockResolvedValue(new Blob(['image']));
+  const {wrapper,selected,pinia,auth}=await openWithFootprints(['LEFT','RIGHT']);await wrapper.get('[data-test="side-by-side"]').trigger('click');await flushPromises();
+  if(boundary==='consultation') selected.value={access:{kind:'staff',consultationId:'00000000-0000-4000-8000-000000000199'}};
+  if(boundary==='session') useSessionStore(pinia).expire('ACCOUNT_DISABLED',auth.stored()!.accessToken);
+  if(boundary==='unmount') { mounted.splice(mounted.indexOf(wrapper),1);wrapper.unmount(); }
+  await flushPromises();expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:loaded-1');expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:loaded-2');
+  expect(bodyFind('[data-test="side-by-side-viewer"]')).toBeNull();
+});
+
+it("사진이 있어도 추가 카드를 유지하며 파일 없음으로 표시하지 않는다", async()=>{
+  api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()]));const {wrapper}=await open();
+  expect(wrapper.get('[data-slot="FOOT_PHOTO"]').text()).not.toContain('아직 올리지 않았습니다');
+  expect(wrapper.find('[data-slot="FOOT_PHOTO"] [data-test="upload-input"]').exists()).toBe(true);
+});
+it("진행 중 발도장 칸은 새 업로드 대신 같은 ID 완료 확인과 삭제만 제공한다", async()=>{
+  const asset=syntheticMediaAsset({mediaType:'FOOTPRINT',laterality:'LEFT',status:'PENDING'});
+  api.listMedia.mockResolvedValue(syntheticMediaList([asset]));const {wrapper}=await open();
+  const card=wrapper.get('[data-slot="FOOTPRINT-LEFT"]');expect(card.findAll('input[type="file"]')).toHaveLength(0);
+  expect(card.find('details').exists()).toBe(false);
+  await button(wrapper,'업로드 완료 확인').trigger('click');await flushPromises();
+  expect(api.completeMediaUpload).toHaveBeenCalledWith(access,asset.id);expect(api.requestMediaUpload).not.toHaveBeenCalled();
+});
+it.each([[true,'기본 필요'],[false,'선택 항목'],[undefined,'유형 확인 후 결정']] as const)("발도장 필요값 %s은 그대로 표시한다",async (footprintRequired,label)=>{
+  const {wrapper}=await open({footprintRequired});expect(wrapper.get('[data-slot="FOOTPRINT-LEFT"]').text()).toContain(label);
+});
+
+
+describe("Task 13 P2 제출 사진의 별도 품질 기록", () => {
+  const asset = () => syntheticMediaAsset({ source: "QUESTIONNAIRE" });
+  it.each(["PRACTITIONER", "ADMIN"] as const)("%s도 서버 권한과 명시 연결이 있어야 품질만 기록한다", async role => {
+    const original = asset(); api.listMedia.mockResolvedValue(syntheticMediaList([original]));
+    const { wrapper } = await open({ readonlyIds: [original.id], allowSubmittedAssessment: true }, role);
+    expect(button(wrapper, '품질 확인 기록 저장')).toBeDefined();
+    const card = wrapper.get('.media-card'); await card.get('select').setValue('UNUSABLE');
+    await button(wrapper,'품질 확인 기록 저장').trigger('click'); expect(api.assessMedia).not.toHaveBeenCalled();
+    await card.get('textarea').setValue('합성 흐림');
+    api.assessMedia.mockResolvedValue({ ...original, assessment: { version: 1, quality: 'UNUSABLE', reason: '합성 흐림', recordedAt: '2026-10-30T00:00:00Z' } });
+    await button(wrapper,'품질 확인 기록 저장').trigger('click'); await flushPromises();
+    expect(api.assessMedia).toHaveBeenCalledWith(original.id,{version:0,quality:'UNUSABLE',reason:'합성 흐림'});
+    expect(api.removeMedia).not.toHaveBeenCalled();expect(api.requestMediaUpload).not.toHaveBeenCalled();expect(api.saveMediaSlot).not.toHaveBeenCalled();
+    expect(wrapper.findAll('input[type="file"], [data-test="remove"], [data-test="replace"]')).toHaveLength(0);
+    expect(button(wrapper,'다른 파일로 교체')).toBeUndefined();
+  });
+  it.each(['no-permission','disabled','plain-readonly','public','staff-asset'] as const)("%s에서는 제출 사진 품질 연결이 파일 권한을 넓히지 않는다", async mode => {
+    const original=asset(); if(mode==='staff-asset') original.source='STAFF';
+    api.listMedia.mockResolvedValue(syntheticMediaList([original],mode!=='no-permission'));
+    const {wrapper}=await open({readonlyIds:[original.id],allowSubmittedAssessment:mode!=='plain-readonly',disabled:mode==='disabled',...(mode==='public'?{access:{kind:'public' as const,token:'SyntheticPublicMediaToken'}}:{})});
+    const save=button(wrapper,'품질 확인 기록 저장');
+    if(mode==='disabled') { expect(save).toBeDefined();expect(save.attributes('disabled')).toBeDefined(); }
+    else expect(save).toBeUndefined();
+    expect(wrapper.findAll('input[type="file"], [data-test="remove"]')).toHaveLength(0);
+  });
+  it.each([409,503])("품질 %s 뒤 원래 버전·사유로만 재확인하고 이탈/미저장 입력을 지킨다", async status => {
+    const original=asset();api.listMedia.mockResolvedValue(syntheticMediaList([original]));
+    const {wrapper,router}=await open({readonlyIds:[original.id],allowSubmittedAssessment:true});
+    expect(button(wrapper,'품질 확인 기록 저장')).toBeDefined();
+    await wrapper.get('.media-card textarea').setValue('작성 중인 합성 메모');
+    await router.push('/away');await flushPromises();expect(router.currentRoute.value.path).toBe('/media');
+    await bodyButton('계속 작성').trigger('click');
+    api.assessMedia.mockRejectedValue(new ApiError(status,status===409?'VERSION_CONFLICT':'INTERNAL_ERROR'));
+    await button(wrapper,'품질 확인 기록 저장').trigger('click');await flushPromises();
+    expect(wrapper.get('.media-card select').attributes('disabled')).toBeDefined();
+    const latest={...original,assessment:{version:7,quality:'USABLE' as const,reason:'다른 개정',recordedAt:null}};
+    api.listMedia.mockResolvedValue(syntheticMediaList([latest]));
+    await button(wrapper,'파일 목록 다시 확인').trigger('click');await flushPromises();
+    expect((wrapper.get('.media-card textarea').element as HTMLTextAreaElement).value).toBe('작성 중인 합성 메모');
+    await button(wrapper,'같은 파일 요청 다시 확인').trigger('click');await flushPromises();
+    expect(api.assessMedia.mock.calls).toEqual(Array(2).fill([original.id,{version:0,quality:'NEEDS_REVIEW',reason:'작성 중인 합성 메모'}]));
+  });
+});
+it("좌우 보기의 조작 이름은 쪽을 포함한다", async()=>{
+  api.fetchMediaBlob.mockResolvedValue(new Blob(['synthetic'])); const {wrapper}=await openWithFootprints(['LEFT','RIGHT']);
+  await wrapper.get('[data-test="side-by-side"]').trigger('click');await flushPromises();
+  for(const [side,label] of [['LEFT','왼쪽'],['RIGHT','오른쪽']]) {
+    const buttons=bodyGet(`figure[data-side="${side}"]`).findAll('button');
+    expect(buttons.map(button=>button.attributes('aria-label'))).toEqual(['확대','축소','90도 회전'].map(action=>`${label} 발도장 ${action}`));
+  }
+});
+
+
+it.each(['session','consultation'] as const)("제출 사진 품질 요청도 %s 경계 뒤 늦은 결과를 적용하지 않는다", async boundary => {
+  const original=syntheticMediaAsset({source:'QUESTIONNAIRE'});api.listMedia.mockResolvedValue(syntheticMediaList([original]));
+  const gate=deferred<MediaAsset>();api.assessMedia.mockReturnValue(gate.promise);
+  const {wrapper,selected,pinia,auth}=await open({readonlyIds:[original.id],allowSubmittedAssessment:true});
+  await wrapper.get('.media-card select').setValue('USABLE');await button(wrapper,'품질 확인 기록 저장').trigger('click');await flushPromises();
+  expect(wrapper.get('.media-card select').attributes('disabled')).toBeDefined();
+  api.listMedia.mockResolvedValue(syntheticMediaList());
+  if(boundary==='session') useSessionStore(pinia).expire('ACCOUNT_DISABLED',auth.stored()!.accessToken);
+  else selected.value={access:{kind:'staff',consultationId:'00000000-0000-4000-8000-000000000199'},readonlyIds:[original.id],allowSubmittedAssessment:true};
+  await flushPromises();gate.resolve({...original,assessment:{version:1,quality:'USABLE',reason:'늦은 개정',recordedAt:null}});await flushPromises();
+  expect(wrapper.find('.media-card').exists()).toBe(false);expect(wrapper.text()).not.toContain('늦은 개정');
+});
+it("품질 허용 연결에서도 재조회한 서버 canEdit=false는 편집을 닫는다",async()=>{
+  const original=syntheticMediaAsset({source:'QUESTIONNAIRE'});const before=JSON.stringify(original);api.listMedia.mockResolvedValue(syntheticMediaList([original]));
+  const {wrapper}=await open({readonlyIds:[original.id],allowSubmittedAssessment:true});
+  await wrapper.get('.media-card textarea').setValue('합성 미저장 메모');
+  api.listMedia.mockResolvedValue(syntheticMediaList([original],false));await button(wrapper,'파일 목록 다시 확인').trigger('click');await flushPromises();
+  expect(button(wrapper,'품질 확인 기록 저장')).toBeUndefined();expect(api.assessMedia).not.toHaveBeenCalled();
+  expect(wrapper.findAll('input,select,textarea')).toHaveLength(0);expect(JSON.stringify(original)).toBe(before);
 });
