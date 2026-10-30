@@ -49,9 +49,10 @@ async function focusHashTarget(): Promise<void> {
 watch(() => route.hash, () => { void focusHashTarget(); });
 async function focusFirstError(): Promise<void> {
   await nextTick();
-  const target = root.value?.querySelector<HTMLElement>('[aria-invalid="true"], .work-error-summary');
-  const details = target?.closest("details");
-  if (details) details.open = true;
+  if (disposed) return;
+  const target = root.value?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? root.value?.querySelector<HTMLElement>(".work-error-summary");
+  let parent = target?.parentElement;
+  while (parent) { if (parent instanceof HTMLDetailsElement) parent.open = true; parent = parent.parentElement; }
   target?.focus();
 }
 const removeAfterLoad = editor.onAfterLoad(focusHashTarget);
@@ -84,8 +85,7 @@ onUnmounted(() => { clearTimeout(successTimer); });
     <OriginalAnswers v-else-if="tab === 'questionnaire'" :submission="work.submission" :visit="work.visit" :base="base" />
     <template v-else-if="draft">
       <section class="surface-card form-stack"><h2>저장된 방문 기록</h2><p>{{ storedVisitText }}</p><p class="field-help">저장할 때마다 별도 개정 기록을 남깁니다. 아래 입력 상태는 저장된 확인 완료 표시를 바꾸지 않습니다.</p></section>
-      <ConnectedVisitForm v-model:draft="draft" :submission="work.submission" :disabled="locked" :errors="errors" :caution-ids="work.safetyFlags.map(flag => flag.questionId)" :media-path="`${base}/media`" />
-      <div v-if="Object.keys(errors).length" class="surface-card work-error-summary" tabindex="-1"><strong>입력 확인</strong><ul><li v-for="(error, key) in errors" :key="key">{{ key }} · {{ error }}</li></ul></div>
+      <ConnectedVisitForm v-model:draft="draft" :submission="work.submission" :disabled="locked" :errors="errors" :caution-ids="work.safetyFlags.map(flag => flag.questionId)" :media-path="`${base}/media`" :reset-key="editor.resetGeneration.value" :capture="workspace.steps.value?.capture ?? null" :capture-loading="workspace.stepsLoading.value" />
       <UiNotice v-if="successVisible && message?.tone === 'success'" live tone="success" :title="message.title">{{ message.body }}</UiNotice>
       <WorkActionBar :status-text="actionStatus" :tone="message?.tone">
         <template v-if="work.permissions.canSave && !blocked && !frozen" #secondary><button class="secondary-button" type="button" :disabled="!canSave || saving" @click="save('DRAFT')">{{ saving ? '저장 중…' : '작성 중으로 저장' }}</button></template>

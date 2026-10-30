@@ -94,7 +94,11 @@ describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
     await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
     const rail = wrapper.get('[data-test="step-rail"]');
     expect(rail.text()).toContain("확인 중"); expect(rail.text()).not.toContain("확인 불가"); expect(rail.text()).not.toContain("미등록");
+    expect(wrapper.get('[data-test="capture-summary"]').text()).toContain("촬영 상태 확인 중");
+    expect(wrapper.get('[data-test="capture-summary"]').text()).not.toContain("미등록");
     pending.reject(new Error("synthetic offline")); await flushPromises();
     expect(rail.text()).not.toContain("확인 중"); expect(rail.text()).toContain("일부 확인 불가");
+    expect(wrapper.get('[data-test="capture-summary"]').text()).toContain("촬영 상태 확인 불가");
+    expect(wrapper.get('[data-test="capture-summary"]').text()).not.toContain("미등록");
   });
 });

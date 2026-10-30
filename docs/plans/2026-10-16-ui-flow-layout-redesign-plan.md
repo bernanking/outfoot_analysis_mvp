@@ -2654,6 +2654,8 @@ it("나머지 답은 묶음별로 접히고 문항 코드는 보조 글자로만
 
 ### Task 12: ③ 방문상담 재구성(구역·3택 확인·접기·촬영 요약)
 
+**현재 구현 기준:** 2026-10-30 Task 12 본 구현·선택 P3 두 건·키 순서 회귀 보완까지 Claude ‘다음 묶음(Task 13) 진행’ 판정을 받았습니다. 아래 원래 예시와 다른 부분은 절 끝의 실행·보완·최종 검토 기록을 우선합니다. QR/터치 분기는 Task 17에 남기고 이번에는 동작하는 ④ 이동 링크만 제공합니다. Task 13 이후는 미착수입니다.
+
 **Files:**
 - Create: `apps/web/src/components/work/visitLayout.ts`, `visitLayout.test.ts`
 - Create: `apps/web/src/components/work/visitErrors.ts`(오류 키 → 라벨·연결 ID, 최종 검토 R5), 테스트는 `visitLayout.test.ts`에 함께
@@ -2670,7 +2672,7 @@ it("나머지 답은 묶음별로 접히고 문항 코드는 보조 글자로만
   - `errorAnchor(key: string): string | null`·`errorLabel(key: string, definition: QuestionnaireDefinition | undefined): string`(`visitErrors.ts`) — 오류 요약의 연결 대상과 라벨. 내부 경로(`fields.V04` 등)는 화면에 쓰지 않습니다
   - **입력 ID 규칙(최종 검토 R5, 현행 유지)**: 방문 필드 `visit-{id}`, 추가 유형 답변 `additional-{id}`, 확인값 `confirmed-{id}`(모두 `WorkFieldInput`의 `prefix`), 확인 상태 `confirm-status-{id}`, 정정 이유 `confirm-reason-{id}`, 확인 메모 `confirm-note-{id}`, 확인 항목 묶음 `confirmation-{id}`(기존 해시 링크 대상), 각 입력의 라벨 `{입력 ID}-label`, 오류 `{입력 ID}-error`. 같은 문항(예: 추가 유형 `N02`와 그 확인값)이 두 영역에 나와도 접두사가 달라 겹치지 않습니다. 이전 판의 ‘입력 id를 `visit-${field.id}`로 고정’ 지시는 삭제합니다(Codex 메모리 검사에서 `visit-N02-label`·`visit-N02-error` 중복 확인).
 
-- [ ] **Step 1: 실패 테스트(배치 정의)**
+- [x] **Step 1: 실패 테스트(배치 정의)**
 
 ```ts
 import { visitFields } from "@outfoot/questionnaire-definitions";
@@ -2689,9 +2691,9 @@ describe("방문상담 구역 배치", () => {
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/visitLayout.test.ts` / Expected: FAIL
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/visitLayout.test.ts` / Expected: FAIL
 
-- [ ] **Step 3: 배치 구현**
+- [x] **Step 3: 배치 구현**
 
 ```ts
 // visitLayout.ts — 문항 의미·필수 여부는 정의 패키지 그대로, 배치만 정합니다(시안 VisitTab의 구역 구성).
@@ -2716,7 +2718,7 @@ export function sectionOf(fieldId: string): VisitSectionKey {
 
 Task 12 착수 시 `packages/questionnaire-definitions/src/visit.ts`의 실제 필드 ID 목록으로 `primary`를 대조하고(Step 1 두 번째 테스트가 보장), 정의에 없는 ID는 제거한다.
 
-- [ ] **Step 4: 실패 테스트(화면)**
+- [x] **Step 4: 실패 테스트(화면)**
 
 ```ts
 // ConnectedVisitForm.test.ts — 하네스: mountVisitForm(options)는 'onUpdate:draft'를 setProps로 되돌려 v-model처럼 연결하고,
@@ -2887,9 +2889,9 @@ it.each([
 });
 ```
 
-- [ ] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/ConnectedVisitForm.test.ts src/components/work/visitLayout.test.ts` / Expected: FAIL
+- [x] **Step 5: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/work/ConnectedVisitForm.test.ts src/components/work/visitLayout.test.ts` / Expected: FAIL
 
-- [ ] **Step 6: 화면 구현**
+- [x] **Step 6: 화면 구현**
 
 - `ConnectedVisitForm.vue`: `groups`(`:35`)를 `visitSections` 기반으로 교체 — 구역마다 `section.visit-section > h2` + `primary` 필드 + `details > summary “▸ 나머지 {{ scopeLabel }} 항목 {{ rest.length }}”` + 나머지 필드. 구역 2는 확인 항목 목록(`ConfirmationItem` 반복, 주의 출처 항목 먼저 — 현행 `draftCautions`). 섹션 제목의 `· V01~V10` 제거. 구역 4 끝에 `CaptureSummaryCard`(`steps.capture` 기준 “왼쪽 등록됨 · 오른쪽 미등록”처럼 **등록 여부만** 표시 — 단계 요약에는 좌우별 품질값이 없으므로 ‘사용 가능’을 쓰지 않음, 2026-10-18 Codex 지적 4; 품질 확인 필요 건수가 있으면 “품질 확인 필요 N” 추가, `steps`가 null이면 “촬영 상태 확인 불가”, `[휴대폰으로 촬영 (QR)]`, `RouterLink “④에서 확인 →”` — 터치 기기에서는 QR 없이 `RouterLink “④에서 촬영 →”` 하나로 바꾸는 분기는 Task 17에서 연결, U3). PV09/PV10 안내 상자 삭제.
   - 새 prop `resetKey: number`(편집기의 `resetGeneration`)를 받아 각 `ConfirmationItem`에 넘깁니다.
@@ -2974,12 +2976,87 @@ const errorFor = (suffix: "" | ".value" | ".reason" | ".note") => props.errors[`
   - **확인 메모**는 모든 모드에서 `UiField id="confirm-note-{id}" label="확인 메모" :required="noteMarked" data-test="note"` + `textarea`(`maxlength="1000"`, 오류 `errorFor(".note")`를 `confirm-note-{id}-error`로 연결)로 보입니다. 저장된 메모를 그대로 보여 주고(보존), 입력으로 고치며(수정), ‘현재 저장값으로 다시 시작’이면 부모가 내려준 저장값으로 돌아갑니다(초기화).
   - `resetKey`는 편집기의 `resetGeneration`(실제 `resetDraft()`마다 +1 — 같은 상담 버전으로 다시 시작해도 바뀜, 재검토 F1)을 넘깁니다.
 
-- [ ] **Step 7: 통과 확인**
+- [x] **Step 7: 통과 확인**
 
 Run: `npm run test --workspace @outfoot/web`
 Expected: PASS. 기존 방문 저장·충돌·결과 불명 테스트(`WorkDraft.test.ts`, `WorkConsistency.test.ts`, `ConsultationWorkPanel.test.ts`)는 선택자 갱신 외 기대값 변경 없이 통과. 갱신이 필요한 선택자(2026-10-19 기준): 점수 `#visit-V04`의 `select` 값 지정 → `#visit-V04 input[value="7"]`, 확인 상태 `#visit-safety select` → `#visit-safety fieldset[id^="confirm-status-"] input:checked`, 정정 이유 `#visit-safety input` → `[id^="confirm-reason-"]`. `#additional-P01-label`·`#visit-V02`처럼 ID 규칙을 그대로 쓰는 선택자는 바꾸지 않습니다(R5로 ID 유지).
 
-- [ ] **Step 8: 검토 준비**
+- [x] **Step 8: 검토 준비**
+
+#### Task 12 실행 기록 · 2026-10-30 (Codex)
+
+**상태: 구현·로컬 단위/컴포넌트 검증 완료, Claude 검토 대기.** 기준 `5d6c871`이며 시작 시 작업 트리는 깨끗했다. Task 11의 Claude ‘다음 묶음 진행’과 원답 후보별 확인 상태/Task 13 환자 사진 기준이 포함된 현재 코드를 대조했다. Task 13 이후·원격 전환은 시작하지 않았고 커밋/푸시/하위 에이전트는 없다.
+
+**변경과 보존**
+
+- `visitLayout.ts`의 다섯 구역과 primary ID를 실제 `visitFields` 정의에 대조했다. `ConnectedVisitForm`은 상담 유형/추가 유형을 유지하고 나머지 칸을 scope별 `details`로 접는다. 접힌 입력은 마운트/저장값을 유지하며, 조건부 표시·`pruneHidden`·미측정 수치 제거·환자 원선택 해제 금지 규칙은 그대로다. 양쪽 유형의 실제 표시 필드가 DOM에 중복/누락 없이 나타나는 검사도 추가했다.
+- `ConfirmationItem`의 세 편집 모드는 기존 두 상태와 value/reason/note로 변환한다. 원답과 같은 정정값도 편집 모드를 유지하며 원답 읽기는 해당 항목의 원답을 표시한다. 미확인은 value/reason을 비우고 note는 유지한다. 메모는 세 모드에서 입력하며 필수 표시는 `draftCautions.includes(field.id)`와 확인 상태, 펼침/정렬/출처는 `field.question`으로 구분한다. 실제 검증기로 C05·비주의 C03·C07_DETAIL/C10_DETAIL의 판정을 확인했다. 확인자/시각·원답/개정은 새로 쓰지 않는다.
+- `WorkFieldInput`은 점수/짧은 단일/10개 LR 발가락 복수를 기존 Task 6 부품으로 연결한다. 0과 undefined, 선택 해제, disabled, ID 접두사·오류 연결을 유지한다. optionsFrom 단일/긴 단일은 select, 다른 복수는 기존 toggleOption, 텍스트/정수/토글은 기존 입력을 유지한다.
+- 오류 요약은 내부 키 대신 정의의 라벨을 사용한다. `visitErrors`가 연결 ID를 만들고 폼의 DOM 갱신 뒤 실제 존재하는 입력만 링크한다. 닫힌 조상 details를 열고 초점을 옮긴다. 기존 `focusFirstError`는 요약이 상단으로 이동한 뒤에도 첫 invalid 입력을 먼저 고르고 없으면 요약으로 이동하도록 보완했다. 해시 훅의 등록/해제·onMounted 시점은 유지했다.
+- `CaptureSummaryCard`는 현재 workspace의 capture와 기존 stepsLoading을 전달받아 좌우 9조합·품질 확인 건수·조회 중/실패/미등록을 구분한다. 등록을 품질 합격/분석 성공으로 쓰지 않으며 ④ 링크만 제공한다. `useConsultationWork`의 load/save/reset/409/결과 불명·권한 로직은 변경하지 않았고 `resetGeneration`을 자식에 전달했다.
+
+**예시와의 차이 및 판단(Ruling)**
+
+1. 초기 모드/같은 값 비교는 예시의 JSON.stringify 대신 이미 검증기가 쓰는 `sameVisitValue`를 재사용했다. 순서만 다른 복수 선택을 새 정정으로 추정하지 않는다. readonly 정의 값은 부모에서 기존 mutable DTO로 복사하며 계약을 바꾸지 않는다.
+2. 텍스트·정수·토글에 UiField 래퍼를 추가하라는 예시 대신 이미 연결된 label/id/오류 구조를 유지했다. 정정 이유/메모에는 UiField를 사용한다. 발가락 전용 부품은 실제 LR1~5 열 개 옵션인 경우에만 적용해 임의 부분 목록에 선택지를 늘리지 않는다.
+3. 계획의 nth-of-type 고정 선택자는 상담 유형/추가 유형/구역에 영향을 받아 구역·필드 선택자로 대조했다. 기존 저장 테스트는 select 설정을 라디오 조작으로, 정정 입력 전 ‘값 정정’ 선택으로 옮겼다. PV09 안내 제거는 촬영 요약으로 검사를 바꿨다. 저장 payload·원답·확인자/시각·409·결과 불명·세션 기대값은 약화하지 않았다.
+4. `workspace.stepsLoading`은 기존 내부 ref를 UI context에 노출했을 뿐 서버 DTO/요청/SQL 변경이 아니다. 계획에 적힌 QR 버튼 자리는 미동작 UI로 만들지 않았으며 Task 17에서 생성/기기 분기와 함께 연결한다(이번 사용자 범위).
+5. 매핑 형식이 맞더라도 현재 정정 모드/유형에 입력이 없으면 링크를 만들지 않는다. 후보 ID 생성과 실제 DOM 존재 확인을 분리하고, 없는 입력 3개를 링크하던 실패를 재현 후 보완했다.
+
+**이번 검증(이전/부분 결과와 합산하지 않음)**
+
+- RED: 구현 전 폼 검사에서 구역/세 확인 모드/접힘/선택 부품 등 **AssertionError 9건**을 확인했다. 같은 실행의 없는 DOM을 get한 오류 8건, 새 모듈 미존재, 초기 타입 readonly 오류는 기능 RED 건수로 세지 않았다. 이미 통과한 저장 메모 보호도 RED가 아니다. 추가 링크 검사에서 실제 입력 없는 오류 3개가 링크되던 **AssertionError 1건**을 확인하고 수정했다.
+- GREEN: `npm run test --workspace @outfoot/web -- src/components/work src/components/workspace` — **15파일 180건**. 이후 `npm run test --workspace @outfoot/web` — **58파일 869건, 실패 0**. 앞선 부분/실패 재실행·이전 822/1,591/315건과 합산하지 않는다. 새 폼20·배치/오류10·촬영10건은 위 전체에 포함된다.
+- `npm run typecheck`, `npm run lint -- --max-warnings=0` 통과. `npm run build`, `npm run web:build-node` 및 각 번들 비밀값 검사 통과. 기존 500kB chunk 경고는 남는다. `git diff --check`와 신규 7파일의 줄 끝 공백 검사도 통과했다.
+- 증거는 jsdom DOM/초점·실제 공유 검증기·서비스 대역이다. root 전체 npm test, API/Worker 빌드·DB/Auth/S3·서버/컨테이너·브라우저/실기기·Deno·원격은 미실행이다. 서버 계약/SQL/정의/검증기/의존성은 변경하지 않았다.
+
+**인계**
+
+- Task 13: ④ QUESTIONNAIRE 출처 제외+② 안내의 실제 구현/혼합 출처 검사. ② mediaIds 읽기 전용·원답 후보 확인됨/미확인 표시는 이번에 변경하지 않았다.
+- Task 17: QR 생성·촬영 화면·터치/PC 분기. 현재 촬영 요약은 ④ 이동만 가능하다.
+- Task 23: 보류 기준선 캡처, 실제 높이/태블릿 배치·details 조작·고정 행동 바 가림·초점 가시성·inert/화면 낭독기. jsdom을 실제 배치 통과로 대신하지 않는다.
+- Claude: 이번 diff와 미추적 신규 파일을 검토한 뒤 다음 묶음 판단. 기존 M07/M08·미정 정책 게이트 유지.
+
+---
+
+#### Task 12 Claude 검토 후 P3 보완 · 2026-10-30 (Codex)
+
+사용자가 전달한 Claude 검토는 **다음 묶음(Task 13) 진행, 필수 보완 없음**입니다. 위 본 구현의 검토 대기와 869건은 당시 이력으로 보존합니다. 선택 P3 두 건만 현재 Task 12에 보완했고, 이 보완은 Claude 재검토 대기입니다. Task 13 이후를 시작하지 않았습니다.
+
+- **P3-1(사용성):** `ConfirmationItem.vue`가 정정 모드를 떠날 때 정정값·이유를 현재 부품의 메모리에만 복사합니다. 다시 정정 모드를 선택하면 복원하며 `0`·`undefined`를 원답으로 바꾸지 않습니다. 메모는 현재 초안의 최신 값을 사용합니다. 현재 저장 대상은 기존대로 미확인에서 값/이유를 비우고, 원답 확인에서 원답/빈 이유를 사용합니다. 임시 보관은 브라우저 저장소·API·원답에 쓰지 않으며 `resetKey` 변경/언마운트 때 폐기합니다. 저장·재조회가 편집기를 실제 초기화하는 조건은 기존 `resetGeneration`에 따르고, 작성 중 재조회·409·결과 불명·이탈 보호 로직은 변경하지 않았습니다.
+- **P3-2(오류 연결):** 실제 `visitSaveRequestSchema`가 복수 선택 원소 길이 오류에서 `confirmations.C05.value.0`을 만드는 것을 메모리 실행과 단위 검사로 확인했습니다. `visitErrors.ts`는 `.value` 뒤 숫자 인덱스 하나만 같은 확인값 라벨/그룹에 연결합니다. `ConfirmationItem`의 입력 오류도 그 매핑을 재사용해 요약 링크뿐 아니라 그룹의 오류 문구/aria 연결을 맞췄습니다. 현재 없는 입력에는 기존대로 링크를 만들지 않습니다. 스키마·검증기는 변경하지 않았습니다.
+- **보호 검사:** 두 모드 경유 복원·현재 payload 정리·최신 메모·resetKey 초기화·0/미입력·실제 스키마 경로/그룹 초점 6건, 실제 편집기/라우터/세션과 서비스 대역을 연결한 저장·깨끗한 재조회·경로 이동·세션 종료/재로그인 4건을 추가했습니다. 마지막 4건은 새 수명 경계 보호 사례이며 수정 전 RED로 합산하지 않습니다. 초기 경계 하네스는 ‘원답 확인으로 돌아오면 dirty가 반드시 false’라고 가정해 2건 실패했습니다. 현행 편집기의 JSON 키 순서 비교를 확인한 뒤 미확인 기준값으로 돌아오는 정확한 clean 상태로 고쳤으며, 기존 dirty/load/이탈 로직을 바꾸지 않았습니다.
+- **RED/GREEN:** 첫 6건 모두 수정 전 **AssertionError** → 수정 후 통과. 관련 `work`/`workspace` **15파일 190건**, 웹 전체 **58파일 879건**, 실패 0. 부분 결과·앞선 869건·Claude의 599건은 합산하지 않습니다. 전체 typecheck·lint(`--max-warnings=0`)·기존/Node 웹 production 빌드 및 번들 비밀값 검사 통과. 기존 500kB chunk 경고는 유지합니다.
+- **범위:** 제품 변경은 `ConfirmationItem.vue`·`visitErrors.ts`, 검사 변경은 `ConnectedVisitForm.test.ts`·`visitLayout.test.ts`·`ConsultationWorkPanel.test.ts`입니다. 기존 Task 12 미커밋 변경을 보존했습니다. 실제 서버/DB/Auth/S3·브라우저/실기기·컨테이너·원격은 실행하지 않았습니다. jsdom/서비스 대역을 실제 통합 또는 실제 초점 가시성 통과로 기록하지 않습니다. Task 13/17/23와 M07/M08 인계는 위 기록 그대로입니다.
+
+---
+
+#### Task 12 확인 항목 키 순서 회귀 보완 · 2026-10-30 (Codex)
+
+사용자가 전달한 Claude 재검토는 **앞선 선택 P3 두 건 해소·다음 묶음 진행**입니다. 추가로 지적된 Task 12 본 구현의 dirty 회귀 1건을 Task 13 착수 전에 보완했습니다. 이번 보완은 구현/관련 로컬 검증 완료이며 독립 재검토 결과는 아직 없습니다. 위 기록의 검토 대기/수치는 해당 회차의 이력이고 Task 13 이후는 여전히 미착수입니다.
+
+- **이전 판단 정정:** 앞선 P3 기록에서 확인됨 기준 재조회·이동 실패 2건을 ‘원답 확인 후 반드시 clean이라는 하네스 가정 오류’로 분류한 판단은 잘못됐습니다. `5d6c871`의 기존 setter는 저장된 객체의 메모·이유를 수정해 키 순서를 유지했지만 Task 12의 `setConfirmationItem`은 value를 마지막에 붙였습니다. 미확인 기준으로 바꾼 검사는 수명 경계만 확인했으며 확인됨 기준의 회귀를 가렸습니다. 당시 기록은 삭제하지 않고 이 문단으로 정정합니다.
+- **제품 수정:** `ConnectedVisitForm.vue`의 `setConfirmationItem`만 `status → (CONFIRMED이고 value가 있으면 복사한 value) → reason → note` 순서로 구성합니다. 값 복사·미확인 값 제거·pruneHidden은 유지합니다. `useConsultationWork`의 dirty 비교·초기화·load/save·409·결과 불명·이탈 로직은 변경하지 않았습니다. 앞선 정정 입력 보관·배열 오류 연결도 그대로입니다.
+- **회귀 검사:** 실제 편집기·라우터·Pinia·화면과 서비스 대역으로, 저장된 확인 항목의 메모/이유를 고쳤다가 되돌리는 경우와 미확인/정정 모드를 거쳐 원답 확인으로 돌아오는 경우 4건을 추가했습니다. 변경 중 dirty, 복귀 후 clean·변경 취소 비활성, 상담 목록 이동 완료·모달 없음, 저장 요청 없음·원본 불변을 확인합니다. 목록 읽기 두 서비스만 합성 대역을 사용하고 실제 서버는 실행하지 않습니다. 기존 P3 경계 4건을 미확인/확인됨 두 기준의 8건으로 확장해, 확인됨으로 돌아온 뒤 재조회/이동도 직접 확인합니다.
+- **이번 검증:** 수정 전 `ConsultationWorkPanel.test.ts` **47건 중 AssertionError 6건/41건 통과**(복귀 4건·확인됨 기준 reload/route 2건). setter 수정 뒤 `npm run test --workspace @outfoot/web -- src/components/work src/components/workspace` **15파일 198건 통과**, 전체 `npm run typecheck`·`npm run lint -- --max-warnings=0` 통과. 이전 190/879건·Claude 검사와 합산하지 않습니다. `git diff --check` 통과·기존 미추적 신규 7파일 줄 끝 공백 0건입니다.
+- **범위/미실행:** 이번 변경은 제품 1파일·검사 1파일·이 실행 기록·진행 기록뿐이며 기존 작업 트리를 보존합니다. 웹 전체/루트 전체 테스트·빌드는 이번에 반복하지 않았습니다. 실제 서버·DB/Auth/S3·브라우저/실기기·컨테이너·원격·커밋/푸시/하위 에이전트는 실행하지 않았습니다. Task 13/17/23와 M07/M08 경계는 유지합니다.
+
+---
+
+#### Task 12 최종 검토 완료 · 2026-10-30
+
+사용자가 전달한 Claude 재검토 결과는 **키 순서 회귀 해소·새 결함/회귀 없음·다음 묶음(Task 13) 진행**입니다. 본 구현과 선택 P3 두 건을 포함해 Task 12 코드 검토를 완료했습니다. 위 회차별 검토 대기/실행 수치는 당시 이력으로 보존합니다.
+
+- Claude 보고: 관련 웹 work/workspace/consultations/ui **22파일 290건 통과(Vue 경고 0)**, 전체 typecheck·lint·diff 검사 통과. jsdom/서비스 대역이며 Codex의 관련198건·이전 웹전체879건과 합산하지 않습니다. Codex는 이번 문서 반영에서 테스트를 재실행하지 않았습니다.
+- 새로 건드린 미확인 항목(메모 없음)을 초안에 남기는 현재 동작은 기준 커밋에도 존재하며 이번 회귀가 아닙니다. ‘빈 미확인 항목 삭제’는 선택 제안으로만 남기고 구현하지 않습니다.
+- 키 순서 보완 뒤 웹 전체/빌드·번들 검사는 아직 재실행하지 않았습니다. 커밋 전 웹 전체 재검사를 권장 사항으로 남깁니다. 실제 서버/DB·브라우저/실기기 검수는 Task 23 범위이며, 이 검토 완료로 대체하지 않습니다.
+- 이번에는 README·작업 목록·이 계획·진행 기록의 상태만 갱신합니다. Task 13 이후·커밋/푸시·하위 에이전트·서버/DB/브라우저/원격 실행은 시작하지 않습니다. M07/M08 게이트도 유지합니다.
+
+---
+
+#### Task 12 커밋 전 검증 · 2026-10-30 (Codex)
+
+사용자의 커밋 요청에 따라 `npm run test --workspace @outfoot/web`를 다시 실행해 **58파일 887건, 실패 0**을 확인했습니다. 키 순서 회귀 보완 후 전체 웹 검사이며 이전 879건·관련198건·Claude290건과 합산하지 않습니다. 제품 코드는 마지막 typecheck/lint 통과 뒤 변경하지 않았으며, 빌드·번들·루트 전체 테스트·실제 서버/DB/브라우저 검사는 이 회차에서 재실행하지 않았습니다. 작업 트리의 Task 12 제품/테스트14파일(수정7+신규7)·문서7파일을 커밋 대상으로 확인했고, Git 제외 진행 기록/로그는 추가하지 않습니다. Task 13 실행과 푸시는 하지 않습니다.
 
 ---
 

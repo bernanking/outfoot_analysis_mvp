@@ -5,6 +5,7 @@ import type { ConsultationWorkController } from "./useConsultationWork";
 export interface WorkspaceInfo {
   work: Ref<ConsultationWorkResponse | null>;
   steps: Ref<WorkStepSummary | null>;
+  stepsLoading: Ref<boolean>;
   definitionSupported: ComputedRef<boolean>;
   reloadSteps(): Promise<void>;
   refreshWork(): void;

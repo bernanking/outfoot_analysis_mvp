@@ -58,7 +58,7 @@ watch([editor.reloading, editor.saving], () => { void flushRefresh(); });
 watch(work, () => { void reloadSteps(); });
 watch(() => session.status, status => { if (status !== "authenticated") { refreshQueued = false; summaryRequest++; steps.value = null; summaryOpen.value = false; stepsFailed.value = false; stepsLoading.value = false; } }, { flush: "sync" });
 provide(visitEditorKey, editor);
-provide(workspaceKey, { work, steps, definitionSupported, reloadSteps, refreshWork });
+provide(workspaceKey, { work, steps, stepsLoading, definitionSupported, reloadSteps, refreshWork });
 
 // 정보 줄의 실제 높이만 관찰합니다. 고정 크기로 기기나 권한을 추측하지 않습니다.
 const root = ref<HTMLElement | null>(null);
