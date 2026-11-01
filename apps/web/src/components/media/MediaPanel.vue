@@ -10,13 +10,15 @@ import UiNotice from "../ui/UiNotice.vue";
 import UiConfirmDialog from "../ui/UiConfirmDialog.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import MediaSlotCard from "./MediaSlotCard.vue";
+import CaptureQr from "./CaptureQr.vue";
 import { useTouchInput } from "../../app/useTouchInput";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
 
-const props = withDefaults(defineProps<{ access: MediaAccess; disabled?: boolean; active?: boolean; readonlyIds?: readonly string[]; allowSubmittedAssessment?: boolean; footprintRequired?: boolean }>(), { disabled: false, active: true, readonlyIds: undefined, allowSubmittedAssessment: false, footprintRequired: undefined });
+const props = withDefaults(defineProps<{ access: MediaAccess; disabled?: boolean; active?: boolean; readonlyIds?: readonly string[]; allowSubmittedAssessment?: boolean; footprintRequired?: boolean; confirmBeforeUpload?: boolean; targetLabel?: string; showQr?: boolean }>(), { disabled: false, active: true, readonlyIds: undefined, allowSubmittedAssessment: false, footprintRequired: undefined, confirmBeforeUpload: false, targetLabel: "현재 상담", showQr: true });
 const emit = defineEmits<{ state: [state: { readyIds: string[]; busy: boolean; unresolved: boolean; hasAssets: boolean; loaded: boolean }] }>();
 const session = useSessionStore();
 const touch = useTouchInput();
+const qrConsultationId = computed(() => props.access.kind === "staff" && props.showQr && !touch.value ? props.access.consultationId : null);
 const staffWork = computed(() => props.access.kind === "staff" && !props.readonlyIds);
 const data = ref<MediaListResponse | null>(null);
 const loading = ref(false);
@@ -30,6 +32,8 @@ const refreshed = ref(false);
 const listNeedsConfirmation = ref(false);
 const selection = reactive({ mediaType: "FOOT_PHOTO" as MediaType, laterality: "UNSPECIFIED" as MediaLaterality, toeNumber: null as number | null, replaceAssetId: null as string | null });
 const chosenFile = shallowRef<File | null>(null);
+type CaptureCandidate = { file: File; previewUrl: string; epoch: number; consultationId: string; slotKey: string; selection: MediaSelection; targetLabel: string };
+const captureCandidate = shallowRef<CaptureCandidate | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const excludedIds = ref<string[]>([]);
 const assessments = reactive<Record<string, { version: number; quality: MediaQuality; reason: string }>>({});
@@ -49,15 +53,15 @@ const isPublic = computed(() => props.access.kind === "public");
 const footprintNeedLabel = computed(() => props.footprintRequired === undefined ? "유형 확인 후 결정" : props.footprintRequired ? "기본 필요" : "선택 항목");
 const assets = computed(() => (data.value?.assets ?? []).filter(asset => (!props.readonlyIds || props.readonlyIds.includes(asset.id)) && (!staffWork.value || asset.source !== "QUESTIONNAIRE") && asset.status !== "REMOVED" && String(asset.status) !== "REPLACED"));
 const readyIds = computed(() => assets.value.filter(asset => asset.status === "READY" && !excludedIds.value.includes(asset.id)).map(asset => asset.id));
-const unresolved = computed(() => uncertain.value || listNeedsConfirmation.value || !!pending.value || !!chosenFile.value || assets.value.some(asset => asset.status === "PENDING"));
+const unresolved = computed(() => uncertain.value || listNeedsConfirmation.value || !!pending.value || !!chosenFile.value || !!captureCandidate.value || assets.value.some(asset => asset.status === "PENDING"));
 const mutationUnlocked = computed(() => !!data.value?.canEdit && !props.disabled && !loading.value && !loadError.value && !busy.value && !uncertain.value && !pending.value);
-const canEdit = computed(() => !props.readonlyIds && mutationUnlocked.value);
+const canEdit = computed(() => !props.readonlyIds && mutationUnlocked.value && !captureCandidate.value);
 // readonlyIds는 원본 변경을 허용하지 않습니다. ②에서 명시 연결한 제출 사진의 별도 품질 기록만 엽니다.
 function assessmentAllowed(asset: MediaAsset): boolean {
   return !isPublic.value && !!data.value?.canEdit && asset.status === "READY" && assets.value.some(item => item.id === asset.id)
     && (!props.readonlyIds || props.allowSubmittedAssessment && asset.source === "QUESTIONNAIRE" && props.readonlyIds.includes(asset.id));
 }
-const canAssess = (asset: MediaAsset) => assessmentAllowed(asset) && mutationUnlocked.value;
+const canAssess = (asset: MediaAsset) => assessmentAllowed(asset) && mutationUnlocked.value && !captureCandidate.value;
 const dirtyAssessmentIds = computed(() => new Set((data.value?.assets ?? []).filter(asset => {
   const draft = assessments[asset.id]; return draft && (draft.version !== asset.assessment.version || draft.quality !== asset.assessment.quality || draft.reason !== (asset.assessment.reason ?? ""));
 }).map(asset => asset.id)));
@@ -65,7 +69,7 @@ const dirtySlotSides = computed(() => new Set((data.value?.slots ?? []).filter(s
   const draft = slots[slot.laterality]; return draft && (draft.version !== slot.version || draft.state !== (slot.state === "CAPTURE_UNAVAILABLE" ? "CAPTURE_UNAVAILABLE" : "NOT_PROVIDED") || draft.reason !== (slot.reason ?? ""));
 }).map(slot => slot.laterality)));
 const metadataDirty = computed(() => !!dirtyAssessmentIds.value.size || !!dirtySlotSides.value.size);
-const guard = useUnsavedGuard({ isDirty: () => !isPublic.value && (!!chosenFile.value || !!pending.value || uncertain.value || metadataDirty.value), isBusy: () => !isPublic.value && busy.value });
+const guard = useUnsavedGuard({ isDirty: () => !isPublic.value && (!!chosenFile.value || !!pending.value || !!captureCandidate.value || uncertain.value || metadataDirty.value), isBusy: () => !isPublic.value && busy.value });
 const typeLabel = (value: MediaType) => ({ FOOT_PHOTO: "전체 발 사진", NAIL_PHOTO: "발톱 사진", FOOTPRINT: "발도장" })[value];
 const sideLabel = (value: MediaLaterality) => ({ LEFT: "왼쪽", RIGHT: "오른쪽", UNSPECIFIED: "좌우 미지정" })[value];
 const qualityLabel = (value: MediaQuality) => ({ NEEDS_REVIEW: "품질 확인 필요", USABLE: "사용 가능", UNUSABLE: "사용 불가" })[value];
@@ -77,7 +81,7 @@ function closeViewer(): void { if (viewer.value) URL.revokeObjectURL(viewer.valu
 function clearPrivate(): void {
   transferAbort?.abort(); transferAbort=undefined;
   viewAbort?.abort(); viewAbort=undefined;
-  epoch++; closeViewer(); closeSideBySide(); removeTarget.value = null; data.value = null; chosenFile.value = null; pending.value = null; uncertain.value = false;
+  epoch++; closeViewer(); closeSideBySide(); clearCaptureCandidate(); removeTarget.value = null; data.value = null; chosenFile.value = null; pending.value = null; uncertain.value = false;
   busy.value = false; loading.value = false; viewing.value = false; listNeedsConfirmation.value = false; message.value = ""; loadError.value = ""; excludedIds.value = [];
   for (const key of Object.keys(assessments)) delete assessments[key];
   for (const key of Object.keys(slots)) delete slots[key];
@@ -97,6 +101,7 @@ async function refresh(): Promise<void> {
     const result = await listMedia(access);
     if (!ownerCurrent(owner)) return;
     data.value = result; refreshed.value = true; listNeedsConfirmation.value = false;
+    if (!result.canEdit) clearCaptureCandidate();
     for (const asset of result.assets) if (!preserveAssessments.has(asset.id)) assessments[asset.id] = { version: asset.assessment.version, quality: asset.assessment.quality, reason: asset.assessment.reason ?? "" };
     for (const slot of result.slots) if (!preserveSlots.has(slot.laterality)) slots[slot.laterality] = { version: slot.version, state: slot.state === "CAPTURE_UNAVAILABLE" ? "CAPTURE_UNAVAILABLE" : "NOT_PROVIDED", reason: slot.reason ?? "" };
   } catch (error) { if (ownerCurrent(owner)) { loadError.value = showError(error); refreshed.value = false; listNeedsConfirmation.value = true; } }
@@ -125,7 +130,30 @@ function applyMutationResult(result: unknown): void {
 // 카드에는 상태 머신을 복사하지 않습니다. 선택 순간의 대상 네 값을 부모에 고정합니다.
 function pickFromCard(file: File, target: MediaSelection): void {
   if (!canEdit.value) return;
+  // 확인 여부는 선택 순간에 고정하며, 이후 입력 방식이 바뀌어도 전송하지 않습니다.
+  if (props.access.kind === "staff" && (props.confirmBeforeUpload || touch.value)) {
+    const slotKey = target.mediaType === "FOOTPRINT" ? `FOOTPRINT-${target.laterality}` : target.mediaType;
+    const destination = target.mediaType === "FOOTPRINT" ? `${sideLabel(target.laterality)} 발도장` : `${typeLabel(target.mediaType)} · ${sideLabel(target.laterality)}${target.toeNumber ? ` ${target.laterality === 'LEFT' ? 'L' : 'R'}${target.toeNumber}` : ''}`;
+    try {
+      captureCandidate.value = { file, previewUrl: URL.createObjectURL(file), epoch, consultationId: props.access.consultationId, slotKey, selection: { ...target }, targetLabel: `${props.targetLabel} · ${destination}` };
+      message.value = "";
+    } catch { message.value = "선택한 사진의 미리보기를 만들지 못했습니다. 파일을 다시 선택해 주세요."; }
+    return;
+  }
   Object.assign(selection, target); chosenFile.value = file; void upload();
+}
+function clearCaptureCandidate(): void {
+  if (captureCandidate.value) URL.revokeObjectURL(captureCandidate.value.previewUrl);
+  captureCandidate.value = null;
+  if (fileInput.value) fileInput.value.value = "";
+}
+function confirmCapture(): void {
+  const candidate = captureCandidate.value;
+  if (!candidate) return;
+  if (!ownerCurrent(candidate.epoch) || props.access.kind !== "staff" || props.access.consultationId !== candidate.consultationId || props.readonlyIds) { clearCaptureCandidate(); return; }
+  if (!mutationUnlocked.value) return;
+  clearCaptureCandidate(); // 미리보기만 해제합니다. 같은 File은 기존 pending 상태 머신으로 넘깁니다.
+  Object.assign(selection, candidate.selection); chosenFile.value = candidate.file; void upload();
 }
 const footprintCards = computed(() => (["LEFT", "RIGHT"] as const).map(side => {
   const slot = data.value?.slots.find(item => item.laterality === side);
@@ -280,19 +308,20 @@ async function view(asset: MediaAsset, download = false): Promise<void> {
   finally { if (ownerCurrent(owner)) viewing.value = false; }
 }
 function toggleIncluded(id: string): void { if (props.disabled || busy.value || uncertain.value) return; excludedIds.value = excludedIds.value.includes(id) ? excludedIds.value.filter(item => item !== id) : [...excludedIds.value, id]; }
-function beforeUnload(event: BeforeUnloadEvent): void { if ((isPublic.value || session.status === "authenticated") && (busy.value || chosenFile.value || pending.value || metadataDirty.value)) { event.preventDefault(); event.returnValue = ""; } }
+function beforeUnload(event: BeforeUnloadEvent): void { if ((isPublic.value || session.status === "authenticated") && (busy.value || chosenFile.value || captureCandidate.value || pending.value || metadataDirty.value)) { event.preventDefault(); event.returnValue = ""; } }
 watch(() => session.status, status => { if (!isPublic.value && status !== "authenticated") clearPrivate(); }, { flush: "sync" });
 watch(() => props.active, active => { if (active && !data.value) void refresh(); }, { immediate: true });
 watch(accessKey, () => { clearPrivate(); if (props.active) void refresh(); }, { flush: "sync" });
-watch([readyIds, busy, unresolved, assets, data, loading, chosenFile], () => {
-  if (!disposed) emit("state", { readyIds: [...readyIds.value], busy: busy.value || loading.value, unresolved: unresolved.value, hasAssets: assets.value.length > 0 || !!chosenFile.value || !!pending.value, loaded: !!data.value });
+watch(() => props.disabled || !!props.readonlyIds, blocked => { if (blocked) clearCaptureCandidate(); }, { flush: "sync" });
+watch([readyIds, busy, unresolved, assets, data, loading, chosenFile, captureCandidate], () => {
+  if (!disposed) emit("state", { readyIds: [...readyIds.value], busy: busy.value || loading.value, unresolved: unresolved.value, hasAssets: assets.value.length > 0 || !!chosenFile.value || !!captureCandidate.value || !!pending.value, loaded: !!data.value });
 }, { immediate: true, flush: "sync" });
 window.addEventListener("beforeunload", beforeUnload);
 onBeforeUnmount(() => { disposed = true; clearPrivate(); window.removeEventListener("beforeunload", beforeUnload); });
 </script>
 
 <template>
-  <section v-if="isPublic || session.status === 'authenticated'" class="media-panel form-stack" aria-label="사진과 발도장 파일">
+  <section v-if="isPublic || session.status === 'authenticated'" class="media-panel form-stack" :class="{ 'media-panel--capture': confirmBeforeUpload }" aria-label="사진과 발도장 파일">
     <p v-if="staffWork" class="field-help">JPEG·PNG·WebP, 파일당 10MiB 이하. 좌우를 확인해 주세요. 등록은 분석 성공을 뜻하지 않습니다.</p>
     <UiNotice v-else title="사진 안내">JPEG·PNG·WebP, 파일당 10MiB 이하입니다. 전체 발과 문제 부위를 밝고 선명하게 촬영하고 좌우를 확인해 주세요. 파일 등록·수동 품질 확인은 측정이나 분석 성공이 아닙니다.</UiNotice>
     <UiNotice v-if="loadError" live tone="danger" title="파일 목록을 확인하지 못했습니다">{{ loadError }}</UiNotice>
@@ -311,24 +340,28 @@ onBeforeUnmount(() => { disposed = true; clearPrivate(); window.removeEventListe
           <div class="media-slots">
             <MediaSlotCard
               v-for="card in footprintCards" :key="card.side" kind="FOOTPRINT" :laterality="card.side" :footprint-slot="card.slot" :asset="card.asset"
-              :need="footprintRequired === undefined ? 'UNDECIDED' : footprintRequired ? 'REQUIRED' : 'OPTIONAL'" :can-edit="data.canEdit" :busy="!canEdit" :touch="touch" :viewing="viewing"
+              :need="footprintRequired === undefined ? 'UNDECIDED' : footprintRequired ? 'REQUIRED' : 'OPTIONAL'" :can-edit="data.canEdit" :busy="!canEdit" :touch="touch" :target-label="targetLabel" :viewing="viewing"
               :assessment="card.asset ? assessments[card.asset.id] : undefined" :slot-draft="slots[card.side]"
               @pick="pickFromCard" @view="view" @download="view($event, true)" @remove="askRemove" @complete="complete" @assess="assess"
               @quality="card.asset && (assessments[card.asset.id]!.quality = $event)" @assessment-reason="card.asset && (assessments[card.asset.id]!.reason = $event)"
               @slot-state="slots[card.side]!.state = $event" @slot-reason="slots[card.side]!.reason = $event" @save-slot="saveSlot(card.side)"
-            />
+            >
+              <template #capture-qr><CaptureQr v-if="qrConsultationId" :consultation-id="qrConsultationId" :disabled="!canEdit" /></template>
+            </MediaSlotCard>
           </div>
         </section>
         <section class="form-stack">
           <h2>전체 발·발톱 사진</h2><p class="field-help">여러 장을 등록할 수 있습니다. 발도장을 포함해 상담당 최대 {{ mediaLimits.perConsultation }}개이며, 좌우와 발가락을 확인해 주세요.</p>
-          <div class="media-slots"><MediaSlotCard v-for="kind in (['FOOT_PHOTO', 'NAIL_PHOTO'] as const)" :key="kind" :kind="kind" :can-edit="data.canEdit" :busy="!canEdit" :touch="touch" @pick="pickFromCard" /></div>
+          <div class="media-slots"><MediaSlotCard v-for="kind in (['FOOT_PHOTO', 'NAIL_PHOTO'] as const)" :key="kind" :kind="kind" :can-edit="data.canEdit" :busy="!canEdit" :touch="touch" :target-label="targetLabel" @pick="pickFromCard"><template #capture-qr><CaptureQr v-if="qrConsultationId" :consultation-id="qrConsultationId" :disabled="!canEdit" /></template></MediaSlotCard></div>
         </section>
         <MediaSlotCard
-          v-for="asset in otherAssets" :key="asset.id" :kind="asset.mediaType" :laterality="asset.laterality" :asset="asset" :can-edit="data.canEdit" :busy="!canEdit" :touch="touch" :viewing="viewing" :assessment="assessments[asset.id]"
+          v-for="asset in otherAssets" :key="asset.id" :kind="asset.mediaType" :laterality="asset.laterality" :asset="asset" :can-edit="data.canEdit" :busy="!canEdit" :touch="touch" :target-label="targetLabel" :viewing="viewing" :assessment="assessments[asset.id]"
           :need="footprintRequired === undefined ? 'UNDECIDED' : footprintRequired ? 'REQUIRED' : 'OPTIONAL'"
           @pick="pickFromCard" @view="view" @download="view($event, true)" @remove="askRemove" @complete="complete" @assess="assess"
           @quality="assessments[asset.id]!.quality = $event" @assessment-reason="assessments[asset.id]!.reason = $event"
-        />
+        >
+          <template #capture-qr><CaptureQr v-if="qrConsultationId" :consultation-id="qrConsultationId" :disabled="!canEdit" /></template>
+        </MediaSlotCard>
         <div v-if="chosenFile && !pending && !busy" class="action-row"><button class="secondary-button" type="button" :disabled="!canEdit" @click="upload">파일 올리기</button><button class="secondary-button" type="button" :disabled="!canEdit" @click="clearSelection">파일 선택 취소</button></div>
       </template>
       <template v-else>
@@ -353,6 +386,10 @@ onBeforeUnmount(() => { disposed = true; clearPrivate(); window.removeEventListe
       <p class="field-help">확대·회전은 보기 설정이며 원본은 바뀌지 않습니다.</p><button class="secondary-button" type="button" @click="closeSideBySide">닫기</button>
     </UiDialog>
     <UiConfirmDialog v-if="removeTarget" title="파일을 삭제할까요?" confirm-label="파일 삭제" :target="[{ label: '파일', value: `${typeLabel(removeTarget.asset.mediaType)} · ${sideLabel(removeTarget.asset.laterality)}` }, { label: '등록', value: formatDateTime(removeTarget.asset.createdAt) }]" @confirm="confirmRemove" @cancel="removeTarget = null"><p v-if="isPublic">이 사진은 질문지에 첨부되지 않습니다.</p><p v-else>목록과 좌우 칸에서 빠집니다. 원본 기록은 보존되며 화면에서 되돌릴 수 없습니다.</p></UiConfirmDialog>
+    <UiConfirmDialog v-if="captureCandidate" data-test="capture-confirm" title="사진을 올릴 대상을 확인해 주세요" tone="primary" confirm-label="이 칸에 올리기" :confirm-disabled="!mutationUnlocked" :target="[{ label: '올릴 곳', value: captureCandidate.targetLabel }]" @confirm="confirmCapture" @cancel="clearCaptureCandidate">
+      <img class="capture-preview" :src="captureCandidate.previewUrl" :alt="`${captureCandidate.targetLabel}에 올리기 전 미리보기`">
+      <p>환자와 좌우·발가락이 맞는지 확인해 주세요. 아직 파일을 전송하지 않았습니다.</p>
+    </UiConfirmDialog>
     <LeaveGuardDialog v-if="guard.pending.value" :pending="guard.pending.value" unsaved-title="확인하지 않은 파일 작업이 있습니다" unsaved-text="이동하면 선택한 파일과 확인 중인 요청을 화면에서 잃습니다. 서버의 파일은 자동으로 삭제되지 않습니다." busy-text="다시 상담을 열어 파일 목록과 완료 여부를 확인해 주세요." @stay="guard.stay()" @leave="guard.leave()" />
   </section>
 </template>
@@ -363,7 +400,8 @@ onBeforeUnmount(() => { disposed = true; clearPrivate(); window.removeEventListe
 .media-panel, .media-card, .media-upload { min-width: 0; }
 .media-panel p, .media-panel h3 { overflow-wrap: anywhere; }
 .media-panel input[type="file"] { max-width: 100%; }
+.capture-preview { display: block; max-width: 100%; max-height: 40vh; object-fit: contain; margin-inline: auto; }
 .media-viewer { overflow: auto; display: grid; place-items: center; min-height: 14rem; max-height: 55vh; padding: 2rem; }
 .media-viewer img { max-width: 100%; max-height: 45vh; object-fit: contain; }
-@media (max-width: 767px) { .media-slots { grid-template-columns: minmax(0, 1fr); } }
+@media (width < 768px) { .media-panel:not(.media-panel--capture) .media-slots { grid-template-columns: minmax(0, 1fr); } }
 </style>

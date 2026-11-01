@@ -101,9 +101,9 @@ onUnmounted(() => { disposed = true; refreshQueued = false; summaryRequest++; ob
           <UiNotice v-if="stepsFailed" tone="warning" title="단계 상태를 확인하지 못했습니다">파일·분석·최종결과 상태를 없음으로 표시하지 않습니다. <button class="secondary-button" type="button" :disabled="stepsLoading" @click="reloadSteps">단계 상태 다시 확인</button></UiNotice>
           <slot :work="work" :steps="steps" :refresh-work="refreshWork" />
         </div>
-        <SummaryPanel v-if="work" class="wide-only summary-panel-wide" data-test="summary-panel" :work="work" />
+        <SummaryPanel v-if="work" class="wide-only summary-panel-wide" data-test="summary-panel" :work="work" :capture="steps?.capture" :capture-loading="stepsLoading" />
       </div>
-      <UiSidePanel v-if="work" v-model:open="summaryOpen" title="요약·주의"><SummaryPanel :work="work" @navigate="summaryOpen = false" /></UiSidePanel>
+      <UiSidePanel v-if="work" v-model:open="summaryOpen" title="요약·주의"><SummaryPanel :work="work" :capture="steps?.capture" :capture-loading="stepsLoading" @navigate="summaryOpen = false" /></UiSidePanel>
     </template>
     <UiNotice v-else-if="phase === 'loading'" live title="상담을 불러오는 중입니다">저장된 원답과 방문 기록을 확인하고 있습니다.</UiNotice>
     <template v-else-if="phase === 'not-found'"><h1>상담을 찾을 수 없습니다</h1><p>삭제되었거나 접근할 수 없는 상담입니다.</p><RouterLink class="text-link" to="/consultations">상담 목록으로</RouterLink></template>

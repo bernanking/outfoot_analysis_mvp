@@ -8,10 +8,10 @@ import UiField from "../ui/UiField.vue";
 import UiEmptyState from "../ui/UiEmptyState.vue";
 const props = withDefaults(defineProps<{
   kind: MediaType; laterality?: MediaLaterality; asset?: MediaAsset; footprintSlot?: MediaSlot;
-  need?: "REQUIRED" | "OPTIONAL" | "UNDECIDED"; canEdit: boolean; busy?: boolean; touch?: boolean; viewing?: boolean;
+  need?: "REQUIRED" | "OPTIONAL" | "UNDECIDED"; canEdit: boolean; busy?: boolean; touch?: boolean; viewing?: boolean; targetLabel?: string;
   assessment?: { version: number; quality: MediaQuality; reason: string };
   slotDraft?: { version: number; state: "NOT_PROVIDED" | "CAPTURE_UNAVAILABLE"; reason: string };
-}>(), { laterality: "UNSPECIFIED", asset: undefined, footprintSlot: undefined, need: "OPTIONAL", assessment: undefined, slotDraft: undefined });
+}>(), { laterality: "UNSPECIFIED", asset: undefined, footprintSlot: undefined, need: "OPTIONAL", assessment: undefined, slotDraft: undefined, targetLabel: undefined });
 const emit = defineEmits<{
   pick: [file: File, selection: MediaSelection]; view: [asset: MediaAsset]; download: [asset: MediaAsset];
   remove: [asset: MediaAsset]; complete: [asset: MediaAsset]; assess: [asset: MediaAsset]; saveSlot: [];
@@ -45,6 +45,7 @@ function setSlot(value: string | string[] | undefined): void { if (editable() &&
 <template>
   <article class="media-slot-card reference-box" :class="{ 'media-card': asset }" :data-slot="kind === 'FOOTPRINT' ? (!asset || footprintSlot ? `FOOTPRINT-${laterality}` : undefined) : !asset ? kind : undefined" :data-media-id="asset?.id">
     <h3>{{ title }} <span v-if="kind === 'FOOTPRINT'" class="badge">{{ need === 'REQUIRED' ? '기본 필요' : need === 'UNDECIDED' ? '유형 확인 후 결정' : '선택 항목' }}</span></h3>
+    <p v-if="targetLabel" class="field-help">이 사진을 올릴 곳: {{ targetLabel }} · {{ title }}</p>
     <template v-if="asset">
       <p>{{ sideLabel(asset.laterality) }}{{ asset.toeNumber ? ` · ${asset.toeNumber}번 발가락` : '' }}</p>
       <p>{{ asset.status === 'READY' ? '파일 등록 완료' : asset.status === 'PENDING' ? '업로드 완료 확인 전' : '파일 검증 거부' }} · {{ qualityLabel(asset.assessment.quality) }}</p>
@@ -56,6 +57,7 @@ function setSlot(value: string | string[] | undefined): void { if (editable() &&
           <button v-if="asset.status === 'PENDING'" class="secondary-button" type="button" :disabled="busy" :aria-label="actionLabel('업로드 완료 확인')" @click="emit('complete', asset)">업로드 완료 확인</button>
           <template v-if="asset.status === 'READY'"><button class="secondary-button" type="button" data-test="replace" :disabled="busy" :aria-label="actionLabel('교체')" @click="replaceInput?.click()">교체</button><input ref="replaceInput" hidden data-test="replace-input" type="file" accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="picked($event, true)"></template>
           <button v-if="asset.status === 'READY' || asset.status === 'PENDING'" class="danger-button" type="button" data-test="remove" :disabled="busy" :aria-label="actionLabel('파일 삭제')" @click="emit('remove', asset)">파일 삭제</button>
+          <slot v-if="asset.status === 'READY'" name="capture-qr" />
         </template>
       </div>
       <div v-if="canEdit && asset.status === 'READY' && assessment" class="media-quality">
@@ -76,6 +78,7 @@ function setSlot(value: string | string[] | undefined): void { if (editable() &&
         <div class="action-row">
           <template v-if="touch"><button :class="kind === 'FOOTPRINT' ? 'primary-button' : 'secondary-button'" type="button" :disabled="busy" :aria-label="actionLabel('사진 촬영')" @click="captureInput?.click()">사진 촬영</button><input ref="captureInput" hidden type="file" data-test="capture-input" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy" @change="picked"></template>
           <button :class="!touch && kind === 'FOOTPRINT' ? 'primary-button' : 'secondary-button'" type="button" :disabled="busy" :aria-label="actionLabel('이미지 업로드')" @click="uploadInput?.click()">이미지 업로드</button><input ref="uploadInput" hidden type="file" data-test="upload-input" accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="picked">
+          <slot name="capture-qr" />
         </div>
         <details v-if="kind === 'FOOTPRINT' && slotDraft">
           <summary>촬영 불가·미제공으로 기록</summary>

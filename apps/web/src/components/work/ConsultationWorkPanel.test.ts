@@ -111,7 +111,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(wrapper.text()).not.toContain("점수로 해석하면 안 되는 합성 값");
     expect(wrapper.text()).not.toContain("상담 유형 확인");
     expect(wrapper.text()).not.toContain("사전 불편점수");
-    expect(wrapper.find("fieldset.visit-form").exists()).toBe(false);
+    expect(wrapper.find(".visit-form").exists()).toBe(false);
     expect(wrapper.find("#visit-V02").exists()).toBe(false);
     expect(button(wrapper, "작성 중으로 저장")).toBeUndefined();
   });
@@ -290,7 +290,8 @@ describe("T08 실제 상담 원답·방문 화면", () => {
   it("preserves frozen unknown request across denied retry and reload, then explicitly adopts latest version", async () => {
     const { wrapper } = await open(); saveVisit.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
     await changeAndSave(wrapper); const body = clone(saveVisit.mock.calls[0]![1]);
-    expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다"); expect(wrapper.get("fieldset.visit-form").attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다");
+    for (const field of wrapper.findAll(".visit-form input, .visit-form textarea, .visit-form select")) expect(field.element.matches(":disabled")).toBe(true);
     saveVisit.mockRejectedValueOnce(new ApiError(400, "VALIDATION_ERROR", undefined, "합성 재확인 거부"));
     await button(wrapper, "같은 입력으로 저장 결과 다시 확인").trigger("click"); await flushPromises();
     expect(saveVisit.mock.calls[1]![1]).toEqual(body); expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다");
@@ -321,7 +322,8 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     getWork.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND")); const missing = await open(); expect(missing.wrapper.text()).toContain("상담을 찾을 수 없습니다"); expect(missing.wrapper.text()).not.toContain("합성 방문 환자");
     const { wrapper } = await open(); await wrapper.get("#visit-V02").setValue("남겨둘 초안"); getWork.mockResolvedValue({ ...fixture(), permissions: { canSave: false } });
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises();
-    expect(wrapper.get('[data-test="context-bar"]').text()).toContain("조회 전용"); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("남겨둘 초안"); expect(wrapper.get("fieldset.visit-form").attributes("disabled")).toBeDefined();
+    expect(wrapper.get('[data-test="context-bar"]').text()).toContain("조회 전용"); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("남겨둘 초안");
+    for (const field of wrapper.findAll(".visit-form input, .visit-form textarea, .visit-form select")) expect(field.element.matches(":disabled")).toBe(true);
   });
   it("guards tab/consultation changes and beforeunload, then mounts isolated target data", async () => {
     const { wrapper, router } = await open(); await wrapper.get("#visit-V02").setValue("A 상담 초안");

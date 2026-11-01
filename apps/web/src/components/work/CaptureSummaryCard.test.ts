@@ -1,8 +1,9 @@
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, expect, it } from "vitest";
 import type { WorkStepSummary } from "@outfoot/contracts";
 import CaptureSummaryCard from "./CaptureSummaryCard.vue";
+import { stubMatchMedia } from "../../test/media";
 const mounted: VueWrapper[] = [];
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); });
 async function open(capture: WorkStepSummary["capture"], loading = false) {
@@ -27,4 +28,13 @@ it("확인 중·실패·미등록을 분리하고 재조회 중 이전 성공값
   expect(wrapper.text()).toContain("촬영 상태 확인 불가"); expect(wrapper.text()).not.toContain("미등록");
   await wrapper.setProps({ capture: { left: "NOT_PROVIDED", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 } });
   expect(wrapper.text()).toContain("왼쪽 미등록 · 오른쪽 미등록"); expect(wrapper.text()).not.toContain("확인 불가");
+});
+it("촬영 요약의 PC는 QR과 확인 링크, 터치는 촬영 링크 하나로 바뀐다", async () => {
+  const query=stubMatchMedia(false); const wrapper=await open(null);
+  await wrapper.setProps({ consultationId: '00000000-0000-4000-8000-000000000102' });
+  expect(wrapper.findAll('button').some(b=>b.text()==='휴대폰으로 촬영 (QR)')).toBe(true);
+  expect(wrapper.get('a').text()).toBe('④에서 확인 →');
+  query.set(true); await flushPromises();
+  expect(wrapper.findAll('button').some(b=>b.text().includes('QR'))).toBe(false);
+  expect(wrapper.findAll('a')).toHaveLength(1); expect(wrapper.get('a').text()).toBe('④에서 촬영 →');
 });

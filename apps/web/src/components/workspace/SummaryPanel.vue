@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
-import type { ConsultationWorkResponse } from "@outfoot/contracts";
+import type { ConsultationWorkResponse, WorkStepSummary } from "@outfoot/contracts";
 import { answerText, definitionByVersion } from "@outfoot/questionnaire-definitions";
 import { workSafetyBadge } from "../consultations/consultationFormat";
 import { concernText, formatDateTime } from "../patients/patientFormat";
+import { useTouchInput } from "../../app/useTouchInput";
+import CaptureQr from "../media/CaptureQr.vue";
 
-const props = defineProps<{ work: ConsultationWorkResponse }>();
+const props = defineProps<{ work: ConsultationWorkResponse; capture?: WorkStepSummary["capture"]; captureLoading?: boolean }>();
+const touch = useTouchInput();
+const captureLabels = { FILE: "등록됨", NOT_PROVIDED: "미등록", CAPTURE_UNAVAILABLE: "촬영 불가" };
 const emit = defineEmits<{ navigate: [] }>();
 const base = computed(() => `/consultations/${props.work.consultation.id}`);
 const definition = computed(() => props.work.submission ? definitionByVersion(props.work.submission.definitionVersion) : undefined);
@@ -33,7 +37,12 @@ const representative = computed(() => definition.value ? props.work.visit?.field
       <p v-if="work.safetyFlags.length" class="field-help">질문 응답에서 정한 확인 후보이며 진단·위험 점수·의료 기준 판정이 아닙니다.</p>
       <ul><li v-for="flag in work.safetyFlags" :key="flag.questionId"><RouterLink :to="`${base}/visit#confirmation-${flag.questionId}`" @click="emit('navigate')">{{ flag.label }} · {{ flag.reviewStatus === 'CONFIRMED' ? '확인됨' : '미확인' }}</RouterLink><p>{{ flag.values.join(', ') }}</p><p>확인 메모: {{ flag.note || '없음' }}</p></li></ul>
     </section>
-    <!-- QR와 터치 입력 분기는 Task 17에서 연결합니다. 현재는 기존 파일 단계 이동만 제공합니다. -->
-    <RouterLink class="text-link" :to="`${base}/media`" @click="emit('navigate')">④ 촬영으로 이동 →</RouterLink>
+    <template v-if="touch">
+      <p v-if="captureLoading" role="status">촬영 상태 확인 중</p>
+      <p v-else-if="capture">왼쪽 {{ captureLabels[capture.left] }} · 오른쪽 {{ captureLabels[capture.right] }}</p>
+      <p v-else>촬영 상태 확인 불가</p>
+      <RouterLink class="text-link" :to="`${base}/media`" @click="emit('navigate')">④ 촬영으로 이동 →</RouterLink>
+    </template>
+    <CaptureQr v-else :consultation-id="work.consultation.id" />
   </aside>
 </template>

@@ -4278,12 +4278,12 @@ FAIL 줄은 없다. 실제 검사 뒤 `CLEANUP UI16 owned synthetic rows absent;
 - Consumes: `MediaSlotCard`·`useTouchInput`·`stubMatchMedia`(Task 13), 기존 직원 인증 라우터 가드
 - Produces: `<CaptureQr :consultation-id>` — 버튼 → `UiSidePanel` 안 QR + “휴대폰 카메라로 찍어 여세요. QR만으로는 열리지 않고 로그인이 필요합니다.”(U5) + 주소 텍스트. QR 내용: `${location.origin}/capture/${consultationId}`(토큰·권한 없음)
 
-- [ ] **Step 1: 라이브러리 확인(코드 전)** — `qrcode`(npm) 최신 안정 버전의 공식 저장소·라이선스(MIT 여부)·브라우저 ESM 지원·의존성 수를 확인해 결과를 이 계획 Task 17 아래에 기록. 조건(MIT 등 허용 라이선스, 런타임 의존성 최소, 2주 이상 된 버전) 불충족 시 중단하고 사용자에게 대안 보고.
+- [x] **Step 1: 라이브러리 확인(코드 전)** — `qrcode`(npm) 최신 안정 버전의 공식 저장소·라이선스(MIT 여부)·브라우저 ESM 지원·의존성 수를 확인해 결과를 이 계획 Task 17 아래에 기록. 조건(MIT 등 허용 라이선스, 런타임 의존성 최소, 2주 이상 된 버전) 불충족 시 중단하고 사용자에게 대안 보고.
 
 Run: `npm view qrcode version license dependencies repository.url --json`
 Expected: license `MIT`. 설치: `npm install qrcode@<확인한 정확한 버전> --workspace @outfoot/web --save-exact` (루트 lockfile 갱신 확인)
 
-- [ ] **Step 2: 실패 테스트**
+- [x] **Step 2: 실패 테스트**
 
 ```ts
 // CaptureQr.test.ts
@@ -4342,9 +4342,9 @@ it("로그인하지 않은 상태로 열면 로그인 후 같은 촬영 화면�
 });
 ```
 
-- [ ] **Step 3: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/media/CaptureQr.test.ts src/pages/CapturePage.test.ts` / Expected: FAIL
-- [ ] **Step 4: 구현** — `CaptureQr.vue`: `import QRCode from "qrcode"`, 클릭 시 `QRCode.toDataURL(url, { margin: 1, width: 240 })`, `UiSidePanel` 안 `img alt="상담 촬영 화면 QR 코드"`. `CapturePage.vue`: 상단 `h1[data-test="capture-title"]` “환자 · 회차 · 발도장·사진 촬영”(기존 `getConsultationWork`, 조회 전용에서도 같은 제목, V1), `listMedia({ kind: "staff", consultationId })`, `MediaSlotCard` 4개(2열 격자, `<768px`에서도 2열, `MediaPanel :show-qr="false"`), 파일 입력은 Task 13 카드의 기기별 입력을 그대로 씁니다(터치 기기: `capture="environment"` 입력 + 일반 입력, 모두 `accept="image/jpeg,image/png,image/webp"` — 이전 계획의 `accept="image/*"` 단일 입력은 서버 허용 형식과 맞추려고 바꿈, U3), 하단 “PC 화면에서 ‘목록 다시 확인’을 누르면 반영됩니다”. `SummaryPanel`·`CaptureSummaryCard`(`data-test="capture-summary"`)는 `useTouchInput()`이 참이면 `CaptureQr` 대신 `RouterLink`(“④ 촬영으로 이동 →” / “④에서 촬영 →”)를 렌더하고, 요약 패널에는 발도장 등록 여부 한 줄(“왼쪽 등록됨 · 오른쪽 미등록”)을 함께 둡니다. 라우터: `{ path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true } }`를 직원 레이아웃 children에 추가(작업 공간 밖, 메뉴 아이콘 막대 없이 단순 머리). 권한·업로드는 기존 서비스 그대로.
-- [ ] **Step 4a: 촬영 대상 재확인과 선택 파일의 수명(설계 6절 ④·14절, 2026-10-18 Codex 지적 1·2·5 반영)**
+- [x] **Step 3: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/media/CaptureQr.test.ts src/pages/CapturePage.test.ts` / Expected: FAIL
+- [x] **Step 4: 구현** — `CaptureQr.vue`: `import QRCode from "qrcode"`, 클릭 시 `QRCode.toDataURL(url, { margin: 1, width: 240 })`, `UiSidePanel` 안 `img alt="상담 촬영 화면 QR 코드"`. `CapturePage.vue`: 상단 `h1[data-test="capture-title"]` “환자 · 회차 · 발도장·사진 촬영”(기존 `getConsultationWork`, 조회 전용에서도 같은 제목, V1), `listMedia({ kind: "staff", consultationId })`, `MediaSlotCard` 4개(2열 격자, `<768px`에서도 2열, `MediaPanel :show-qr="false"`), 파일 입력은 Task 13 카드의 기기별 입력을 그대로 씁니다(터치 기기: `capture="environment"` 입력 + 일반 입력, 모두 `accept="image/jpeg,image/png,image/webp"` — 이전 계획의 `accept="image/*"` 단일 입력은 서버 허용 형식과 맞추려고 바꿈, U3), 하단 “PC 화면에서 ‘목록 다시 확인’을 누르면 반영됩니다”. `SummaryPanel`·`CaptureSummaryCard`(`data-test="capture-summary"`)는 `useTouchInput()`이 참이면 `CaptureQr` 대신 `RouterLink`(“④ 촬영으로 이동 →” / “④에서 촬영 →”)를 렌더하고, 요약 패널에는 발도장 등록 여부 한 줄(“왼쪽 등록됨 · 오른쪽 미등록”)을 함께 둡니다. 라우터: `{ path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true } }`를 직원 레이아웃 children에 추가(작업 공간 밖, 메뉴 아이콘 막대 없이 단순 머리). 권한·업로드는 기존 서비스 그대로.
+- [x] **Step 4a: 촬영 대상 재확인과 선택 파일의 수명(설계 6절 ④·14절, 2026-10-18 Codex 지적 1·2·5 반영)**
 
   상태 소유: 확인 전 파일은 **부모 `MediaPanel`**이 `captureCandidate`로 보관합니다(카드는 `pick(file)`만 올림).
 
@@ -4469,8 +4469,127 @@ it("PC의 ④는 고르면 확인 창 없이 기존 업로드 절차를 시작�
   - 카드 `targetLabel`은 부모가 `work.consultation`(환자·회차)과 칸 이름으로 만듭니다.
   - 휴대폰 사진첩에 사진이 남는지는 화면에서 단정하지 않고 Task 23 Step 2b(실기기 쓰기 검증)의 관찰 항목으로 기록합니다.
 
-- [ ] **Step 5: 통과 확인** — Run: `npm run test --workspace @outfoot/web && npm run build` / Expected: PASS, 번들 비밀값 검사 통과
-- [ ] **Step 6: 검토 준비**
+- [x] **Step 5: 통과 확인** — Run: `npm run test --workspace @outfoot/web && npm run build` / Expected: PASS, 번들 비밀값 검사 통과
+- [x] **Step 6: 검토 준비**
+
+---
+
+#### Task 17 실행 기록 — 2026-11-01 (Codex)
+
+**구현·로컬 검증 완료 / Claude 검토 대기. Task17 DONE 판정은 아직 하지 않는다.** 사용자가 직전 Task17 요청문 실행을 승인했다. 시작 HEAD `27d051c`(Task15·16 완료 커밋), 작업 트리 깨끗함, 공개725파일 기준 SHA256은 `/private/tmp/outfoot-task17-before.json`에 보존했다. 승인된 설계/Task17 계획을 그대로 실행했으며 별도 설계·범위 승인, worktree·하위 에이전트는 추가하지 않았다. 기존 코드/업무 규칙·원본 보존 원칙과 M07/M08 게이트를 유지한다.
+
+**의존성 대조(코드 전):** 공식 npm metadata와 [node-qrcode 공식 저장소의 Browser/ES6 안내](https://github.com/soldair/node-qrcode#browser)를 확인했다. `qrcode@1.5.4`는 MIT·2024-08-05 공개, 직접 의존성3개(`dijkstrajs`, `pngjs`, `yargs`)다. `browser`는 `./lib/index.js`를 `./lib/browser.js`로 바꾸고 `fs`를 제외한다. CommonJS 패키지의 bundler ES import 지원이며 native ESM이라고 기록하지 않는다. 타입을 내장하지 않아 `@types/qrcode@1.5.6`(MIT·2025-10-24, 직접 의존성 `@types/node`1개)을 추가했다. 둘 다 14일 이상 지난 버전이다.
+
+- `npm install qrcode@1.5.4 --workspace @outfoot/web --save-exact --ignore-scripts --no-audit --no-fund` exit0.
+- `npm install @types/qrcode@1.5.6 --workspace @outfoot/web --save-dev --save-exact --ignore-scripts --no-audit --no-fund` exit0.
+- 웹 manifest와 루트 lockfile만 변경. lock의 새 package 항목29개, 삭제0, 기존 버전/해시 변경0이다. 기존 `path-exists@4.0.0`은 새 런타임 의존성이 공유해 `dev:true`만 제거됐다. 루트 manifest는 유지한다. 설치본 browser entry를 따라 로컬 require graph28모듈을 대조했으며 외부 import는 `dijkstrajs`뿐, `pngjs`/`yargs`/서버 entry는 없다. 두 웹 빌드의 ES import도 통과했다.
+- QR 여백은 계획 예시1 대신 공식 기본값4를 유지했다(240px). 실제 스캔 성공을 뜻하지 않으며 Task23에서 검수한다.
+
+**변경 파일과 동작**
+
+| 파일/묶음 | 구현과 경계 |
+| --- | --- |
+| `CaptureQr.vue`·테스트 | 클릭 시 같은 출처의 인코딩된 상담 촬영 주소만 QR화. UiSidePanel·로그인 필요 안내·주소·실패 재시도. 닫기/상담 변경/언마운트 때 세대를 무효화해 늦은 생성 결과를 폐기. 공개 질문지 QR·토큰 없음 |
+| `SummaryPanel`·`ConsultationWorkspace`, `CaptureSummaryCard`·테스트, `ConnectedVisitForm`·`ConsultationWorkPanel` | 실제 상담 ID/촬영 요약 전달. PC QR, 터치 ④ 링크·요약 상태. ④에 환자·회차 대상 문장 전달. 기존 방문 입력·저장 규칙 유지 |
+| `MediaSlotCard`·`MediaPanel`·테스트 | 네 기본 입력 칸과 기존 여러 장/교체·메타데이터 유지. PC 카드에 QR, 촬영 페이지는 showQr=false. 후보는 부모에서 File/preview/epoch/상담/칸/선택값/대상을 고정. 확인 전 준비/예약/전송/완료0, 확인 후 미리보기만 해제하고 같은 File을 기존 pending에 전달. 터치 판별 변경은 이미 선택한 후보에 영향 없음 |
+| `CapturePage.vue`·테스트, router, `StaffLayout`·테스트 | 기존 직원 가드·로그인 후 복귀, UUID 확인·상담 조회·늦은 응답 폐기. 서버 파일 canEdit만으로 입력 허용, 조회 전용도 제목 유지. 기관/사용자/로그아웃 머리만 두고 촬영 페이지 메뉴 숨김. 빈 목록 네 칸·휴대폰에서도2열·PC 재조회 안내 |
+| `apps/api/src/static.ts`·테스트 | 직접 스캔 주소가 Node에서404가 되는 것을 RED로 확인 후 `/capture/:id` SPA 경로 한 항목 추가. API/인증/업무 계약·SQL 변경 없음. 기존 CSP에 data:/blob: 이미지가 이미 허용됨을 대조했고 CSP는 변경하지 않음 |
+| README·docs04·docs14·docs15·이 계획, ignored ledger | 구현/검증/미검증 및 다음 검토 기록. 기존 Task15/16 이력 보존, ledger append만 |
+
+확인 후보는 이탈 취소·다른 가드의 이동 거부 때 보존하고, 실제 이동 뒤 언마운트/상담 변경, 강제 세션 종료에서 폐기한다. beforeunload도 보호한다. 결과 불명은 기존 같은 File/본문/요청 키로 확인하며 준비 함수를 다시 호출하지 않는다. 편집 권한 상실·readonly 전환은 후보를 폐기한다. PC ④는 기존 즉시 업로드, 공개 질문지·읽기 전용 원본은 기존 동작이다.
+
+**RED → GREEN(실행별 증거, 합산하지 않음)**
+
+| 실행 | 결과와 의미 |
+| --- | --- |
+| 후보 기능 RED (`outfoot-task17-candidate-red.log`) | exit1, 신규 동작13실패/75통과. 확인 전 prepare가 호출되던 기존 즉시 업로드를 단언으로 확인. PC 보호1건은 처음부터 통과 |
+| 후보 GREEN (`outfoot-task17-candidate-green.log`) | exit0, 88통과 |
+| QR/요약 RED (`outfoot-task17-qr-red.log`) | exit1, 6실패/10통과. 기존 컴포넌트에 QR·터치 상태 진입이 없음 |
+| 카드 RED (`outfoot-task17-card-red.log`) | exit1, 2실패/88통과. 카드 QR·대상 표시 없음 |
+| QR/카드 중간 (`outfoot-task17-qr-green.log`) | 105통과/기존1실패. 검증 거부 이력 카드에 QR이 생긴 회귀를 발견해 READY 카드에서만 노출하도록 수정. 기존 단언은 유지 |
+| 페이지/레이아웃 RED (`outfoot-task17-page-red.log`) | exit1, 15실패/15통과. 촬영 경로가404로 빠지는 기존 상태에서 동작 검사를 실패로 확인 |
+| 통합 중간 (`outfoot-task17-related-green.log`) | 134통과/2실패·unhandled1. 새 하네스의 PrimeVue 미등록을 기존 로그인 테스트와 대조해 수정. 페이지의 footprintRequired 문자열 전달도 기존 boolean/undefined 계약에 맞춤 |
+| 관련 최종 (`outfoot-task17-related-green2.log`) | exit0, 5파일136통과·Vue 경고/미처리 오류 없음 |
+| Node 직접 접속 RED (`outfoot-task17-static-red.log`) | 승인된 테스트 소유 임시 HTTP, exit1, 1실패/5통과. `/capture/:id` 응답404≠200 |
+| Node 직접 접속 GREEN | 승인 후 루트 테스트의 API7파일50건(정적6건 포함)에서 통과. 실제 서버/브라우저 실행이 아님 |
+
+**이번 최종 검증**
+
+로그는 `/private/tmp/outfoot-task17-*.log`에 두며 Git에 포함하지 않는다. 첫 루트 `npm test`는 API/스토리지 대역의 임시 loopback listen에서 EPERM으로 exit1; sandbox 권한 실패와 제품 실패를 구분해 동일 루트 명령을 승인받아 재실행했다. 첫 typecheck/build는 QR 함수의 callback/Promise 오버로드를 테스트 mock이 잘못 추론한3오류로 실패했고 Promise mock 타입을 명시했다. 첫 lint의5경고(태그 줄바꿈4/선택 prop 기본값1)를 수정했다. 이 중간 실행을 통과 총계로 세지 않는다.
+
+| 명령 | 종료 | 결과 |
+| --- | --- | --- |
+| `npm test` (권한 승인 후) | 0 | **1,975건**. API50, 웹1,131(68파일), Worker5, api-core368, contracts128, questionnaire34, server-adapters32, auth-poc5, storage-local3, scripts155, PostgreSQL 도구49, container-local 도구15. 테스트 소유 임시 HTTP/합성 대역 포함, 실제 DB·Docker 연결 없음 |
+| `npm run typecheck` | 0 | 전체 workspace와 DB/container 도구 타입 검사 (`typecheck2.log`) |
+| `npm run lint -- --max-warnings=0` | 0 | 전체 경고0 (`lint-final.log`) |
+| `npm run build` | 0 | 기존 웹·번들 비밀값 검사 (`build2.log`), JS1,074.02kB/gzip286.95kB |
+| `npm run web:build-node` | 0 | Node 웹·번들 비밀값 검사 (`node-build.log`), JS1,073.42kB/gzip286.75kB |
+| `git diff --check`, 변경 문서/신규 파일 공백·범위 대조 | 0 | 기준 공개725파일 대비 추적21개 변경·신규4개, 범위 밖 변경0·삭제0·공백 문제0. 기존 Task15/16 계획 절·Task18 이후 계획과 이전 문서 본문 보존. Task15/16 제품 코드·테스트, SQL·계약·migration·private 설정 직접 읽기/변경 없음 |
+
+양쪽 빌드의 기존 500kB chunk 경고는 남으며 크기 제한을 올려 숨기지 않았다. 관련136건·첫 실행·RED·이전 Task15/16 결과는 루트1,975건과 합산하지 않는다. Deno는 웹/정적 경로 변경으로 관련 없어 실행하지 않았다.
+
+**남은 범위와 다음**
+
+실제 DB/Auth/S3/API 업무·Docker·기존 서버·브라우저·원격 자원/운영·실기기 카메라/QR 스캔·사진첩 저장/삭제 여부는 미실행/미검증이다. npm 공식 metadata/패키지 취득과 승인된 테스트 자체 임시 HTTP만 사용했다. Task23에서 휴대폰이 도달 가능한 같은 출처, 카메라/파일 선택·허용 형식, 작은 화면2열·대상 가독성·초점/화면 낭독기, 판별 변경과 사진첩 잔류/이탈 확인을 별도 검수한다. Task15 P3-3 모달 Tab 후보 공통화와 Task16 실제 DB 증거 제한도 그대로다.
+
+다음은 **Claude 검토 → 필수 보완 → 사용자 Task17 완료·커밋 판단 → Task18 별도 요청**이다. 이번에 커밋/푸시·Task18 이후·M07/M08는 실행하지 않았다. 아래 Task18 계획은 미착수다.
+
+---
+
+#### Task 17 Codex 자체검토와 P2 보완 — 2026-11-01
+
+사용자가 앞선 검토/보완 업무를 직접 수행하도록 요청했다. Codex가 검토문7항목을 대조했으며 별도 Claude 결과로 기록하지 않는다. HEAD `27d051c`, 시작 변경25파일을 보존했다. 시작 공개729파일의 SHA256은 `/private/tmp/outfoot-task17-review-before.json`에 저장했다. 스킬의 기술 대조/재현/최소 수정 원칙을 적용하되 사용자 지침에 따라 하위 에이전트·worktree·커밋 없이 같은 트리에서 진행했다.
+
+**P2 1건 발견·해소:** `ConnectedVisitForm`의 기존 전체 `fieldset :disabled="disabled"` 안에 Task17 QR 버튼을 추가했다. `useConsultationWork.locked`는 방문 저장 권한 없음·오래된 값/충돌·재조회·저장 중/결과 불명에서도 참이므로, 파일 권한과 별개인 QR 안내까지 브라우저가 비활성화했다. 변경 전 `ConnectedVisitForm.vue:122`가 원인이다. 새 테스트에서 QR의 `matches(':disabled')`가 true로 나와 기대 false와 달랐다.
+
+- 입력 구역별 fieldset에 기존 disabled를 그대로 적용하고, 촬영 요약은 부위별 관찰 구역의 잠금 밖에 둔다. 구역 순서·입력 props/변경 가드·저장/동일 요청 재확인·권한·API 계약은 바꾸지 않는다.
+- `ConnectedVisitForm.test.ts`에 잠긴 양식에서도 QR 안내가 열리되 실제 모든 입력은 disabled이고 변경 시도에도 draft가 유지되는 검사를 추가했다. `ConsultationWorkPanel.test.ts`의 기존 결과 불명/권한 상실 검사는 상위 태그 모양 대신 실제 입력의 native disabled를 확인한다.
+- 이번 제품 코드 변경은 `ConnectedVisitForm.vue`1개, 테스트2개다. 앞선 Task17 코드·서버 정적 경로·SQL·계약·의존성/lockfile은 그대로 보존한다.
+
+**검토 결과**
+
+| 항목 | 확인과 판정 |
+| --- | --- |
+| QR 주소·인증 | same-origin `/capture/encodeURIComponent(id)`만 생성, 토큰/권한 값 없음. 기존 직원 라우터 가드·로그인 redirect와 서비스 계층 사용. P1/P2 추가 발견 없음 |
+| PC/터치·조회 전용 | 입력 판별은 기존 media query만 사용. 촬영 페이지 QR 없음·파일 canEdit 행렬·조회 전용 제목 유지. 방문 양식 잠금의 QR 연쇄 비활성만 이번 P2로 보완 |
+| 후보 고정·확인 | 부모 후보에 File/대상/epoch/선택값 고정, 확인 전 업로드0·확인 후 같은 File, PC④ 기존 즉시 진행. 관련 검사 통과 |
+| 취소·이탈·세션 | 성공한 이동 뒤 폐기, 이동 취소/다른 가드 거부 시 보존, 세션/상담/언마운트 및 beforeunload 검사 통과 |
+| 결과 불명 | 기존 pending/body/key 유지와 prepare 재호출 금지·409/권한 회귀 검사 통과 |
+| 공개 질문지·원본·여러 장 | 기존 코드/계약 보존, 웹 전체 기존 회귀 포함. 실제 Auth/파일 서버에 대한 증거로 확대하지 않음 |
+| 정적 경로·의존성·문서 | 앞선 Node 정적 경로와 manifest/lockfile은 이번 시작 지문과 동일. 직접 접속/패키지 검증은 앞선 실행 증거이며 이번 재실행으로 주장하지 않음 |
+
+이번 자체검토 범위에서 P1 및 미해결 필수 P2는 발견하지 않았다. Task23 실기기/접근성·사진첩 잔류·QR 스캔, Task15 P3-3 모달 Tab 후보 공통화, Task16 실제 SQL 증거 제한은 계속 남는다.
+
+**RED/GREEN·이번 검증(이전 회차와 합산하지 않음)**
+
+로그 공통 위치는 `/private/tmp/outfoot-task17-review-*.log`다. `red.log`는 신규 테스트에서 Vue Proxy에 structuredClone을 쓴 하네스 오류1건이고, JSON 값 복제로 고친 뒤 `red2.log`에서 native disabled의 실제 AssertionError를 확인했다. 하네스 오류를 기능 RED로 계산하지 않는다.
+
+| 실행 | 종료 | 결과 |
+| --- | --- | --- |
+| `npm run test --workspace @outfoot/web -- src/components/work/ConnectedVisitForm.test.ts` (RED2) | 1 | 1실패/25통과, QR disabled true≠false |
+| 관련7파일 테스트 (`green.log`) | 0 | **209통과**. 방문 양식/작업 패널·QR/촬영 요약·파일·촬영 페이지·직원 레이아웃 |
+| `npm run test --workspace @outfoot/web` | 0 | **68파일1,132통과**, Vue 경고/미처리 오류 없음 |
+| `npm run typecheck` | 0 | 전체 workspace·DB/container 도구 타입 검사 |
+| `npm run lint -- --max-warnings=0` | 0 | 전체 경고0 |
+| `npm run build` | 0 | 기존 웹/번들 비밀값 검사, JS1,074.25kB/gzip286.98kB |
+| `npm run web:build-node` | 0 | Node 웹/번들 비밀값 검사, JS1,073.65kB/gzip286.78kB |
+| `git diff --check`·공백·시작 지문 대조 | 0 | 이번 코드1·테스트2·문서5 이외 변경0, 기존 자료 삭제0·신규0. 누적 추적23/신규4파일 |
+
+이번에는 수정 범위에 맞춰 웹 전체/타입/린트/빌드를 검증했으며 루트 전체 `npm test`·Node HTTP·DB 도구 테스트는 반복하지 않았다. 앞선 루트1,975건을 이번 결과에 합산하거나 새 통과 총계로 바꾸지 않는다. DB·Docker·기존 서버·브라우저·실기기·원격·패키지 설치/갱신·private 설정 직접 읽기/변경·Deno는 미실행이다. 양쪽 빌드의 기존500kB 경고는 남는다.
+
+**상태:** 구현·Codex 자체검토 보완 완료. 별도 Claude 검토는 미실행이며 Task17 DONE·커밋 여부는 사용자 판단으로 남긴다. Task18 이후 및 M07/M08는 미착수/승인 대기다. 기존 Task15/16 이력과 앞선 Task17 실행 기록은 보존한다.
+
+---
+
+#### Task 17 완료·커밋 인계 — 2026-11-01
+
+사용자가 보완 후 재검토의 ‘필수 보완 없음·완료 판단 준비 가능’ 보고 뒤 **커밋과 다음 작업 요청문 작성**을 지시했다. Task17을 **DONE — QR 촬영 진입·대상 확인 UI와 로컬 회귀 검증 범위**로 기록한다. 이는 Codex의 구현/자체검토·보완/재검토 결과와 사용자 커밋 지시를 반영하며, 별도 Claude 검토가 있었다는 뜻은 아니다.
+
+- 직전 재검토에서 관련7파일209건을 새로 실행해 exit0, diff/공백·공개729파일 지문 보존을 확인했다. 앞선 보완의 웹68파일1,132건·전체 타입/린트0·기존/Node 웹 빌드/번들 통과는 해당 회차 증거로 유지한다. 이전 루트1,975건과 합산하지 않는다.
+- 커밋 준비 시작에서도 `/private/tmp/outfoot-task17-rereview-before.json`의 공개729파일과 모두 일치했다. 코드/테스트/계약/의존성을 바꾸지 않고 README·docs15·이 Task17 절에 완료 인계만 추가한다. 기존27파일(추적23·신규4)을 명시적으로 stage하고 공백·경로·내용 지문을 확인한 뒤 한 로컬 커밋으로 묶는다. private 설정·임시 로그·ignored ledger는 Git에 추가하지 않는다.
+- **Ruling:** 사용자가 선택한 로컬 커밋을 같은 작업 트리에서 수행한다. 새 코드 변경이나 미해결 검증 문제가 없어 상위 개발 지침의 불필요한 검사 반복 금지에 따라 테스트/typecheck/lint/build를 다시 실행하지 않는다. 완료 스킬의 통합 선택 메뉴·별도 worktree/merge/PR/정리도 추가하지 않는다. 이번 확인 결과는 지문·stage·공백·커밋 상태에 한정한다.
+- 실제 DB/Auth/S3 업무·카메라/QR 스캔·사진첩 잔류·모바일/태블릿 배치와 접근성은 미검증이다. Task23·Task15 P3-3·Task16의 실제 SQL 증거 제한과 M07/M08 게이트를 유지한다.
+- 다음은 **Task18 메뉴 재구성과 홈(내 작업함)** 요청문 인계다. 이번에는 Task18 코드·새 패키지·DB/Docker/서버/브라우저/원격·푸시를 실행하지 않는다. 아래 Task18 이후 계획은 그대로 보존한다.
 
 ---
 

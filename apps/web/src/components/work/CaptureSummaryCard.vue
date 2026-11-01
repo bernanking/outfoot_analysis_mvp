@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { WorkStepSummary } from "@outfoot/contracts";
 import { RouterLink } from "vue-router";
-defineProps<{ capture: WorkStepSummary["capture"]; loading: boolean; mediaPath?: string }>();
+import { useTouchInput } from "../../app/useTouchInput";
+import CaptureQr from "../media/CaptureQr.vue";
+defineProps<{ capture: WorkStepSummary["capture"]; loading: boolean; mediaPath?: string; consultationId?: string }>();
+const touch = useTouchInput();
 const labels = { FILE: "등록됨", NOT_PROVIDED: "미등록", CAPTURE_UNAVAILABLE: "촬영 불가" };
 </script>
 <template>
@@ -14,6 +17,7 @@ const labels = { FILE: "등록됨", NOT_PROVIDED: "미등록", CAPTURE_UNAVAILAB
       <p v-if="capture.needsQualityCheck">품질 확인 필요 {{ capture.needsQualityCheck }}</p>
     </template>
     <p class="field-help">등록 여부와 품질 확인은 분석 결과가 아닙니다. 좌우별 품질은 촬영 단계에서 확인합니다.</p>
-    <RouterLink v-if="mediaPath" class="text-link" :to="mediaPath">④에서 확인 →</RouterLink>
+    <CaptureQr v-if="!touch && consultationId" :consultation-id="consultationId" />
+    <RouterLink v-if="mediaPath" class="text-link" :to="mediaPath">{{ touch ? '④에서 촬영 →' : '④에서 확인 →' }}</RouterLink>
   </section>
 </template>

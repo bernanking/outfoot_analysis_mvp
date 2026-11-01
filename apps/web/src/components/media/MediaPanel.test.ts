@@ -52,6 +52,123 @@ async function choose(wrapper: VueWrapper) {
 }
 async function upload(wrapper: VueWrapper) { const file = await choose(wrapper); if (!wrapper.find('[data-slot="FOOT_PHOTO"]').exists()) await button(wrapper, "파일 올리기").trigger("click"); await flushPromises(); return file; }
 
+describe("Task17 촬영 전 대상 확인과 파일 수명", () => {
+  const captureProps = { confirmBeforeUpload: true, targetLabel: "합성 환자 다 · 1회", showQr: false };
+  const noUpload = () => {
+    for (const call of [api.prepareMediaUpload, api.requestMediaUpload, api.transferMediaFile, api.putMediaFile, api.completeMediaUpload]) expect(call).not.toHaveBeenCalled();
+  };
+  const selectLeft = (wrapper: VueWrapper) => chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] [data-test="upload-input"]'));
+  beforeEach(() => { api.prepareMediaUpload.mockImplementation(async (_file, target) => ({ ...syntheticUploadBody(), ...target })); });
+  it("선택한 대상과 미리보기만 표시하고 확인 뒤 같은 파일을 한 번 예약한다", async () => {
+    const { wrapper } = await open(captureProps); const file = await selectLeft(wrapper);
+    noUpload();
+    expect(bodyGet('[data-test="capture-confirm"]').text()).toContain("합성 환자 다 · 1회 · 왼쪽 발도장");
+    expect(bodyGet('[data-test="capture-confirm"] img').attributes("src")).toBe("blob:synthetic-preview");
+    await bodyButton("이 칸에 올리기").trigger("click"); await flushPromises();
+    expect(api.prepareMediaUpload).toHaveBeenCalledExactlyOnceWith(file, { mediaType: "FOOTPRINT", laterality: "LEFT", toeNumber: null, replaceAssetId: null });
+    expect(api.requestMediaUpload).toHaveBeenCalledTimes(1);
+    expect(api.putMediaFile.mock.calls[0]![1]).toBe(file);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:synthetic-preview");
+  });
+  it("취소하면 전송 없이 후보와 미리보기를 해제하고 같은 파일을 다시 고를 수 있다", async () => {
+    const { wrapper, panel } = await open(captureProps); await selectLeft(wrapper); noUpload();
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ unresolved: true });
+    await bodyButton("취소").trigger("click"); await flushPromises();
+    expect(bodyFind('[data-test="capture-confirm"]')).toBeNull(); noUpload();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect((wrapper.get('[data-slot="FOOTPRINT-LEFT"] input').element as HTMLInputElement).value).toBe("");
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ unresolved: false });
+    await selectLeft(wrapper); expect(bodyFind('[data-test="capture-confirm"]')).not.toBeNull(); noUpload();
+  });
+  it.each([true, false])("터치 ④의 %s 촬영 입력 선택 후 PC로 바뀌어도 확인 전 전송하지 않는다", async camera => {
+    const query = stubMatchMedia(true); const { wrapper } = await open({ targetLabel: "합성 환자 다 · 1회" });
+    const file = await chooseFile(wrapper.get(`[data-slot="FOOTPRINT-LEFT"] [data-test="${camera ? 'capture' : 'upload'}-input"]`));
+    noUpload(); query.set(false); await flushPromises();
+    expect(bodyFind('[data-test="capture-confirm"]')).not.toBeNull(); noUpload();
+    await bodyButton("이 칸에 올리기").trigger("click"); await flushPromises();
+    expect(api.prepareMediaUpload).toHaveBeenCalledExactlyOnceWith(file, expect.objectContaining({ mediaType: "FOOTPRINT", laterality: "LEFT" }));
+  });
+  it("PC ④에서는 기존 즉시 업로드를 유지한다", async () => {
+    stubMatchMedia(false); const { wrapper } = await open(); await selectLeft(wrapper);
+    expect(bodyFind('[data-test="capture-confirm"]')).toBeNull(); expect(api.requestMediaUpload).toHaveBeenCalledTimes(1);
+  });
+  it("PC 카드에는 QR이 있고 촬영 화면 옵션·터치·조회 전용에서는 숨긴다", async () => {
+    const query=stubMatchMedia(false); const {wrapper,selected}=await open();
+    const qrButtons=()=>wrapper.findAll('button').filter(b=>b.text()==='휴대폰으로 촬영 (QR)');
+    expect(qrButtons()).toHaveLength(4);
+    selected.value={access,showQr:false}; await flushPromises(); expect(qrButtons()).toHaveLength(0);
+    selected.value={access,showQr:true}; query.set(true); await flushPromises(); expect(qrButtons()).toHaveLength(0);
+    query.set(false); api.listMedia.mockResolvedValue(syntheticMediaList([],false));
+    await button(wrapper,'파일 목록 다시 확인').trigger('click'); await flushPromises(); expect(qrButtons()).toHaveLength(0);
+  });
+  it("카드에 상담과 슬롯 대상 문장을 표시한다", async () => {
+    const {wrapper}=await open(captureProps);
+    expect(wrapper.get('[data-slot="FOOTPRINT-LEFT"]').text()).toContain('이 사진을 올릴 곳: 합성 환자 다 · 1회 · 왼쪽 발도장');
+    expect(wrapper.get('[data-slot="NAIL_PHOTO"]').text()).toContain('발톱 사진');
+  });
+  it("확인 후 Node 전송 결과 불명은 같은 File·예약 본문을 유지하고 완료부터 재확인한다", async () => {
+    api.requestMediaUpload.mockResolvedValue({ asset: syntheticMediaAsset({ status: "PENDING" }), uploadUrl: "https://storage.example.test/synthetic", expiresAt: "2026-10-13T01:00:00.000Z", transport: "NODE_JSON" });
+    api.transferMediaFile.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
+    const { wrapper } = await open(captureProps); const file = await selectLeft(wrapper); noUpload();
+    await bodyButton("이 칸에 올리기").trigger("click"); await flushPromises();
+    expect(api.transferMediaFile.mock.calls[0]![2]).toBe(file); expect(api.completeMediaUpload).not.toHaveBeenCalled();
+    await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
+    expect(api.prepareMediaUpload).toHaveBeenCalledTimes(1); expect(api.requestMediaUpload).toHaveBeenCalledTimes(1);
+    expect(api.transferMediaFile).toHaveBeenCalledTimes(1); expect(api.completeMediaUpload).toHaveBeenCalledExactlyOnceWith(access, syntheticMediaAsset().id);
+  });
+  it("후보가 있는 이동을 취소하면 후보를 보존하고 확정한 이동 후에는 해제한다", async () => {
+    const { wrapper, router } = await open(captureProps); await selectLeft(wrapper); noUpload();
+    await router.push("/away"); await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/media"); expect(topModalLayer()?.textContent).toContain("확인하지 않은 파일 작업");
+    await bodyButton("계속 작성").trigger("click"); await flushPromises();
+    expect(bodyFind('[data-test="capture-confirm"]')).not.toBeNull(); expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await router.push("/away"); await flushPromises();
+    await bodyButton("저장하지 않고 이동").trigger("click"); await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/away"); expect(bodyFind('[data-test="capture-confirm"]')).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1); noUpload();
+  });
+  it("승인한 이동이 다른 가드에서 취소되면 후보를 버리지 않는다", async () => {
+    const { wrapper, router } = await open(captureProps); await selectLeft(wrapper); noUpload();
+    const remove = router.beforeEach(to => to.path === "/away" ? false : undefined);
+    await router.push("/away"); await flushPromises(); await bodyButton("저장하지 않고 이동").trigger("click"); await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/media"); expect(bodyFind('[data-test="capture-confirm"]')).not.toBeNull();
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled(); noUpload(); remove();
+  });
+  it("선택 후보는 새로고침을 보호하고 취소 후에는 보호를 해제한다", async () => {
+    const { wrapper } = await open(captureProps); await selectLeft(wrapper); noUpload();
+    const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); expect(event.defaultPrevented).toBe(true);
+    await bodyButton("취소").trigger("click"); await flushPromises();
+    const clean = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(clean); expect(clean.defaultPrevented).toBe(false);
+  });
+  it.each(["session", "access", "unmount"] as const)("%s 무효화는 후보를 해제하고 늦은 전송을 만들지 않는다", async reason => {
+    const { wrapper, selected, pinia, auth } = await open(captureProps); await selectLeft(wrapper); noUpload();
+    if(reason === "session") useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken);
+    else if(reason === "access") selected.value = { ...captureProps, access: { kind: "staff", consultationId: "00000000-0000-4000-8000-000000000199" } };
+    else wrapper.unmount();
+    await flushPromises(); expect(bodyFind('[data-test="capture-confirm"]')).toBeNull(); expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1); noUpload();
+  });
+  it("선택 후 목록에서 편집 권한이 사라지면 후보 확인으로 전송할 수 없다", async () => {
+    const { wrapper } = await open(captureProps); await selectLeft(wrapper); noUpload();
+    api.listMedia.mockResolvedValue(syntheticMediaList([], false));
+    await wrapper.findAll('button').find(b => b.text() === '파일 목록 다시 확인')!.trigger('click'); await flushPromises();
+    expect(bodyFind('[data-test="capture-confirm"]')).toBeNull(); expect(wrapper.find('input[type="file"]').exists()).toBe(false); noUpload();
+  });
+  it("교체의 선택 당시 파일과 슬롯을 고정하고 충돌 뒤 다른 버전으로 바꾸지 않는다", async () => {
+    const asset = syntheticMediaAsset({ mediaType: "NAIL_PHOTO", laterality: "RIGHT", toeNumber: 3 });
+    api.listMedia.mockResolvedValue(syntheticMediaList([asset]));
+    api.requestMediaUpload.mockRejectedValue(new ApiError(409, "VERSION_CONFLICT"));
+    const { wrapper } = await open(captureProps);
+    const file = await chooseFile(wrapper.get('[data-test="replace-input"]')); noUpload();
+    expect(bodyGet('[data-test="capture-confirm"]').text()).toContain("오른쪽 R3");
+    await bodyButton("이 칸에 올리기").trigger("click"); await flushPromises();
+    expect(wrapper.text()).toContain("다른 사용자가 먼저 변경했습니다");
+    expect(api.prepareMediaUpload).toHaveBeenCalledExactlyOnceWith(file, { mediaType: "NAIL_PHOTO", laterality: "RIGHT", toeNumber: 3, replaceAssetId: asset.id });
+    const body = api.requestMediaUpload.mock.calls[0]![1];
+    await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
+    expect(api.requestMediaUpload.mock.calls[1]![1]).toBe(body); expect(api.prepareMediaUpload).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("T09 파일 화면 · 가짜 업무 API", () => {
   it("Node 전송을 직접 저장소 PUT과 구분하고 상담 전환 시 취소한다", async () => {
     const gate=deferred<void>();api.transferMediaFile.mockReturnValue(gate.promise);

@@ -1,11 +1,13 @@
-import { mount, type VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { ConsultationSubmission, VisitPayload } from "@outfoot/contracts";
 import { validateVisitPayload, visitFields, visitFieldVisible, type QuestionnaireAnswers } from "@outfoot/questionnaire-definitions";
 import ConnectedVisitForm from "./ConnectedVisitForm.vue";
 import { workFixture, workId } from "../../test/workFixtures";
-import { appRoot } from "../../test/dom";
+import { appRoot, bodyButton, bodyGet } from "../../test/dom";
+import { stubMatchMedia } from "../../test/media";
+vi.mock("qrcode", () => ({ default: { toDataURL: vi.fn(async () => "data:image/png;base64,c3ludGhldGlj") } }));
 const mounted: VueWrapper[] = [];
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = ""; });
 const visitSubmission = { ...workFixture().submission!, answers: { ...workFixture().submission!.answers, C05: ["출혈", "고름"] } } satisfies ConsultationSubmission;
@@ -24,6 +26,23 @@ async function mountVisitForm(options: Options = {}) {
   mounted.push(wrapper); return wrapper;
 }
 function lastDraft(wrapper: Awaited<ReturnType<typeof mountVisitForm>>): VisitPayload { return wrapper.props("draft"); }
+
+it("방문 입력이 잠겨도 촬영 QR은 열 수 있고 방문 값은 바꾸지 않는다", async () => {
+  stubMatchMedia(false);
+  const wrapper = await mountVisitForm({ disabled: true, fields: { V02: "보존할 합성 방문 값" } });
+  await wrapper.setProps({ consultationId: workId });
+  const before = JSON.parse(JSON.stringify(lastDraft(wrapper))) as VisitPayload;
+  const qr = wrapper.get('[data-test="capture-summary"]').findAll("button").find(button => button.text() === "휴대폰으로 촬영 (QR)")!;
+  expect(qr.element.matches(":disabled")).toBe(false);
+  (qr.element as HTMLButtonElement).click(); await flushPromises();
+  expect(bodyGet('[role="dialog"]').text()).toContain(`/capture/${workId}`);
+  await bodyButton("닫기").trigger("click"); await flushPromises();
+  const fields = wrapper.findAll(".visit-form input, .visit-form textarea, .visit-form select");
+  expect(fields.length).toBeGreaterThan(0);
+  expect(fields.every(field => field.element.matches(":disabled"))).toBe(true);
+  await wrapper.get("#visit-V02").setValue("잠금 중 변경 시도");
+  expect(lastDraft(wrapper)).toEqual(before);
+});
 
 it("구역 5개와 확인 항목을 렌더하고 나머지 항목은 접어 둔다", async () => {
   const wrapper = await mountVisitForm();   // 발톱+통증 합성 제출, 주의 C05·C09

@@ -8,6 +8,7 @@ import LoginPage from "../pages/LoginPage.vue";
 import PatientsPage from "../pages/PatientsPage.vue";
 import IntakePage from "../pages/IntakePage.vue";
 import ConsultationWorkPage from "../pages/ConsultationWorkPage.vue";
+import CapturePage from "../pages/CapturePage.vue";
 import QuestionnairePage from "../pages/QuestionnairePage.vue";
 import AdminPage from "../pages/AdminPage.vue";
 import PreviewAdminPage from "../pages/PreviewAdminPage.vue";
@@ -43,6 +44,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/q/:token/complete", name: "public-questionnaire-complete", component: QuestionnairePage },
       {
         path: "/", name: "staff-layout", component: StaffLayout, meta: { requiresStaff: true }, children: [
+          { path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true, connected: true, capture: true } },
           // connected: 실제 API·업무 DB에 연결된 화면(T03 사용자 관리, T05 환자 관리, T06 상담 목록·접수·접수 상세). 나머지 직원 화면은 합성 시안입니다(상단 배지·메뉴 안내).
           { path: "consultations", name: "consultations", component: ConsultationsPage, meta: { nav: "consultations", connected: true } },
           { path: "consultations/new", name: "consultation-new", component: IntakePage, meta: { nav: "consultation-new", connected: true } },

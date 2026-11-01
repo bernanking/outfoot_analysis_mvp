@@ -15,7 +15,7 @@ export function isSafeRequestPath(raw:string):boolean {
  }catch{return false;}
 }
 const frontendPatterns=[/^\/$/,/^\/(?:login|logout|403|404|error|patients|patients\/new|consultations|consultations\/new|q)\/?$/,
- /^\/patients\/[A-Za-z0-9_-]+\/?$/,/^\/consultations\/[A-Za-z0-9_-]+\/(?:intake|questionnaire|visit|media|analysis|result|print)\/?$/,
+ /^\/patients\/[A-Za-z0-9_-]+\/?$/,/^\/consultations\/[A-Za-z0-9_-]+\/(?:intake|questionnaire|visit|media|analysis|result|print)\/?$/,/^\/capture\/[A-Za-z0-9_-]+\/?$/,
  /^\/q\/[A-Za-z0-9_-]+(?:\/complete)?\/?$/,/^\/admin\/(?:users|records(?:\/(?:consultations|audit))?)\/?$/,
  /^\/preview\/admin\/records\/(?:consultations|audit)\/?$/];
 function error(request:Request,status:404|405):Response {

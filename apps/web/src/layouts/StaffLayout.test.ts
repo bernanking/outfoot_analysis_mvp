@@ -32,6 +32,18 @@ async function mountLayout(path = "/consultations", role: StaffRole = "PRACTITIO
 }
 
 describe("staff layout with a signed-in session", () => {
+  it("촬영 전용 경로는 사이드바·메뉴 토글 없이 계정 머리만 두고 다른 경로에서 메뉴를 복구한다", async () => {
+    const { wrapper, router } = await mountLayout("/capture/00000000-0000-4000-8000-000000000102");
+    expect(router.currentRoute.value.name).toBe("capture");
+    expect(wrapper.classes()).toContain("staff-layout--capture");
+    expect(wrapper.classes()).not.toContain("staff-layout--rail");
+    expect(wrapper.classes()).not.toContain("staff-layout--compact");
+    expect(wrapper.find(".sidebar").exists()).toBe(false); expect(wrapper.find(".menu-toggle").exists()).toBe(false);
+    expect(wrapper.find(".preview-badge").exists()).toBe(false); expect(wrapper.get(".current-user").text()).toContain("시술자 김");
+    expect(wrapper.get(".logout-link").text()).toBe("로그아웃");
+    await router.push("/patients"); await flushPromises();
+    expect(wrapper.find(".sidebar").exists()).toBe(true); expect(wrapper.find(".menu-toggle").exists()).toBe(true);
+  });
   it("uses the rail only on actual workspace routes and labels its icons", async () => {
     const { wrapper, router } = await mountLayout("/consultations/00000000-0000-4000-8000-000000000102/visit");
     expect(wrapper.classes()).toContain("staff-layout--rail");

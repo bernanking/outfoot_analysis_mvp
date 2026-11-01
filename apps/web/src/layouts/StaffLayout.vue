@@ -26,6 +26,7 @@ async function logout(): Promise<void> {
   loggingOut.value = false;
 }
 const navSection = computed(() => route.meta.nav);
+const captureRoute = computed(() => route.meta.capture === true);
 const workspaceRoute = computed(() => route.matched.some(record => stepFromRouteName(String(record.name)) !== null) && !consultationFor(route.params.consultationId));
 const connectedScreen = computed(() => route.meta.connected === true || route.meta.connectedWork === true && !consultationFor(route.params.consultationId));
 // 768~1279px에서는 본문 공간을 위해 좌측 메뉴를 축소 상태로 시작합니다. 1280px 이상에는 영향이 없습니다.
@@ -84,10 +85,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="staff-layout" :class="{ 'staff-layout--compact': compactMenu, 'staff-layout--rail': workspaceRoute }">
+  <div class="staff-layout" :class="{ 'staff-layout--compact': compactMenu && !captureRoute, 'staff-layout--rail': workspaceRoute && !captureRoute, 'staff-layout--capture': captureRoute }">
     <UiEnvironmentBanner />
-    <div v-if="menuOpen" class="mobile-scrim" @click="closeMenu()" />
-    <aside id="staff-menu" class="sidebar" :class="{ 'sidebar--open': menuOpen }" aria-label="주 메뉴">
+    <div v-if="menuOpen && !captureRoute" class="mobile-scrim" @click="closeMenu()" />
+    <aside v-if="!captureRoute" id="staff-menu" class="sidebar" :class="{ 'sidebar--open': menuOpen }" aria-label="주 메뉴">
       <div class="sidebar-header">
         <RouterLink class="brand brand--sidebar" to="/consultations" @click="onSidebarNavigation">
           <span class="brand-mark" aria-hidden="true">O</span><span>OUTFOOT</span>
@@ -119,7 +120,7 @@ onUnmounted(() => {
     <div class="staff-content" :inert="menuOpen || undefined">
       <a class="skip-link" href="#main-content">본문으로 건너뛰기</a>
       <header class="staff-topbar">
-        <button ref="menuToggle" class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="staff-menu" aria-label="메뉴 열기" @click="openMenu()">☰</button>
+        <button v-if="!captureRoute" ref="menuToggle" class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="staff-menu" aria-label="메뉴 열기" @click="openMenu()">☰</button>
         <div class="topbar-organization">
           <span class="organization-name">{{ session.me?.organization.name }}</span><span class="organization-short">OUTFOOT</span>
           <UiStatusBadge v-if="!connectedScreen" class="preview-badge" label="시안" tone="info" />
@@ -133,3 +134,7 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.staff-layout.staff-layout--capture { grid-template-columns: minmax(0, 1fr); }
+</style>
