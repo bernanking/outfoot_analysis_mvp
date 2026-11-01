@@ -64,3 +64,16 @@ describe("위험 행동 확인", () => {
     expect(wrapper.emitted("cancel")).toBeUndefined();
   });
 });
+it("기술 정보 summary를 Tab 순환에 포함하고 처리 중에도 확인/취소 없이 읽을 수 있다", async () => {
+  const wrapper = mount(UiConfirmDialog, { attachTo: appRoot(), props: { title: "확정 검토", confirmLabel: "확정", target: [] }, slots: { default: '<details><summary>기술 정보</summary><p>합성 버전</p></details><label><input type="checkbox">검토함</label>' } });
+  mounted.push(wrapper); await flushPromises();
+  const panel = bodyGet('[role="alertdialog"]').element as HTMLElement, summary = bodyGet('summary').element as HTMLElement;
+  (bodyGet('[data-test="confirm"]').element as HTMLElement).focus();
+  panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(summary);
+  panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(bodyGet('[data-test="confirm"]').element);
+  await wrapper.setProps({ busy: true }); await flushPromises();
+  panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(summary); expect(wrapper.emitted('confirm')).toBeUndefined(); expect(wrapper.emitted('cancel')).toBeUndefined();
+});

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { workQueueKeySchema } from "./workQueue.ts";
+export * from "./workQueue.ts";
 export * from './nodeAuth.ts';
 
 export const concernTypeSchema = z.enum(["NAIL", "PAIN_INSOLE"]);
@@ -553,6 +555,7 @@ export type ConsultationStatusFilter = z.infer<typeof consultationStatusFilterSc
  * assignee: ALL·MINE(요청자 담당)·담당자 ID. 최근 접수순 커서.
  */
 export const consultationSearchRequestSchema = z.strictObject({
+  queue: workQueueKeySchema.optional(),
   query: z.string().max(60).optional(),
   status: consultationStatusFilterSchema.optional(),
   assignee: z.union([z.enum(["ALL", "MINE"]), z.uuid()]).optional(),

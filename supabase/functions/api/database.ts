@@ -11,7 +11,7 @@ import type {
   PublicQuestionnaireStore, PublicQuestionnaireTransaction, QuestionnaireLinkRecord, QuestionnaireSubmissionRecord, StaffDirectory, StaffMemberRecord,
   StaffRecord, VisitStore, VisitTransaction,
 } from "@outfoot/api-core";
-import type { ConsultationSubmission, VisitRecord } from "@outfoot/contracts";
+import type { ConsultationSubmission, VisitRecord, WorkQueueKey } from "@outfoot/contracts";
 import {
   definitionByVersion, deriveSafetyFlags, questionnaireDefinitions, sameVisitValue,
   visitCautionExcludedValues, visitCautionQuestionIds, visitNailCautionValues,
@@ -304,7 +304,7 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
         where p.organization_id = ${filter.organizationId}::uuid and p.deleted_at is null
           ${filter.phoneLookupHash !== undefined ? tx`and p.phone_lookup_hash = ${filter.phoneLookupHash}` : tx``}
           ${filter.name !== undefined ? tx`and p.name ilike ${`%${escapeLike(filter.name)}%`} escape '\\'` : tx``}
-          ${filter.after ? tx`and (p.created_at, p.id) < (${filter.after.createdAt}::timestamptz, ${filter.after.id}::uuid)` : tx``}
+          ${filter.after ? tx`and (p.created_at, p.id) < (${filter.after.createdAt}::text::timestamptz, ${filter.after.id}::uuid)` : tx``}
         order by p.created_at desc, p.id desc
         limit ${filter.limit}`);
       return rows.map(toPatientListRow);
@@ -373,6 +373,30 @@ function toView(row: ViewRow): ConsultationListRow {
  * 열 목록은 마이그레이션 20261006120000_t06_consultations.sql에서 outfoot_api에 연 열과 같아야 합니다. 링크의 토큰 해시는 쓰기만 하고 읽지 않습니다.
  * 링크 만료(expired)는 DB 벽시계(clock_timestamp)로 판단하여 잠금 대기 시간을 포함합니다.
  */
+// Shared by search and queue counts; keep the latest-link order and wall-clock expiry identical.
+const latestConsultationLink = (tx: Transaction) => tx`
+    left join lateral (
+      select l.id::text as id, l.issued_by::text as issued_by, iu.display_name as issued_by_name, l.created_at, l.expires_at, l.revoked_at, l.revoke_reason,
+        l.submitted_at, (l.expires_at <= clock_timestamp()) as expired
+      from public.questionnaire_links l
+      join public.app_users iu on iu.organization_id = l.organization_id and iu.id = l.issued_by
+      where l.organization_id = c.organization_id and l.consultation_id = c.id
+      order by l.created_at desc, l.id desc limit 1
+    ) ll on true`;
+const linkStateSql = (tx: Transaction) => tx`case
+  when ll.submitted_at is not null then 'SUBMITTED'
+  when ll.revoked_at is not null then 'REVOKED'
+  when ll.expired then 'EXPIRED'
+  when ll.id is not null then 'ACTIVE' else null end`;
+// Display grouping only. questionnaireLinkState() and workQueueOf() define the same precedence.
+const workQueueSql = (tx: Transaction) => tx`case
+  when c.status = 'FINALIZED' then null
+  when c.status = 'ANALYSIS_REVIEW' then 'ANALYSIS_REVIEW'
+  when c.status = 'IN_VISIT' then 'IN_VISIT'
+  when c.status = 'QUESTIONNAIRE' and (${linkStateSql(tx)}) = 'SUBMITTED' then 'READY_FOR_VISIT'
+  when c.status = 'QUESTIONNAIRE' and (${linkStateSql(tx)}) = 'ACTIVE' then 'AWAITING_QUESTIONNAIRE'
+  else 'LINK_NEEDED' end`;
+
 export function consultationOperations() {
   // 모든 쿼리에서 상담 테이블 별칭은 c입니다.
   const columns = (tx: Transaction) => tx`
@@ -404,14 +428,7 @@ export function consultationOperations() {
     from public.consultations c
     join public.patients p on p.organization_id = c.organization_id and p.id = c.patient_id
     join public.app_users u on u.organization_id = c.organization_id and u.id = c.practitioner_id
-    left join lateral (
-      select l.id::text as id, l.issued_by::text as issued_by, iu.display_name as issued_by_name, l.created_at, l.expires_at, l.revoked_at, l.revoke_reason,
-        l.submitted_at, (l.expires_at <= clock_timestamp()) as expired
-      from public.questionnaire_links l
-      join public.app_users iu on iu.organization_id = l.organization_id and iu.id = l.issued_by
-      where l.organization_id = c.organization_id and l.consultation_id = c.id
-      order by l.created_at desc, l.id desc limit 1
-    ) ll on true
+    ${latestConsultationLink(tx)}
     where c.deleted_at is null and ${where}
     ${tail}`;
   const viewById = async (tx: Transaction, organizationId: string, id: string) => {
@@ -531,6 +548,18 @@ export function consultationOperations() {
 export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
   const { transactionFor, viewQuery, viewById } = consultationOperations();
   return {
+    async queueCounts(organizationId, practitionerId) {
+      const rows = await withApiRole(sql, tx => tx<{ queue: WorkQueueKey; count: number }[]>`
+        select (${workQueueSql(tx)}) as queue, count(*)::int as count
+        from public.consultations c
+        ${latestConsultationLink(tx)}
+        where c.organization_id = ${organizationId}::uuid and c.deleted_at is null and c.status <> 'FINALIZED'
+          and (${practitionerId}::uuid is null or c.practitioner_id = ${practitionerId}::uuid)
+        group by 1`);
+      const counts: Record<WorkQueueKey, number> = { LINK_NEEDED: 0, AWAITING_QUESTIONNAIRE: 0, READY_FOR_VISIT: 0, IN_VISIT: 0, ANALYSIS_REVIEW: 0 };
+      for (const row of rows) counts[row.queue] = row.count;
+      return counts;
+    },
     async search(filter) {
       const rows = await withApiRole(sql, (tx) => {
         const conditions = [
@@ -545,7 +574,9 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
             (select array_agg(distinct t.concern_type) from public.consultation_concern_types t
               where t.organization_id = c.organization_id and t.consultation_id = c.id), '{}'::text[]))` : null,
           filter.safety !== undefined ? safetyFilter(tx, filter.safety) : null,
-          filter.after ? tx`(c.created_at, c.id) < (${filter.after.createdAt}::timestamptz, ${filter.after.id}::uuid)` : null,
+          filter.queue !== undefined ? tx`c.status <> 'FINALIZED' and (${workQueueSql(tx)}) = ${filter.queue}` : null,
+          // Bind the DB cursor as text: postgres.js Date serialization loses microseconds.
+          filter.after ? tx`(c.created_at, c.id) < (${filter.after.createdAt}::text::timestamptz, ${filter.after.id}::uuid)` : null,
         ].filter((item): item is NonNullable<typeof item> => item !== null);
         const where = conditions.reduce((joined, condition) => tx`${joined} and ${condition}`);
         return viewQuery(tx, where, tx`order by c.created_at desc, c.id desc limit ${filter.limit}`);

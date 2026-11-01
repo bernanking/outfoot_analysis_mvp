@@ -36,3 +36,9 @@ it.each(["SAFETY_REFUSAL", "PROVIDER_OUTPUT_INVALID"] as const)("%s의 조치 �
   expect(w.get("details[data-tech]").text()).toContain(code);
   expect(w.find("h3").exists()).toBe(false); w.unmount();
 });
+
+it.each(["FAILED", "NOT_CONFIGURED", "OUTCOME_UNKNOWN"] as const)("초안 없는 %s 결과를 검토 초안이라고 부르지 않는다", status => {
+  const value = aiAnalysisResultSchema.parse({ ...result(), status, draft: null, validation: { status: "NOT_RUN", reasons: [] }, error: { code: status === "FAILED" ? "PROVIDER_FAILED" : status === "NOT_CONFIGURED" ? "PROVIDER_NOT_CONFIGURED" : "OUTCOME_UNKNOWN", retryable: false } });
+  const w = mount(AiAnalysisStatus, { props: { result: value, currentness: "STALE" } });
+  expect(w.text()).not.toContain("시술자 검토 전 초안"); expect(w.text()).toContain("합성 mock"); expect(w.text()).toContain("오래된 입력"); expect(w.text()).toContain("정상 초안이 생성되지 않았습니다"); w.unmount();
+});

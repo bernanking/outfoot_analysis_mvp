@@ -3448,6 +3448,12 @@ it("상태는 한국어로 보이고 SUMMARY_ONLY·버전·CURRENT는 기술 정
 
 ### Task 15: ⑥ 최종결과 재구성(결론 먼저·조건부 칸·미리보기·확정 대화상자·조회 전용)
 
+**2026-11-01 완료·인계:** **DONE — 최종결과 UI·로컬 회귀 범위.** 사용자 전달 Claude/P3의 ‘다음 묶음 진행’ 판정과 이번 사용자 커밋 요청을 반영해 Task16과 함께 로컬 커밋한다. 코드/테스트는 추가 변경하지 않는다. P3-3 모달 Tab 후보 공통화는 Task23 후속이며 실제 브라우저/인쇄/업무 통합까지 완료로 확대하지 않는다. 아래 현재/대기 표기는 이전 회차 이력이다.
+
+**현재 구현 기준(2026-10-30):** 아래 예제는 계획 당시 기록이다. 실제 계약·모드·CAS와 검증은 이 절 끝의 [Task 15 실행 기록](#task-15-실행-기록--2026-10-30-codex)을 따른다. 구현·로컬 검증 완료, Claude 검토 대기. Task 16 이후는 미착수다.
+
+**후속 상태:** 본 구현은 사용자 전달 Claude 검토에서 ‘다음 묶음 진행(P1/P2 없음)’ 판정을 받았다. 최신 동작과 이번 검사 범위는 절 끝의 [Claude 검토 후 P3 보완](#task-15-claude-검토-후-p3-보완--2026-10-30-codex)을 따른다. P3-1·P3-2 보완 재검토를 기다리며 Task16은 시작하지 않는다. 위 검토 대기 문장은 본 구현 당시 이력이다.
+
 **Files:**
 - Modify: `apps/web/src/components/work/FinalReportsPanel.vue`
 - Create: `apps/web/src/components/work/finalReportForm.ts`, `finalReportForm.test.ts`
@@ -3641,9 +3647,62 @@ it("결과 불명 요청이 있으면 잠금 화면이 아니라 같은 요청�
 - [ ] **Step 7: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(기존 저장·확정·응답 유실·이전 개정·인쇄 테스트 포함)
 - [ ] **Step 8: 검토 준비**
 
+#### Task 15 실행 기록 — 2026-10-30 (Codex)
+
+**기준 `9870062`, 착수 시 작업 트리 깨끗함. UI Task 15 구현·로컬 검증 완료 / Claude 검토 대기.** 기존 최종본 업무 T15의 서버 기능을 새로 구현한 것이 아니다. Task16 이후·커밋/푸시·하위 에이전트·실제 환경은 실행하지 않았다.
+
+| 요구사항 | 실제 구현·계획과의 차이 | 검증·후속 책임 |
+|---|---|---|
+| 결론과 작성 칸 | `finalReportForm.ts`가 실제 결정4개·차단12개를 표시/이동에만 매핑한다. null 기본값, UiChoiceGroup/UiField, 날짜 또는 미정 사유, 별도 종결 사유·내부 메모·개정 사유. 결론 전환 확인은 편집 방향만 비우고 저장하지 않는다. 숨겨진 기존 방향은 명시적으로 정리하고, 특별 종결의 기존 AI 참조/오류는 닫힌 details에서 확인·해제할 수 있다. | 네 결론·필수 표시·값 보존·전환 취소/확인·초점/ID 검사. 임상/필수 서버 기준은 변경하지 않음. |
+| 화면 모드 | READ_ONLY/RECOVERY/DRAFT/NEW_REVISION/LOCKED/EMPTY를 dirty와 분리했다. 미소비 초안 우선, 새 개정은 LOCKED에서만 시작. 예제의 `revisions[0]` 대신 `currentRevisionId`의 개정만 복사하며 누락 시 시작을 막는다. 이력의 선택 ID는 기존처럼 유지한다. | 조회 전용 행동 부재·저장 초안 우선·현재/과거 ID 분리·새 개정 저장/확정 성공·실패 검사. 서버 canEdit 외 역할 판단 없음(O11). |
+| 미리보기·확정 검토 | 새 `FinalCustomerPreview.vue`는 customer만 받는다. 편집 미리보기, 저장 초안의 UiConfirmDialog, 선택 확정 개정의 내용은 분리한다. 작성 칸 뒤 DOM, `width >= 1024px` 오른쪽·그 미만 아래. 모달 대상은 같은 상담 workspace 저장값만 사용하고 없으면 확인 불가. 내부 메모는 고객 미리보기에 넣지 않고 확정 검토의 별도 내부 문장으로 유지한다. | 고객 주의 포함/내부 제외·과거 identity/인쇄 URL·저장 초안과 CAS·체크/busy/세션/언마운트 검사. 실제 인쇄 DTO·FinalReportPrint·인쇄 CSS는 그대로. 실제 높이/태블릿/초점/낭독기/PDF는 Task23. |
+| 요청 수명 | 기존 `load/send`·services·store를 재사용하며 본문/키/409/권한 오류/세대 처리를 복제하지 않는다. 모드에 따른 신규 쓰기 잠금과 저장 성공 후 startingRevision 정리만 더했다. pending은 권한/잠금 화면과 무관하게 복구를 노출한다. 조회 중 pending 입력은 덮지 않고, 같은 로그인 재진입의 SAVE는 보관한 본문/CAS를 표시한다. | SAVE/FINALIZE 응답 유실·동일 요청 재확인·403 후 pending 유지·409·재진입/세션/늦은 응답 검사. 기존 선택자만 변경했고 본문/호출 수 검증은 보존했다. |
+| 검토 대상과 CAS 일치 | 편집 중 재조회 후 입력만 원래대로 되돌리면 dirty=false이지만 현재 응답 초안과 보존 CAS가 다를 수 있다. 검토 창을 열기 전 version/draftVersion/baseRevisionId가 그 초안과 일치하는지 확인하고, 불일치는 명시적 재조회를 안내한다. CAS를 새 값으로 몰래 바꾸지 않는다. | 기대값 RED1→GREEN. 서버 확정 조건을 새로 정한 것이 아니라 보여 주는 대상과 보내는 요청의 일치 보호. |
+| 기술 정보·모달 | 해시/버전/근거 ID는 details, mock/오래됨/실패/안전 거부는 밖에 유지한다. `UiConfirmDialog`의 Tab 순환 후보에 `details > summary`를 추가해 접힘 제목도 읽을 수 있게 했다. busy의 Esc/취소/확인 차단, 최상위 층/inert/초점 복귀는 유지. | 공통 모달 RED1(checkbox 대신 summary로 순환해야 함)→GREEN. 조작 요소가 없는 기존 busy 사례와 기술 정보만 읽는 busy 사례를 구분. jsdom의 이벤트/초점 검사이며 실제 Tab/inert는 Task23. |
+| Task14 선택 P3 | AiAnalysisStatus의 초안 안내는 result.draft가 있을 때만 표시. mock 안내는 결과 출처 고지로 유지하고 STALE 문구는 ‘이 결과’로 정리. | FAILED/NOT_CONFIGURED/OUTCOME_UNKNOWN 3사례 포함. 저장 결과/계약 변경 없음. |
+
+**실행 경과와 검증:** 기존 컴포넌트 대상으로 기대값 RED10(화면7+초안 없는 AI3)을 먼저 확인했다. helper 모듈 없음이나 fixture 오류를 RED로 세지 않았다. 새 개정 저장 성공 후 조회 실패의 화면 상태 RED1, 기술 정보 Tab RED1, 저장 초안/CAS 일치 RED1을 추가했다. 계획의 가상 `mountPanel/savedDraft`를 그대로 실행하지 않고 실제 계약 schema를 통과하는 `test/finalReports.ts`와 실제 Pinia/라우터/모달을 썼다. source AI 테스트를 처음 추가할 때 job/result 오류 코드가 달라 schema 오류가 났으며 fixture를 맞췄다(기능 RED 아님). 확정 뒤 이력 선택이 자동 변경된다는 가정, 세션 종료의 동기 watch 중 조회 횟수 가정도 기준 구현과 대조해 바로잡았다. 늦은 응답 뒤 추가 조회/changed가 없음을 직접 확인하며, 기존 상태 의미를 바꾸지 않았다.
+
+최종 실행은 **웹 전체 65파일 1,077건**, 전체 `npm run typecheck`, `npm run lint -- --max-warnings=0`, `npm run build`, `npm run web:build-node`와 내장 번들 비밀값 검사(client3/node4파일) 통과. Vue 경고0, 기존 500kB 청크 경고는 유지. 중간 전체 실행의 fixture 오류1건과 린트 줄바꿈/들여쓰기 경고를 수정한 뒤 같은 검사를 통과했다. 이전 1,032건/1,802건·부분/Claude 결과와 합산하지 않는다. `git diff --check`·신규 파일 공백 검사 결과는 종료 기록으로 남긴다.
+
+**불변/미실행:** packages/서버 계약·SQL·서비스·스토어·workspace/방문 편집기·media·FinalReportPrint·lockfile 변경 없음. D30/O11/P38, 원본/개정 불변, ② 품질 기록과 원본 변경 금지, 합성/mock, SUMMARY_ONLY, 미정 임상 정책·14절 미승인 제안·M07/M08 게이트 유지. 루트 전체 npm test·API/Worker/Deno·실제 DB/Auth/S3/Worker/분석·기존 서버/컨테이너·브라우저/실기기/PDF/원격은 미실행. 이번 결과는 jsdom·서비스/인증 대역과 정적 빌드이며 실제 확정/임상 승인/운영 준비가 아니다. Task23 기준선 캡처·실제 높이/고정 바 가림/1024px 경계/초점·낭독기, Task13 선택 접근성 잔여·Task17 인계는 그대로 남긴다. Task16은 시작하지 않고 Claude 검토를 기다린다.
+
+---
+
+#### Task 15 Claude 검토 후 P3 보완 — 2026-10-30 (Codex)
+
+**기준 `9870062` + 검토된 미커밋 Task15 작업 트리 보존.** 사용자 전달 Claude 본 구현 판정은 ‘다음 묶음 진행(P1/P2 없음)’이다. 아래는 그 뒤 요청한 작은 보완이며 본 구현 기록/검사 수치를 덮어쓰지 않는다. **P3-1·P3-2 구현·로컬 검증 완료 / Claude 재검토 대기**, Task16 이후는 미착수다.
+
+| 항목 | 이번 선택·실제 변경 | 보호 범위·후속 |
+|---|---|---|
+| P3-1 남은 종결 사유 | 결론 전환 시 추가 확인 창 대신 ‘남은 종결 사유 확인’·값·‘종결 사유 지우기’를 제공한다. 일반 결론으로 바꿔도 값을 자동 삭제하지 않고, 명시적으로 지울 때 편집값만 비운다. 다시 특별 종결로 돌아오면 지우지 않은 값은 유지된다. 확정 검토의 별도 사유 줄은 **저장된 초안의** 특별 종결 여부로 표시한다. | `writable` 잠금 유지, 자동 저장 없음. 특별 종결의 필수 표시/`REVIEW_FIELDS_REQUIRED`와 서버 계약은 그대로. 일반 결론의 기존 사유를 새 서버 오류로 만들지 않는다. |
+| P3-2 결과 확인 행동 | RECOVERY는 기존 WorkActionBar에 대표 ‘같은 요청으로 결과 확인’ 하나만 두고 저장/확정/편집 취소 슬롯과 위쪽 중복 복구 버튼을 숨긴다. 상태는 ‘저장 결과 확인 필요’. 기존 `send(true)`를 호출한다. | READ_ONLY + pending과 첫 조회 실패 등 작성 화면이 없는 경우는 **바 없이 화면 안의 대표 복구 버튼**을 유지한다. 본 구현의 LOCKED/READ_ONLY 배치를 보존한 선택이며 Task10 표의 비편집 바를 추가하지 않는다. 403은 보관 요청을 버릴 근거로 사용하지 않는다. |
+| 요청 수명 | 이번 회차 시작의 `load/send` 본문과 세션/watch/언마운트 처리는 바이트 단위로 동일하다. 바뀐 것은 표시와 명시적 편집값 정리 함수다. | SAVE/FINALIZE 각각 기존 본문·키·version/draftVersion/baseRevisionId로만 재확인, busy 중복 차단. services/stores/workspace/FinalReportPrint·계약·SQL 변경 없음. |
+| P3-3 선택 사항 | 이번에는 모달 코드를 수정하지 않는다. Task23에서 UiDialog/UiSidePanel/UiConfirmDialog의 Tab 후보를 함께 점검하고, 중첩된 닫힌 details 안의 숨겨진 요소와 summary를 제외하는 기준을 정리한다. | summary 접근성, 최상위 층만 키 처리, busy/취소 제한, 초점 복귀 회귀를 함께 검사할 후속 항목. 현재 공통 구현이 통일됐다고 기록하지 않으며 실제 브라우저 확인도 미실행이다. |
+
+**RED/GREEN 구분:** 실제 패널·Pinia·라우터·모달 하네스에 8사례를 추가했다. 보완 전 35사례 중 **기대값 실패 5건/통과 30건**을 확인했다. 실패는 남은 사유 안내1, 일반 결론 확정 창의 사유 노출2, SAVE/FINALIZE 바 구성2다. 추가 사례 중 특별 종결로 복귀할 때 값/필수/차단 안내 유지2와 특별 종결 확정 창의 사유 유지1은 **이미 통과하던 보호 3건**이다. 모듈/fixture/선택자 오류를 기능 RED에 합산하지 않았다.
+
+보완 뒤 관련 첫 실행은 **439통과/1실패**였다. 기존 더블클릭 테스트가 첫 클릭 뒤 RECOVERY에서 사라진 저장 버튼을 다시 찾은 선택자 실패로, 같은 버튼 참조에 연속 클릭을 보내도록만 바꿨다. 요청1회와 같은 키/본문 재확인 기대값은 유지했다. 관련 재실행 **27파일 440건 통과**, 웹 전체 **65파일 1,085건 통과(기본 병렬)**, 전체 `npm run typecheck`·`npm run lint -- --max-warnings=0` 통과. 부분440건·이전1077건·Claude 검사 결과를 합산하지 않는다. 최종 diff/신규 파일 공백 및 범위 확인은 진행 기록에 남긴다.
+
+**검사 명령:** `npm run test --workspace @outfoot/web -- src/components/work/FinalReportsReview.test.ts`로 RED를 확인하고 P3별 부분 GREEN 후, `npm run test --workspace @outfoot/web -- src/components/work src/components/workspace src/components/ui src/components/media`, `npm run test --workspace @outfoot/web`, 위 타입/린트를 실행했다. 로그는 `/private/tmp/outfoot-task15-p3-{red,related-green,web,types-final,lint-final}.log`다. 서비스 대역·jsdom이며 실제 요청/확정/권한 통합 성공이 아니다.
+
+**이번 미실행:** 루트 전체 테스트·웹/Node 웹/번들/API/Worker 빌드·Deno, DB/Auth/S3/분석·기존 서버/컨테이너·브라우저/실기기/인쇄·원격. 본 구현의 이전 빌드 통과를 이번 결과로 사용하지 않는다. 커밋/푸시·패키지 설치·하위 에이전트 없음. D30/O11/P38·원본/개정·결과 불명·합성/mock·미정 정책·M07/M08 게이트 유지. Claude 재검토를 기다리며 Task16을 시작하지 않는다.
+
 ---
 
 ### Task 16: API — 내 작업함 건수와 묶음 목록
+
+**2026-11-01 완료·인계:** **DONE — 구현·단위/회귀 및 합성 실제 PostgreSQL4/4 검증 범위.** 실제 실행·기록 대조 뒤 사용자가 커밋·다음 작업 요청문 작성을 지시했다. [완료·커밋 인계 기록](#task-1516-완료커밋-인계--2026-11-01-codex)을 따른다. Task17은 요청문만 작성하며 미착수, M07/M08 게이트 유지. 아래 최신/현재/검토 대기 표기는 각 회차 이력이다.
+
+**2026-11-01 요청2 결과 파일 보존 후 최신:** **실제 SQL4/4 통과·실행 기록 검토 대기.** 기존 M02A A안 한 회차에서 상담 마이크로초 페이지와 최신 링크까지 확인했고 소유 정리/잠금 해제·파일0·DB 표식 기관0·최종 정상 정지를 확인했다. [이번 실행 기록](#task-16-실제-postgresql-검사-재실행-기록a안실행-결과-파일-보존-후--2026-11-01-codex). Task16 DONE과 Task15/16 커밋은 사용자 결정이며 아래 최신/현재 표기는 각 이전 회차의 이력이다.
+
+**2026-11-01 요청2 보완 최신:** 재개 전 선행 확인을 제거하고 pg:up을 호출했으나 도구 응답 잘림으로 완료 결과를 확보하지 못해 중단했다. pg:stop exit0·최종 exited/running=false/exit0·파일 기록0을 확인했다. 실제4건/DB 잔여 COUNT는 미실행이다. [보완 실행 기록](#task-16-실제-postgresql-검사-재실행-기록a안재개-전-선행-확인-제거-후--2026-11-01-codex). 실행 기록 검토와 별도 재실행 결정 대기이며 아래는 이전 회차 이력이다.
+
+**2026-11-01 요청2 최신:** 재개 전 대상 확인에서 TARGET_MISMATCH로 중단, pg:up/UI16 실제 검사는 미실행. [요청2 실행 기록](#task-16-실제-postgresql-검사-재실행-기록a안요청-1-보완-후--2026-11-01-codex). 이전 실제 PASS2/4는 그대로이며 실행 절차 Claude 검토 대기다. 아래 날짜별 상태는 해당 회차의 기록이다.
+
+**2026-11-01 요청1 최신:** 커서 마이크로초 손실의 제품 SQL 보완·DB 없는 검증 완료 / Claude 검토 대기 / 실제 DB 미재확인. [요청1 근거·감사·검증](#task-16-요청-1--커서-마이크로초-손실-보완db-실행-없음--2026-11-01-codex). 아래 날짜별 기록·계획은 보존하며, 실제 DB 증거는 마지막 A안의 PASS2/4다.
+
+**2026-10-30 현재:** 구현·단위/회귀 검사 완료, **실제 DB 검증 미실행 / Claude 검토 대기**. 아래 예제/체크리스트는 원래 계획이며, 실제 대상·검사 범위·차이는 절 끝의 [실행 기록](#task-16-실행-기록--2026-10-30-codex)을 우선합니다. Task17 이후는 시작하지 않았습니다.
 
 **Files:**
 - Create: `packages/contracts/src/workQueue.ts`, `workQueue.test.ts`
@@ -3780,6 +3839,430 @@ export const getWorkQueueSummary = (scope: "MINE" | "ORGANIZATION") => requestDa
 
 - [ ] **Step 9: 통과 확인** — Run: `npm run typecheck && npm test` + 어댑터 DB 테스트 명령(전환 후 README 기준) / Expected: PASS
 - [ ] **Step 10: 검토 준비**
+
+---
+
+#### Task 16 실행 기록 — 2026-10-30 (Codex)
+
+**상태: 코드·단위 검사까지 완료, 실제 DB 검증 미실행. Claude 검토 대기.** 시작 시 `git log --oneline -3`은 `9870062`(Task14), `6299c77`(Task13), `28a66cc`(Task12)였고 `git status --short --untracked-files=all`은 Task15 미커밋 **18파일(추적13+신규5)**이었다. 사용자가 전달한 Task15/P3 재검토의 ‘다음 묶음 진행’을 전제로 작업했고, 기존 Task15 제품/테스트는 수정하지 않았다. README·작업 목록·이 계획의 기존 회차 기록도 보존했다. Task15 P3-3(모달 Tab 후보 공통화)은 Task23 전 후속 그대로다. 커밋/푸시·Task17 이후는 미실행이다.
+
+| 요구 | 실제 변경·근거 | 이번 확인 / 남은 책임 |
+| --- | --- | --- |
+| 묶음·strict 계약 | `workQueue.ts`의 5종·`workQueueOf`, 요청 scope만·응답 5건수/합계, 검색 `queue?` | 상태5×링크5 표·strict 검사. 기존 검색 필터/커서 의미 유지 |
+| 서비스·handler | `ConsultationStore.queueCounts`, 요청자 기관/담당 범위, POST `queue-summary` staff 경로 | 실제 api-core handler+서비스와 저장소/인증 대역. 두 역할·두 범위·400/401/403·PUT405·no-store·DTO |
+| SQL 단일 원본 | `database.ts` 최근 링크 lateral 공유, 제출>폐기>만료>활성, 벽시계, queue 검색/집계 | 실제 저장소 빌더의 SQL 생성/바인딩·빈 건수 매핑 검사. **SQL 엔진 실행·권한 통과 증거 아님** |
+| 웹 서비스 | `getWorkQueueSummary(scope)`와 응답 스키마 | 실제 공통 HTTP 모듈+fetch/세션 대역. 홈/메뉴는 Task18 |
+| 실제 DB 검사 코드 | `db/postgres/tools/check-work-queue-local.ts`, `work-queue-scenarios.ts` | 대상 사전 검사에서 중단. 네 DB 시나리오와 정리 경로는 작성·타입 검사만 완료 |
+
+**Ruling / 옛 예제와 차이**
+
+- 서버가 만드는 요약도 응답 스키마로 검증하고 `total === 5건수 합계`를 추가했다. 잘못된 집계·누락 키를 정상 0건으로 숨기지 않기 위한 계약 검증이다. 묶음과 권한은 계획 그대로다. SQL CASE에도 `FINALIZED → null`을 명시하고 WHERE 제외를 유지했다.
+- 최근 링크 조각은 발급자 조인까지 기존 검색에서 그대로 추출했다. Node의 `stores.ts` 재수출은 변경하지 않았고 기존 `withApiRole`을 사용한다. 필요한 SELECT 열은 적용 이력 원문에 이미 있어 GRANT·역할·migration 변경은 하지 않았다. 원답·개정·분석/최종본·파일·담당자 변경 경로도 추가하지 않았다.
+- 서비스/handler의 새 검사는 별도 `queueRoutes.test.ts`에 모았다. **착수 진행 기록의 ‘app.test 고정 목록 없음’ 판단을 정정한다. 실제 고정 목록이 있어 7→8 및 새 POST 경로를 반영했다.** 기존 상담 서비스 대역에는 이번 경로에서 쓰지 않는 필수 포트만 추가했다. 기존 업무 기대값은 낮추지 않았다.
+- 마지막 사용자 문단의 ‘검증된 로컬 DB 통합 허용’을 따르되, 서버/컨테이너 시작 금지는 유지했다. `M02A` 컨테이너는 `exited`, 공개 포트 없음이었다. 기존 `pg:test-api`는 준비/migration을 포함하므로 재사용하지 않고 **고정 M02A 대상의 검사 전용 진입점**을 추가했다. 다른 DB/임의 endpoint/덤프/CLI 우회 인자는 받지 않는다.
+- SQL 역사 상태 fixture는 정상 업무 API 생성 증거와 구분한다. 두 기관/담당·종결·삭제·링크 상태를 검사할 합성 행만 직접 준비하며 실제 Auth 계정/세션·질문 원답·최종본을 만들지 않는다. 제출/폐기 시각은 합성 발급 이후·만료 이전으로 둔다. 자체 대조에서 합성 login ID가 37자가 되는 오류를 찾아 32자로 고치고 기존 `loginIdSchema`로 검증했다. DB 실행 실패 재현으로 세지 않는다.
+
+**RED / GREEN와 실제 실행 범위**
+
+- 계약 RED: 검색 queue 5종이 기존 strict 스키마에서 거부되는 기대값 실패5건, 기존 보호1건은 이미 통과. SQL RED: 실제 저장소 빌더의 queue 바인딩 기대값 실패1건, 기존 무필터 검색 보호1건은 이미 통과.
+- 처음 handler 대역의 서비스 주입 이름 오류는 하네스 문제로 수정했으며 기능 RED에 포함하지 않았다. 올바른 하네스로 새 경로만 임시 제거한 부정 대조는 HTTP 상태 기대값 실패12건/검색 보호1건 통과, 경로 복원 후13건 통과였다. 모듈 없음/fixture/선택자 오류를 기능 실패로 합산하지 않는다.
+- 새 관련 검사: contracts13·api-core queueRoutes13·SQL 생성5·웹 서비스3건 통과. 아래 전체 검사에 포함되므로 더하지 않는다.
+- **전체 `npm test`: 1,890건 통과(Vitest1,707 + Node183)**. 웹66파일1,089건은 부분 결과다. API50·Worker5·api-core368·contracts128·definitions34·server-adapters30·storage-local3을 포함한다. 기존 Task15 미커밋 변경까지 검증한 결과이지 Task16 신규 검사 수가 아니다.
+- 첫 전체 실행은 샌드박스 `listen EPERM`과 기존 app 경로 목록 기대값 때문에 실패했다. 목록을 고친 뒤 테스트 소유 loopback HTTP 대역에 한정해 승인된 재실행에서 통과했다. API production JS 빌드/드라이버 보완 검사, 테스트가 생성·종료하는 HTTP 소켓/자식 프로세스, import/코어 경계 검사가 포함된다. **실제 업무 API+DB/Auth/S3/Worker 통합을 뜻하지 않는다.** 기존 서버를 시작/중지하지 않았다.
+- 전체 `npm run typecheck`, `npm run lint -- --max-warnings=0` 통과. 새 DB 도구의 cleanup-finally 린트 오류는 정리 함수로 분리해 해결했고, 로그인 ID 수정 후 타입·린트를 다시 확인했다. `git diff --check`, 신규 파일 공백 검사 통과. 메모리 로그인 ID 검사는 이전 식 거부/수정 식 허용만 확인했으며 전체 검사 수와 합산하지 않는다.
+- **실제 DB 0개 시나리오 실행:** 새 진입점의 첫 사전 검사는 Docker 소켓 샌드박스 접근 차단으로 `POSTGRES_CHECK_FAILED`. DB 연결 없는 `loadTarget()`만 승인된 읽기 전용 검사로 다시 실행해 `TARGET_MISMATCH`를 확인했다(중지 상태의 포트 조건 불일치). `connectTarget`/fixture 생성에 도달하지 않아 이번 DB 자료·소유 manifest 생성/정리는 없다. 실제 SQL·최소 권한·정리 성공을 주장하지 않는다.
+- 기존/Node 웹 production 빌드·번들, Worker production 빌드, Deno, Docker 빌드·실제 DB/Auth/S3/Worker·브라우저/실기기·원격은 이번 회차 미실행이다. 이번 변경은 웹 서비스와 공용 API/SQL이며 타입/전체 테스트/API 빌드까지만 확인했다. 실제 환경 검증과 M07/M08 게이트를 대체하지 않는다.
+
+**실제 DB 재실행 인계 — 현재 미검증**
+
+대상은 docs25/26의 기존 소유 확인 M02A `outfoot_m02a`, 기존 `outfoot_api_connection` 제한 로그인이다. 소유/정리 전용 bootstrap과 실행 계정을 분리한다. 도구는 private manifest·Docker 이미지/컨테이너/volume 표식·loopback 동적 포트·PostgreSQL system identifier/소유 토큰·기존 API 설정의 일치 및 업무 migration 전체 checksum을 대조한다. 기존 설정 파일은 O_NOFOLLOW·0600·소유 UID 경로로 읽으며 값은 출력하지 않는다. 준비·추가 링크 주입·정리 직전에도 대상과 제한 계정 probe를 재검사한다.
+
+대상이 이미 소유 확인되어 실행 중이고 별도 회차에서 로컬 합성 쓰기가 허용됐을 때만 다음을 수행한다. 중지 상태이면 별도의 시작 허용/환경 준비가 필요하며 이 명령은 자동 시작·migration·seed·자격증명 갱신을 하지 않는다.
+
+```sh
+node scripts/patch-postgres.mjs --check
+node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts
+```
+
+- **생성 범위:** 무작위 기관2·업무 사용자3(Auth 연결 없음)·환자2·상담12·최초 링크6, 마지막 경계 검사 링크1 추가. 기관 이름의 실행 marker와 개별 UUID를 `tmpdir()/outfoot-ui16-queue-*/owned.json`(private 디렉터리, 파일0600)에 기록한다. 기관 생성 트랜잭션 COMMIT 전 모든 ID를 기록하고, 추가 링크도 쓰기 전에 기록한다. 키·비밀번호·토큰 원문·환자 원문은 포함하지 않는다.
+- **네 검사:** ① A/MINE `3,2,1,1,1`·A/기관전체 `3,2,1,2,1` 및 종결/삭제/기관B 제외·다른 기관 자체 범위 ② queue별 정확한 ID와 계약 표 ③ 마이크로초 시각+ID 커서/중복 없음·queue 생략 시 종결 유지 ④ `created_at desc` 우선과 동시각 `id desc`, 제출/폐기 우선·만료 벽시계·최신 폐기 링크가 과거 활성/제출로 되돌아가지 않음. 유한한 합성 상태 표이며 실제 인증/업무 흐름 검증은 아니다.
+- **정리:** finally에서 소유 기관 marker와 하위 행 ID가 manifest의 자기 자료와 일치하는지 확인한 뒤 링크→상담→환자→사용자→기관 순으로 개별 범위 삭제, 기관 잔여0 확인, 자기 manifest/빈 임시 디렉터리 제거. 기존 자료·볼륨·설정·역할·trigger는 변경하지 않는다. 준비 실패/COMMIT 결과 불명도 기록된 ID로 확인하며 자동 fixture 재생성은 하지 않는다.
+- **정리 실패/강제 종료:** manifest를 보존하고 실행 금지 상태로 취급한다. 대상 소유/클러스터와 marker/모든 ID를 다시 검토한 별도 정리 절차가 필요하다. 새 실행은 이전 실패 자료를 자동 정리하지 않는다. 이름 prefix만으로 삭제하거나 기존 DB 초기화·전체 비우기를 하지 않는다. 이 정리 수명 역시 실제 DB에서 아직 검증하지 않았다.
+
+사용자 전달 Claude의 Task15/P3 승인을 이번 Task16 승인으로 확대하지 않는다. Task16은 위 실제 DB 증거가 남아 있고 Claude 검토를 기다린다. Task17 QR·Task18 홈/메뉴 및 Task23 실제 렌더/접근성·M07/M08는 착수하지 않는다.
+
+---
+
+#### Task 16 Claude 검토 후 P3 보완 — 2026-10-30 (Codex)
+
+사용자 전달 Claude 판정은 **Task16 코드 검토 통과·DB 검증 대기**다. 이번에는 정리 실패/강제 종료 뒤 자기 자료를 찾고 정리할 수 없던 P3만 보완했다. **보완 구현·DB 없는 검사 완료 / Claude 재검토 대기 / 실제 DB 미실행**이다. 기준은 HEAD `9870062`와 기존 미커밋 Task15+Task16 변경34파일이며, 이 절과 진행 기록은 이전 기록을 보존하고 추가했다. 위 실행 기록의 OS 임시 manifest/수동 별도 정리 설명은 이번 영구 기록·명시적 복구 절차로 대체한다. Task15·계약·api-core·공유 SQL·웹 서비스는 이번에 변경하지 않았다.
+
+- **Ruling — 명령:** 기존 `check-work-queue-local.ts`에서 인자 없음은 검사, `--status`는 파일만 확인, `--status <기록>`은 DB 잔여 확인, `--cleanup <기록>`은 기록 기반 정리다. 알려지지 않은 인자/여분 인자/누락 경로를 먼저 거부한다. DB가 필요한 두 모드는 정상 검사와 동일한 고정 M02A 대상 확인을 통과해야 한다. 임의 endpoint·대상 변경 옵션은 없다. 정확한 명령/실행 전제는 [docs26 UI16 복구 절차](../26_NODE_POSTGRES_LOCAL.md#ui-task-16-검사-기록복구-정리-2026-10-30-p3-보완)에 기록했다. 이번에는 DB 명령이나 M02A 시작을 실행하지 않았다.
+- **Ruling — 기록:** `.local/ui16-queue/<run>.json`을 0700 디렉터리·0600 파일로 보관한다. `.local/`의 Git 제외는 `git check-ignore`, Docker 제외는 기존 allowlist/`**/.local` 규칙을 읽어 확인했다. Docker 빌드 검증으로 보고하지 않는다. 실행 ID·표식·소유 UUID 목록·컨테이너/이미지/볼륨/systemId/포트/DB명만 strict 허용하며 비밀번호·토큰·접속 문자열은 넣지 않는다. O_NOFOLLOW·UID·권한·파일명/내용·경로·중복 ID·기록 축소/대상 변경을 검사한다. 기존 폴더의 권한/설정은 자동 수정하지 않는다.
+- 준비 SQL 전·COMMIT 직전·추가 주입 전에 기록을 갱신한다. 새 파일+fsync·rename·디렉터리 fsync로 이전 완성 기록을 보존한다. 도중 중단의 `.pending`은 완성 기록과 따로 집계하며 자동으로 완성/제거하지 않는다. 파일0건을 DB 잔여0으로 해석하지 않는다.
+- **Ruling — 복구:** 새 `work-queue-state.ts`가 기록 I/O와 소유 행 검증/정리를 담당한다. 모든 기관 표식·네 하위 테이블의 ID/기관 귀속을 첫 DELETE 전에 확인하며 낯선 행/다른 기관으로 옮겨진 ID는 `TARGET_MISMATCH`다. 정리는 기존 자기 자료 삭제 순서와 트랜잭션을 유지한다. 이미 행이 없으면 재생성/DELETE 없이 기록만 제거한다. COMMIT 성공과 잔여0 뒤에만 기록을 지우며, 실패/결과 불명에는 남긴다. 실제 업무 원본의 파기 도구로 일반화하지 않았다.
+- 새 `work-queue-target.ts`는 기존 loadTarget/connectTarget·migration 파일 대조·API 설정 읽기/probe 호출을 옮긴 UI16 전용 경계다. `target.ts`·`migrate.ts`·`api-local.ts`와 다른 도구는 바꾸지 않았다. UI16 실행/복구가 동시에 진행되어 미커밋 자료를 빈 것으로 오인하지 않도록 대상별 advisory lock `(17016,1)`을 추가했다. 실제 DB 잠금/신호 종료 동작은 미검증이다. Ctrl+C/SIGTERM/강제 종료에서 정리 성공을 가정하거나 자동 재실행/상태 덮어쓰기를 하지 않는다.
+- **RED:** 보완 전 실제 진입점의 파일 전용 `--status`가 exit1을 반환하는 기대값 실패1건을 확인했다. 알 수 없는 인자/누락 경로 거부1건은 이미 통과하던 보호다. 모듈 없음·하네스 타입 오류는 기능 RED로 세지 않았다.
+- **이번 GREEN:** `node --test db/postgres/tools/*.test.ts` **31건 통과(신규23 + 기존8)**. 실제 임시 파일을 이용한 권한·symlink·경로·손상/중복/확장 필드 거부, 대상 불일치 시 SQL0회, 낯선 행이면 DELETE0회, 읽기 전용 확인, 이미 없음·삭제 실패·COMMIT 결과 불명/재확인, 기록 갱신 세 시점을 확인했다. DB 경계는 질의/트랜잭션 대역이다. 파일 전용/잘못된 인자 CLI는 테스트 자식 Node로 실행했으며 Docker/DB 접속이 없다.
+- 첫 타입 검사의 Node TestContext/선택 getuid 대역 타입과 미사용 import 린트 오류를 수정했다. 기본 node:test 명령은 API-core의 TS parameter property를 처리하지 못하므로 시나리오 수명 검사1건만 `--experimental-transform-types` 자식 Node로 실행한다. 부모 `NODE_TEST_CONTEXT`를 전달하지 않고 reporter를 명시해 성공 건수를 확인한다. 이는 테스트 하네스 변경이며 패키지/루트 명령은 그대로다. 해당 실패·반복 실행은 기능 RED나 추가 통과 건수에 합산하지 않는다.
+- 전체 `npm run typecheck`, `npm run lint -- --max-warnings=0`, `git diff --check`와 신규 파일 공백 검사 통과. 루트 `npm test`는 이번에 반복하지 않았다. 변경은 UI16 검사 도구와 문서뿐이고, 루트 명령에 포함되는 DB 도구 Node 전체와 저장소 타입/린트를 실행했다. 이전 전체1,890건·Claude 결과를 이번 결과로 재사용하지 않는다. 빌드·서버·DB·컨테이너·브라우저·실기기·원격·실제 SIGKILL/잠금/정리 검증은 미실행이다.
+
+실제 로컬 DB 검사와 복구 명령 실행은 사용자 별도 승인과 실행 중인 소유 확인 M02A 환경이 필요하다. 대상/포트가 기록과 달라져도 자동 치환하지 않는다. Task16 실제 SQL/권한/정리 증거, Task15 P3-3(Task23 전), M07/M08 게이트는 남긴다. Task17 이후·커밋/푸시는 하지 않고 Claude 재검토를 기다린다.
+
+---
+
+#### Task 16 Claude 검토 후 P3 보완(lock) — 2026-10-30 (Codex)
+
+사용자 전달 판정은 직전 기록/정리 P3 해소, **Task16 코드 검토 통과·DB 검증 대기**다. 이번에는 owner 연결의 `idle_timeout: 5`가 세션 잠금을 해제할 수 있는 P3만 보완했다. **보완 구현·DB 없는 검사 완료 / Claude 재검토 대기 / 실제 DB 미실행**이다. 시작 시 HEAD는 `9870062`이고 최근 커밋은 `9870062`·`6299c77`·`28a66cc`, 기존 미커밋은 38파일(추적22+신규16)이었다. 기존 Task15/16 및 직전 기록을 보존했다.
+
+- **Ruling — B안:** UI16 전용 `work-queue-lock.ts`를 추가하고 `work-queue-target.ts`에서 기존 `connectTarget(target, 'outfoot_bootstrap')`으로 따로 검증한 잠금 연결을 공급한다. `reserve()`로 물리 연결을 고정하여 owner/API가 쉬는 동안에도 잠금 연결의 idle 종료를 막는다. 설치된 postgres **3.4.9**의 `src/index.js` `reserve`/`move`(예약 시 idleTimer.cancel)와 `src/connection.js` `end`(예약 중 종료 연기)를 읽어 판단했다. 설정/비밀번호 읽기를 복사하지 않았으며 `target.ts`·`migrate.ts`·`api-local.ts`·드라이버/패치/패키지를 변경하지 않았다. 대역의 유휴 시험은 실제 5초 경과 DB 증거가 아니다.
+- 잠금은 동일 DB의 UI16 실행/DB 상태 확인/복구 `(17016,1)` 범위다. 준비·추가 주입·정리에서 기존 `attest()`가 같은 예약 세션의 backend PID와 `pg_locks`(DB·classid·objid·objsubid·ExclusiveLock·granted)를 확인한다. 획득 실패·상실·질의 실패는 `TARGET_NOT_READY`, 상실은 실행 내에서 유지하며 다시 잡지 않는다. 기존 소유 기록 형식·경로 검증·정리 판단·SQL 시나리오 코드는 그대로다.
+- 종료 시 같은 PID에서만 unlock하고 true 여부를 확인한 뒤 예약·연결을 해제한다. 정상 해제 `UI16_LOCK_RELEASED`와 보장 상실 `UI16_LOCK_GUARANTEE_LOST`를 고정 문자열로 구분한다. 작업 실패여도 잠금 정상 해제는 따로 기록한다. false/오류를 성공으로 숨기지 않도록 진입점의 전체 성공 요약을 `withQueueTarget` 반환 뒤로 옮겼다. 마지막에만 드러난 상실이 이미 완료된 정리를 되돌린다는 의미는 아니다. 실제 신호 종료에서 finally 실행을 가정하지 않는다.
+- **RED:** 직전 잠금 동작(pool에서 획득/해제·보유 확인 없음)을 새 helper에 분리한 대조 구현으로 **9건의 AssertionError**를 확인했다. 예약/해제 순서, 상실 시 거부 없음, unlock=false 성공 처리, 정리 SQL·추가 주입이 실행되는 기대값 실패다. 모듈 없음·fixture 오류를 RED에 포함하지 않았다. 실제 DB idle 종료 재현으로 보고하지 않는다. 마지막 코드/문서 대조에서 예약/획득 예외도 `TARGET_NOT_READY`로 통일하도록 추가 기대값 실패2건을 확인한 뒤 보완했다. 기존 CLI는 이미 safeFailure로 원문을 숨겼으므로 실제 자격정보 노출로 보고하지 않는다. unlock 질의 오류·정상 보유 정리2건은 GREEN 보호 사례이며 RED 수에 합산하지 않는다.
+- **이번 최종 검사:** `node --test db/postgres/tools/*.test.ts` **44건 통과(신규13+기존31)**. 잠금 상실 시 실제 `recoverQueueRecord`와 `workQueueScenarios`에 질의 대역을 연결하여 정리/추가 INSERT 0회, 소유 기록12상담/6링크 보존을 확인했다. held 정상 경로·대상 불일치·낯선 행·이미 없음·기록 권한/경로 등 기존 검사도 통과했다. 시나리오 검사만 기존 방식의 transform-types 자식 Node를 사용하며 자식 결과를 별도 합산하지 않는다. 실제 PostgreSQL·Docker·HTTP 서버는 쓰지 않았다. 중간43건과 최종44건을 합산하지 않는다.
+- 전체 `npm run typecheck`, `npm run lint -- --max-warnings=0` 통과. `git diff --check`·이번 신규 파일 공백 검사와 시작 지문 대비 보호 범위 불변 확인. 이번 변경은 잠금 helper/검사, UI16 대상 연결/성공 보고, docs26/이 절/진행 기록뿐이다. 루트 `npm test`·빌드 재실행은 도구 범위 밖이므로 생략했고, 루트에도 포함되는 DB 도구 전체와 타입/린트를 실행했다. 이전 검사 수치를 재사용하지 않았다.
+
+실제 DB에서 5초 이상 유휴, 동시 실행/정리 거부, 연결 단절·unlock·강제 종료·잔여 복구는 별도 승인 후 검증한다. 문서의 DB 명령은 실행하지 않았고 M02A/Docker·서버/브라우저·원격·커밋/푸시·Task17 이후도 미실행이다. Task16 상태는 **실제 DB 검증 대기**이며 Claude 재검토를 기다린다.
+
+---
+
+#### Task 16 실제 PostgreSQL 검사 실행 기록 — 2026-10-30 (Codex)
+
+**결과: 대상/API 설정 포트 불일치로 중단. PASS0건·실제 DB 검증 대기.** 사용자 전달 Claude 판정은 코드/P3/lock 검토 통과이며 이번에는 기존 M02A 재개·UI16 합성 검사·정리·중지 범위만 승인했다. HEAD `9870062`, 미커밋40파일(추적22+신규18)의 Task15/16 변경을 보존했다. 코드·테스트 수정 없이 문서와 진행 기록만 추가했다.
+
+| 단계 | 실제 명령/확인 | 종료 코드 | 결과 |
+| --- | --- | --- | --- |
+| 0 | `git log --oneline -3`, `git status --short --untracked-files=all`, `git diff --stat` | 0 | HEAD9870062; 이전6299c77/28a66cc; 기존 변경 보존 |
+| 0 | `test -f .local/postgres-m02a/state.json` | 0 | state 존재만 확인, 내용 출력 없음 |
+| 0 | `docker image inspect postgres:17.11-bookworm --format '{{.Id}}'` | 1 → 승인 후0 | 첫 시도는 sandbox Docker 소켓 permission denied. 사용자 승인 경로로 동일 읽기 전용 조회 재실행, 기존 image ID `sha256:3645570cccdfa447589da9f57dd740faa29b30938e861289a5574b6ca6b03826` 확인. pull 없음 |
+| 0 | UI16 도구 `--status` | 0 | `mode=files, records=0, incomplete=0, database=NOT_CHECKED` |
+| 0 | `docker ps -a --filter label=outfoot.task=M02A --format '{{.Names}} {{.State}} {{.Ports}}'` | 0 | `outfoot-m02a-ce08ca6e exited`, 시작 전 중지 상태 |
+| 1 | `npm run pg:up` | 0 | 기존 컨테이너 재개: `outfoot-m02a-ce08ca6e`,127.0.0.1:32768,READY. 메모리 비교용 Node wrapper에서 기존 state의 port만 전후 비교해 `portChanged=true` 출력(원문 미출력). 새 컨테이너/볼륨 생성 없음 |
+| 2 | `npm run pg:status` | 0 | PostgreSQL `17.11 (Debian 17.11-1.pgdg12+2)`, 적용 migration11개 |
+| 3 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts` | **1** | `UI16_LOCK_RELEASED` → `TARGET_MISMATCH`. target 완료 메시지·PASS 없음. 합성 자료 준비 전 중단 |
+| 4 | 같은 UI16 도구 `--status` | 0 | 기록0·미완성0·DB NOT_CHECKED. 기록별 잔여 확인/cleanup은 대상 기록이 없어 미실행 |
+| 원인 확인 | 기존 `loadTarget` + `readDatabaseFile(apiConfigPath,'local')` 읽기 전용 메모리 비교 | 0 | hostMatches=true, **portMatches=false**, clusterMatches=true, identityMatches=true, databaseMatches=true만 출력. 추가 DB 질의/설정 쓰기/검사 재실행 없음 |
+| 5 | 표식 기관 `SELECT count` | **미실행** | 단계3 실패 후 다음 검사로 진행하지 않는 지시에 따라 생략. DB의 전체 UI16 잔여 수를0으로 판정하지 않음 |
+| 6 | `npm run pg:stop` | 0 | 같은 컨테이너 중지; `M02A container stopped; volume and credentials retained` |
+| 6 | `docker inspect outfoot-m02a-ce08ca6e --format '{{.Name}} status={{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}}'` | 0 | exited·running=false·exit0 확인 |
+
+- **생성/정리 범위:** UI16 소유 manifest와 합성 기관/하위 행 준비 함수에 진입하지 않았으므로 이번 생성0이다. 파일 상태0은 별도로 확인했지만 기존 DB에 남은 UI16 표식 기관의 COUNT 증거는 없다. 정리할 이번 기록이 없어 cleanup을 실행하지 않았다. 실패를 ‘정리 통합 통과’로 쓰지 않는다.
+- **잠금 증거:** 실제 예약 연결의 잠금 획득·보유 확인·정상 해제 경로는 실행됐다. 업무 검사 전체나 5초 이상 유휴·동시 실행/정리 경합·단절 복구 검증은 아니다. 종료 후 볼륨·재개 자격증명 보존. 승인된 pg:up이 state 포트를 갱신했으며 API 설정/비밀번호·역할·GRANT·migration은 변경하지 않았다.
+- **필요한 사용자 결정:** 다음 재개 직후 같은 고정 대상·소유·클러스터를 확인하고 기존 `.local/postgres-m02a/api-config.json`의 **port만** 현재 재개 포트로 맞추는 제한적 설정 갱신 및 UI16 재실행을 별도 승인할지 결정한다. 재개마다 포트가 다시 바뀔 수 있으므로32768을 영구값으로 고정하지 않는다. 기존 pg:prepare-api는 역할 migration/ALTER ROLE까지 포함하므로 이번 금지 범위를 우회하는 수단으로 실행하지 않는다. 현재 설정을 임의 수정하지 않고 컨테이너를 중지한 채 기다린다.
+- **미검증/범위:** 실제 SQL4건(집계·검색·최신 링크·정리)은 모두 미통과, API/Auth 업무 흐름·화면·실제 동시성도 미검증이다. 이번 실행을 과거 단위44건/전체1,890건·Claude 결과와 합산하지 않는다. 코드 변경이 없어 테스트·typecheck·lint·빌드는 재실행하지 않았다. 문서 diff/공백과 회차 시작 파일 지문으로 코드·테스트 불변만 확인했다. Supabase/M06 대상·브라우저·원격·Task17·커밋/푸시·패키지/하위 에이전트는 실행하지 않았다.
+
+README·docs15·docs26 및 진행 기록에 같은 중단/대기 상태를 기록했다. **Task16은 코드 검토 통과·실제 DB 검증 대기**, 이번 실행 기록의 Claude 재검토를 기다린다.
+
+---
+
+#### Task 16 실제 PostgreSQL 검사 실행 기록(A안) — 2026-10-31 (Codex)
+
+**결과: 포트 불일치 해소, 실제 SQL 오류42846로 중단. PASS0건·DB 검증 미완료.** 사용자 승인 A안은 기존 `pg:prepare-api`를 포함하는 재개 절차다. 새 port-only 도구를 만들지 않았고 직전 시도 기록을 보존했다. HEAD `9870062`·미커밋40파일(추적22+신규18)의 Task15/16 변경을 유지했다. 시작 전/후 공개 파일 지문으로 코드·테스트·역할 migration 불변을 확인하고 문서/진행 기록만 추가했다.
+
+| 단계 | 실제 명령/확인 | 종료 코드 | 결과 |
+| --- | --- | --- | --- |
+| 0 | `git log --oneline -3`, `git status --short --untracked-files=all` | 0 | HEAD9870062; 기존 변경 보존 |
+| 0 | state 존재 검사, `git status --short --untracked-files=all -- db/postgres/role-migrations`, SQL 파일 개수 검사 | 0 | state 있음(원문 미출력), 역할 파일 변경 없음·7개 |
+| 0 | `docker image inspect postgres:17.11-bookworm --format '{{.Id}}'` | 0 | 기존 검토 이미지 존재; pull 없음 |
+| 0 | `docker ps -a --filter label=outfoot.task=M02A --format '{{.Names}} {{.State}} {{.Ports}}'`, UI16 `--status` | 각각0 | M02A exited, 파일 records0/incomplete0·DB NOT_CHECKED |
+| 1 | `npm run pg:up` | 0 | 기존 outfoot-m02a-ce08ca6e 재개,127.0.0.1:32769·READY. Node wrapper의 state 포트 메모리 비교 결과 portChanged=true만 출력 |
+| 2 | `npm run pg:status` | 0 | PostgreSQL `17.11 (Debian 17.11-1.pgdg12+2)`, 업무 migration11개 |
+| 3 | 기존 loadTarget/connectTarget bootstrap, READ ONLY transaction의 역할 원장 SELECT와 파일 SHA256 대조 | 0 | roleMigrationFiles7/appliedRoleMigrations7/roleLedgerMatches=true. 이름·순서·checksum 전부 일치 |
+| 4 | `npm run pg:prepare-api` | 0 | `{"prepared":true,"role":"outfoot_api_connection","credentials":"private local file; not printed"}` |
+| 4 후 | 3단계와 같은 읽기 전용 대조 | 0 | 같은7개·완전 일치, 새 역할 migration 적용0. 역할 파일 변경 없음 |
+| 5 | 기존 loadTarget/readDatabaseFile의 메모리 대조 | 0 | hostMatches/portMatches/clusterMatches/identityMatches/databaseMatches **모두true** |
+| 6 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts` | **1** | TARGET M02A verified → CLEANUP 소유 행 부재/기록 제거 → UI16_LOCK_RELEASED → **POSTGRES_CHECK_FAILED (42846)**. PASS0, 최종4건 성공 문구 없음 |
+| 7 | 같은 도구 `--status` | 0 | files records0/incomplete0/database NOT_CHECKED. 기록별 잔여 확인·cleanup은 남은 기록이 없어 미실행 |
+| 8 | 대상 확인 bootstrap READ ONLY transaction에서 `select count(*)::int from public.organizations where name like 'UI16 SYNTHETIC %'` | 0 | **ui16SyntheticOrganizations=0**만 출력 |
+| 9 | `npm run pg:stop` | 0 | M02A container stopped; volume and credentials retained. 종료 출력에도 업무 migration11개 |
+| 9 후 | `docker inspect outfoot-m02a-ce08ca6e --format '{{.Name}} status={{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}}'` | 0 | exited/running=false/exit0 |
+
+- **실제 확인:** 역할 원장 전후 일치·새 역할 migration0, 기존 API 연결 준비/현재 포트 설정, 대상/클러스터/소유 표식·업무 migration checksum·제한 API 연결 확인, advisory lock 획득/해제, 오류 후 정리 루틴/기록 제거, 실제 DB 표식 기관 잔여0, 정상 중지/재개 자원 보존이다. 승인된 prepare-api 내부 재준비는 실행했고 그 밖의 임의 GRANT/역할 SQL·업무 migration·seed는 실행하지 않았다. 비밀번호 재사용은 기존 prepare-api의 기존 설정 경로를 사용했으며 원문/별도 해시는 출력하지 않았다.
+- **실패/미확정:** 첫 PASS 전 SQLSTATE42846이 발생했다. 합성 준비/검사 함수에 진입했으나 정확한 실패 문장·원인은 안전 출력만으로 확정할 수 없다. 12상담/7링크 등 예정된 모든 행이 커밋됐다고 가정하지 않으며 신규 행별 커밋 수는 계측하지 않았다. 정상 SQL 집계·검색·커서·최신 링크4건은 통과로 보고하지 않는다. 정리 성공은 실패 경로의 소유 자료 부재/기록 제거 증거로 한정한다. 자동 재시도·코드 변경·원시 오류/SQL/비밀값 출력·추가 진단 DB 질의는 하지 않았다.
+- **남은 결정:** SQLSTATE42846 원인 조사 및 필요한 최소 수정 범위를 정하고, 이후 별도 검사 회차에서 A안 전제 확인부터 재실행한다. 이번 승인을 코드 수정/무제한 DB 진단으로 확대하지 않는다. 소유 manifest/부분 기록은0, DB UI16 표식 기관0이며 컨테이너는 중지 상태다.
+- **증거 경계:** API/Auth 업무 흐름·화면·동시 실행 경합·실제5초 유휴/단절/강제 종료는 미검증이다. 이전 PASS0 시도, 단위44건, 전체1,890건·Claude 결과와 합산하지 않는다. 코드 변경이 없어 테스트/typecheck/lint/build는 재실행하지 않았고 문서 diff/공백·파일 지문만 검사했다. Docker 소켓은 승인된 escalation으로 접근했으며 우회·pull·컨테이너/볼륨 생성/삭제·M06/Supabase·브라우저·원격·패키지·하위 에이전트·커밋/푸시는 없다.
+
+README·docs15·docs26과 진행 기록을 실제 결과에 맞췄다. docs26의 현재 재개 지침은 A안으로 정정하고 이전 시도 사실은 보존했다. **Task16 코드 검토 통과·DB 검증 미완료, Claude 재검토 대기**이며 Task17은 시작하지 않는다.
+
+---
+
+#### Task 16 42846 원인과 보완 — 2026-11-01 (Codex)
+
+**상태: 검사 도구 수정·DB 없는 검사 완료 / Claude 재검토 대기 / 실제 DB 재실행 전.** HEAD `9870062` 및 기존 미커밋40파일(추적22+신규18)의 Task15/16·P3/lock·두 DB 시도 기록을 보존했다. 사용자가 전달한 두 요청 중 **1번 수정만** 진행했으며, 2번 A안은 수정 재검토 후 전달할 후속 요청으로 두었다.
+
+- **확인된 원인:** 사용자 전달 Claude 분석을 설치된 postgres.js `src/types.js`의 `fragment → stringify`와 실제 준비 코드에 대조했다. 조각은 괄호 없이 이어지므로 기존 SUBMITTED/REVOKED 식은 `clock_timestamp()-interval '36 hours'::timestamptz`가 된다. `::`가 interval 리터럴에 먼저 묶여42846을 일으킨다. 순서상 첫 SUBMITTED 링크 삽입에서 준비 트랜잭션 전체가 롤백되므로, 제품 `queueCounts`/`search` 호출 전 실패다. 직전 기록의 ‘원인 미확정’은 당시 안전 출력만 보던 판단이고 이 후속에서 해소했다. 실제 DB 실패/잔여0/중지의 이전 증거는 덮어쓰지 않았다.
+- **Ruling — 최소 수정:** `work-queue-scenarios.ts:60–61` 두 SQL 조각에만 괄호를 넣어 `(clock_timestamp()-interval '36 hours')::timestamptz`를 생성하게 했다. 바깥 형 변환과 null 분기는 그대로이며 주입 시각·상태·요청자·합성 fixture 개수/검사 기대값은 바꾸지 않았다. prepare 함수를 새로 복사/추출하지 않았다.
+
+| 점검 위치 | 판정/처리 |
+| --- | --- |
+| work-queue-scenarios.ts:60–61 submitted_at/revoked_at | SQL 조각 바로 뒤 cast 2곳. 산술식 전체를 괄호로 감싸 수정 |
+| 같은 파일:53 deleted_at/deleted_by, :61 revoked_by | 문자열/null·UUID/null 값 매개변수 cast이므로 정상, 그대로 유지 |
+| 같은 파일:59 expires_at 및 후반 추가 링크 주입 | 시각 조각 뒤 cast가 없거나 SQL 본문 자체의 시각식, 변경 없음 |
+| check-work-queue-local.ts·work-queue-target.ts | 해당 fragment/cast 패턴 없음, 변경 없음 |
+| work-queue-lock.ts:22·work-queue-state.ts:135–145 | 정수 상수/열/바인딩 배열의 oid/text/uuid[] cast, 조각 뒤 산술 cast 아님. 변경 없음 |
+
+- **회귀/TDD:** 새 `work-queue-scenarios.test.ts`에서 실제 `workQueueScenarios`의 준비 경로를 실행한다. begin/tx 대역은 중첩 조각을 괄호 없이 이어 붙이고 값은 `$n` 매개변수로 남긴다(설치된 드라이버 동작 대조). 최초 제품 검사 직전에 명시적으로 멈추므로 제품 SQL·DB는 실행하지 않는다. 실제 임시 소유 기록은 기존 경로 검사를 사용하고 테스트 소유 임시 폴더는 끝에 정리한다. 정리 SELECT 응답만 빈 행 대역이며 실제 DB 정리 성공으로 세지 않는다.
+- **RED:** `node --experimental-transform-types --no-warnings --test db/postgres/tools/work-queue-scenarios.test.ts`에서 **2건 모두 AssertionError**(`cast must not bind to the interval literal`)를 확인했다. SUBMITTED와 REVOKED 각각의 실제 생성식이 잘못됨을 확인한 것이며 모듈 없음/fixture 오류는 없었다. 코드 수정 전에 확인했다.
+- **GREEN:** `node --test db/postgres/tools/*.test.ts` **46건 통과(이번 신규2+기존44 재실행)**. 새2건은 최초 링크6개의 열11개 순서, ACTIVE/EXPIRED/SUBMITTED/REVOKED 시각식, 나머지 상태의 NULL, created_at·revoked_by/revoke_reason 매핑을 확인한다. 기본 strip-only 명령에서는 기존 방식의 transform-types 자식 Node로 각 사례를 실행하며 자식 결과를 중복 합산하지 않는다. 이 renderer는 SQL 파서/DB가 아니며, 실제 DB 집계·검색·최신 링크 통과로 보고하지 않는다.
+- 전체 `npm run typecheck`, `npm run lint -- --max-warnings=0` 통과. `git diff --check`·새 파일 공백 검사와 시작 지문 대조로 보호 파일 불변을 확인했다. 제품 SQL(database.ts)·계약/api-core/웹·Task15·target/migrate/api-local·기록 형식/경로·정리/lock·역할 migration·의존성은 변경하지 않았다. 루트 npm test/빌드는 반복하지 않았다. 이번 승인된 검증은 DB 도구 전체·타입/린트이며 서버 실행 금지 범위를 유지한다. 이전 전체/단위/Claude 수치는 이번 결과와 합산하지 않는다.
+
+docs26의 원인 설명을 후속 확인으로 갱신했다. 실제 DB·Docker·M02A 시작·서버·브라우저·원격·커밋/푸시·패키지·하위 에이전트는 미실행이다. **이번 보완의 Claude 재검토 후** A안 재실행 요청을 받을 때만 실제 SQL4건을 확인한다. Task16 DB 검증은 여전히 미완료이며 Task17은 시작하지 않는다.
+
+---
+
+#### Task 16 실제 PostgreSQL 검사 재실행 기록(A안·42846 수정 후) — 2026-11-01 (Codex)
+
+**결과: 실제 SQL2건 통과·세 번째 검사 실패·네 번째 미실행. DB 검증 미완료 / Claude 재검토 대기.** 사용자 전달 Claude 검토는42846 수정 해소이며 이번 A안 재실행을 별도로 승인했다. HEAD `9870062`와 기존 미커밋41파일(추적22+신규19), Task15/16·P3/lock·이전 실패/보완 기록을 보존했다. 시작 시 공개 파일725개의 지문을 보관해 코드/테스트 변경 여부를 대조한다. 아래 단계 외 실제 DB 진단·코드 수정·재시도는 하지 않았다.
+
+| 단계 | 실제 명령/읽기 전용 처리 | 종료 코드·결과 |
+| --- | --- | --- |
+| 0 기준 | `git log --oneline -3`, `git status --short --untracked-files=all`, `git diff --stat` | 모두0. HEAD9870062, 기존41파일 변경 보존 |
+| 0 state/역할 파일 | Node `existsSync`로 `.local/postgres-m02a/state.json` 존재만 확인, `git status --short --untracked-files=all -- db/postgres/role-migrations`, `rg --files db/postgres/role-migrations`·Node 파일 수 | 모두0. state 존재true·역할 파일7개·역할 경로 git 변경 없음 |
+| 0 이미지/중지 | `docker image inspect postgres:17.11-bookworm --format '{{.RepoTags}}'`, `docker ps -a --filter label=outfoot.task=M02A --format '{{.Names}} {{.State}}'` | 각각0. 지정 이미지 존재, `outfoot-m02a-ce08ca6e exited`. pull/생성 없음 |
+| 0 기록 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts --status` | 0. files/records0/incomplete0/database NOT_CHECKED |
+| 1 재개 | `npm run pg:up` | 0. 기존 이름 동일·loopback 포트32770·READY. 내부 전후 포트 대조 `portChanged:true`(32769→32770), state 원문 미출력 |
+| 2 상태 | `npm run pg:status` | 0. PostgreSQL `17.11 (Debian 17.11-1.pgdg12+2)`, 업무 migration11개 |
+| 3 역할 원장 | 파일 없는 Node 스크립트: 기존 `loadTarget`→`connectTarget(target,'outfoot_bootstrap')`→read-only 트랜잭션 `select name,sha256 from outfoot_control.role_migrations order by name`; 로컬7개를 정렬하고 SHA256 대조 | 최초 샌드박스 실행1(`POSTGRES_CHECK_FAILED`, 세부 원문 미출력). 소켓 접근 승인 후 같은 읽기 전용 스크립트0: localFiles7/ledgerRows7·이름/순서/체크섬/전체 일치true. 역할 원장 내용 불일치가 나온 것이 아니며 실제 UI16 검사 재시도와 구분 |
+| 4 API 준비 | `npm run pg:prepare-api` | 0. `prepared:true`, `role:outfoot_api_connection`, `credentials:private local file; not printed`. 기존 비밀번호 재사용 코드 경로. 준비 밖 역할/GRANT 작업 없음 |
+| 4 원장 재확인 | 3단계와 같은 소유 확인/read-only 대조 | 0. 다시7/7·이름/순서/SHA256 일치true. 전후 동일7개, 새 역할 migration 적용0건 |
+| 5 설정 대조 | 파일 없는 Node 스크립트: `loadTarget`·`readDatabaseFile(apiConfigPath,'local')` 비교 | 0. host/port/cluster/identity/database 모두true. 값·자격정보 원문 미출력 |
+| 6 UI16 실행 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts` | **1. TARGET 확인→PASS2건→정리 완료→UI16_LOCK_RELEASED→POSTGRES_CHECK_FAILED. SQLSTATE 미출력. 재실행 없음** |
+| 7 기록 재확인 | 같은 UI16 `--status` | 0. records0/incomplete0/database NOT_CHECKED. 남은 기록이 없어 기록별 `--status <기록>`/`--cleanup <기록>` 미실행 |
+| 8 DB 잔여 | 파일 없는 Node 스크립트: 기존 소유 확인 bootstrap/read-only 트랜잭션에서 `select count(*)::int as count from public.organizations where name like 'UI16 SYNTHETIC %'` | 0. `ui16SyntheticOrganizations:0`만 출력. 실제 DB 잔여 확인이며 파일0과 구분 |
+| 9 중지 | `npm run pg:stop` | 0. `M02A container stopped; volume and credentials retained` |
+| 9 최종 확인 | `docker inspect --type container outfoot-m02a-ce08ca6e --format '{{.State.Status}} running={{.State.Running}} exit={{.State.ExitCode}}'` | 0. `exited running=false exit=0`. 기존 볼륨/자격증명 보존 |
+
+이번 검사 이름별 결과:
+
+1. **PASS** `MINE/organization counts exclude finalized, deleted and the other organization` — MINE5묶음3/2/1/1/1, 기관 전체 IN_VISIT2, 타기관/타기관 담당 범위 제외를 실제 제한 API DB 연결과 제품 SQL로 확인했다.
+2. **PASS** `each queue returns its exact IDs and agrees with literal contract cases` — 각 묶음의 정확한 상담 ID 집합과 계약 사례 일치를 확인했다.
+3. **FAIL** `queue paging preserves created_at/id order without repeats; unfiltered search retains finalized` — 두 PASS 뒤 이 콜백에서 예외가 발생했다. 안전 출력은 `POSTGRES_CHECK_FAILED`뿐이므로 내부 페이지 조회/단언/기존 검색 중 정확한 지점과 원인은 확정하지 않는다. 커서 통과로 기록하지 않는다.
+4. **미실행** `created_at outranks link id; revoked/expired latest link never falls back to older active/submitted` — 세 번째 실패로 이 콜백과 추가 링크 주입에 도달하지 않았다.
+
+**증거 범위와 남은 결정**
+
+- 합성 준비 트랜잭션은 이번에 완료됐고 제품 집계/검색까지 진행했다. 이전42846은 재현되지 않았다. 도구가 소유한 합성 기관2개와 하위 fixture만 생성/정리했으며, `CLEANUP UI16 owned synthetic rows absent; record removed; no roles/triggers/configuration changed`와 잠금 정상 해제를 확인했다. 준비된 기관/사용자/환자/상담/링크의 전체 개별 건수를 추가 질의하지 않았으며, 허용된 최종 표식 기관COUNT만0으로 확인했다.
+- 통과 범위는 **두 검사에 포함된 집계/queue 검색**, 정상 소유 정리·잠금 획득/해제다. 모든 커서·최신 링크 규칙 통과, API/Auth 업무 흐름·화면·실제 동시 실행 경합·idle5초 초과·연결 단절 재현으로 확대하지 않는다. 기존 단위46건/전체 검사/Claude 수치와 합산하지 않는다.
+- **Ruling:** 실제 검사 실패 뒤 승인 순서7→8→9만 수행했다. 원문 예외 출력·추가 진단 SQL·검사 재시도·코드/테스트 변경은 하지 않았다. 다음 검토에서 세 번째 콜백의 실패 지점과 원인을 조사할 범위, 필요한 최소 보완 및 후속 재실행을 정해야 한다. 검수 도구 문제인지 제품 SQL 문제인지는 아직 단정하지 않는다.
+- README·docs15·docs26에 부분 통과/미완료 상태를 추가하고 이전 실패 기록을 보존한다. 코드/테스트를 변경하지 않아 단위·전체 테스트/typecheck/lint/build를 반복하지 않는다. 문서 diff/공백 및 시작 지문과의 코드 불변을 확인한다. 허용된 `pg:up` state 포트와 `pg:prepare-api` 설정 반영 외 기존 설정/볼륨을 조작하지 않았다.
+- **Task16 DONE 아님, 이번 실행 기록의 Claude 재검토 대기.** Task17 이후·M07/M08·M06/Supabase·기존 서버/브라우저·원격·커밋/푸시·패키지·하위 에이전트는 실행하지 않았다.
+
+---
+
+#### Task 16 요청 1 — 커서 마이크로초 손실 보완(DB 실행 없음) — 2026-11-01 (Codex)
+
+**제품 SQL 원인 경로 확인·최소 수정·단위/회귀 검증 완료 / Claude 검토 대기 / 실제 DB 미재확인.** 사용자의 요청1만 수행한다. 기준 HEAD9870062, 기존41파일(추적22/미추적19)·Task15/16 변경을 보존한다. 시작 공개 파일725개의 SHA256을 저장해 이번 범위 밖 변경을 대조한다. 이 절은 앞선 실제 DB 실패를 통과로 바꾸지 않는다.
+
+**원인 대조(설치 소스와 DB 없는 직렬화 확인)**
+
+| 근거 | 직접 확인한 내용 |
+| --- | --- |
+| `node_modules/postgres/package.json`, Node `postgres/pool.ts`, `supabase/functions/api/deno.json` | 설치/지정 버전3.4.9, Node pool의 `prepare:false`, Deno도 npm:postgres@3.4.9 |
+| `node_modules/postgres/src/connection.js:238,636–644,964–970` | 매개변수가 있고 준비 문장이 없으면 describeFirst. ParameterDescription의 OID를 types에 채우고 Bind에서 해당 serializer를 사용 |
+| `node_modules/postgres/src/types.js:4–8,28–32` | text OID25는 문자열 보존. timestamptz OID1184는 문자열도 `new Date(x).toISOString()`으로 변환 |
+| 설치된 `types.date.serialize`/`types.string.serialize` 직접 호출(Node, 소켓 없음) | 합성 입력 `2026-01-01T00:00:00.123456Z` → date는 `2026-01-01T00:00:00.123Z`, text는 원문 그대로. 버전3.4.9/OID1184·25도 함께 확인 |
+| `database.ts`의 cursorKey 두 곳, `api-core/modules/shared/listCursor.ts:4–5` | DB `to_char(...US...)`에서 받은 마이크로초 문자열을 커서로 쓰고 소수1~6자리를 허용하지만 기존 비교 매개변수는 바로 `::timestamptz` |
+| `git show HEAD:supabase/functions/api/database.ts` | HEAD9870062 환자307행·상담548행에도 같은 표현식. Task16 추가 전부터 있던 제품 목록 결함 |
+| `work-queue-scenarios.ts` 세 번째 검사 | LINK_NEEDED3행의 created_at은 모두 `.123456Z`. 커서가 `.123Z`로 줄면 같은 시각의 남은 행들이 다음 페이지에서 제외되어 seen1/expected3 경로를 설명함. fixture·기대값은 변경하지 않음 |
+| `target.ts:37–41` safeFailure | 5자리 code만 붙임. SQLSTATE 없음은 AssertionError와 일치하지만 네트워크/일반 오류 등도 같은 출력이므로 과거 실제 예외 종류/단언 위치를 이것만으로 확정할 수 없음 |
+
+설치 드라이버·현재 SQL은 전달된 원인 분석과 일치한다. **손실 메커니즘은 직접 확인했으나 실제 DB 실패의 세부 지점과 수정 후 동작은 요청2에서 확인할 대상**이다. 세 번째 나머지 단언(전체10건·종결 포함·CLOSED+LINK_NEEDED0)과 네 번째 최신 링크 검사는 이번에도 미실행이다. 환자·상담 화면의 ‘더 보기’에서 기준 행과 같은 밀리초 안의 더 오래된 행이 누락될 수 있는 영향이며, 이 경계 손실은 중복을 만드는 방향이 아니다.
+
+**시각 바인딩 형변환 감사**
+
+`supabase/functions/api/*.ts`, `packages/server-adapters/src/**`, `apps/api`·`apps/worker`의 소스/테스트에서 timestamp/timestamptz·CAST 표현을 검색하고 주변 값의 출처를 확인했다. 빌드 산출물·의존성·private 설정은 대상이 아니다. 분류는 (가) DB 마이크로초 문자열, (나) Date/밀리초 값, (다) SQL fragment다.
+
+| 위치(요청 시작 기준) | 값/분류 | 판정·처리 |
+| --- | --- | --- |
+| `supabase/functions/api/database.ts:307` 환자 search | `filter.after.createdAt`, (가) | `::text::timestamptz`로 수정. text OID25 경로로 원문 보존 후 SQL 안에서 시각 비교 |
+| 같은 파일578행 상담 search | `filter.after.createdAt`, (가) | 같은 수정. queue 유무와 무관한 기존 목록 커서도 포함 |
+| 나머지 `supabase/functions/api/*.ts` | 해당 바인딩 cast0 | clock_timestamp()/now()·열 조회·결과 Date 변환은 매개변수 cast가 아님. 변경 없음 |
+| `packages/server-adapters/src/**` | 해당 바인딩 cast0 | stores.ts는 위 SQL 재수출. Auth의 `password_mismatch(uuid,timestamptz,uuid)`는 권한 조회용 함수 서명 문자열. 변경 없음 |
+| `apps/api`·`apps/worker` | 해당 바인딩 cast0 | 조립·실행 경계. 변경 없음 |
+| 지정 제품 범위 합계 | (가)2, (나)0, (다)0 | (가)만 수정. 테스트의 SQL 기대 문자열은 실행 cast가 아니며 회귀 단언을 새 경로에 맞춤 |
+| 참고: 범위 밖 `db/postgres/tools/work-queue-scenarios.ts`의 deleted_at | 밀리초 고정 문자열/null, (나) | 변경 없음 |
+| 참고: 같은 도구의 submitted_at/revoked_at | 괄호로 감싼 `clock_timestamp()-interval '36 hours'` fragment/null, (다) | 앞선42846 보완을 유지. fixture 시각·링크·기대 개수 변경 없음 |
+
+**변경과 RED → GREEN**
+
+- 제품 변경은 SQL 원본 두 커서의 첫 cast를 text로 지정한 것뿐이다. cursorKey 생성·listCursor·계약·api-core·전역 serializer·드라이버 패치는 변경하지 않는다. 전역 Date 직렬화를 바꾸지 않고 Node/Deno 공용 SQL에서 해결한다. 설치 소스 직접 호출을 원인 근거로 기록하고 별도 드라이버 내부 전용 영구 테스트는 추가하지 않았다.
+- `packages/server-adapters/src/postgres/workQueue.test.ts`: 실제 환자/상담 store의 search를 기존 tagged-query 대역으로 실행하는 회귀2건을 추가했다. 매개변수가 원문 `.123456Z` 문자열이며 SQL 안에 값이 인라인되지 않고, 비교식이 `?::text::timestamptz`인지 확인한다. 기존 queue 커서 검사1건도 새 바인딩 경계를 요구한다. DB/OID 협상·실제 페이지 결과를 대역 성공으로 간주하지 않는다.
+- **SQL RED:** `npm run test --workspace @outfoot/server-adapters -- src/postgres/workQueue.test.ts` exit1, **3건 AssertionError/4건 통과**. 신규 환자·상담2건과 기존 queue1건 모두 기존 `?::timestamptz`로 실패했다. 매개변수 원문은 보존됐고, 실패 이유는 첫 cast가 text가 아니라는 점이었다. **GREEN:** 같은 명령 exit0, **7건 통과**.
+- `workQueueScenarios`는 기존 reportCheck가 호출하는 각 검사 본문을 감싸 실패 때만 `FAIL <고정 검사 이름> <AssertionError|OTHER>`를 출력하고 원래 예외를 다시 던진다. 메시지·actual/expected·ID·SQL·stack을 읽어 출력하지 않는다. CLI의 PASS 증가·종합 성공 시점·safeFailure/exit1·finally 정리·잠금 종료는 그대로다.
+- **진단 RED:** `node --experimental-transform-types --no-warnings --test db/postgres/tools/work-queue-scenarios.test.ts` exit1, 준비2건 통과/신규3건 AssertionError. 실제 첫 검사 store의 SQL 경계에서 AssertionError·일반 Error·AssertionError 이름을 가진 임의 객체를 주입했으나 실패 진단이 없어서 실패했다. **GREEN:** 실패 이름/분류만 출력, 동일 예외 재전파, 실패 PASS 없음·후속 검사 미시작·기존 정리 출력과 소유 기록 제거를 확인한다. 실제 DB 정리 증거가 아니라 임시 파일/SQL 대역 검증이다.
+- 첫 도구 전체 실행은 **49건 중48 통과/1 실패**였다. 기존 `work-queue-recovery.test.ts`의 ‘추가 주입 전 소유 기록 보존’ 검사가 새 FAIL 한 줄 때문에 기존 오류 로그1개 기대와 달랐다. 보존된12개 상담/6→7개 링크 및 fixture 단언은 그대로 두고, FAIL OTHER와 기존 CLEANUP FAILED 두 줄을 각각 확인하도록 보완했다. 최종 도구 전체 **49건 통과**(기존46+신규3, 자식 검사는 중복 합산하지 않음).
+
+**이번 검증(이전 회차 수치 재사용 없음)**
+
+| 실행 | 결과/범위 |
+| --- | --- |
+| 관련 SQL 생성 회귀 | 위 RED 후 GREEN7건. 전체 검사에 포함 |
+| `node --test db/postgres/tools/*.test.ts` | 최종 exit0,49건. 실제 DB/Docker 접근 없이 임시 파일·대역 검사 |
+| `npm run typecheck` | exit0, 전체 workspace·DB 도구·container 도구 |
+| `npm run lint -- --max-warnings=0` | exit0, 경고0 |
+| `npm test` | exit0, **1,933건 = Vitest1,709 + Node224(5+155+49+15)**. 이 세션 앞선 분석에서 확인한 샌드박스 HTTP EPERM을 근거로 승인받아 실행. 테스트 소유 임시 HTTP 대역/API production 빌드 포함, 실제 DB·Auth·S3 통합 아님 |
+| `npm run build` | exit0, 웹/번들 비밀값 검사 통과. JS1,041.88kB(gzip274.57kB), 기존500kB 경고 유지 |
+| 설치된 Deno2.1.4 `check --no-remote --node-modules-dir=manual index.ts` (`supabase/functions/api`에서 실행, `DENO_NO_UPDATE_CHECK=1`) | exit0. 기존 로컬 node_modules만 사용, 의존성 설치/갱신·원격 모듈 없음. 최초 `--cached-only` 시도는 이 버전이 옵션을 지원하지 않아 exit1이었고 타입 검사 전 종료 |
+| 변경 범위/공백 | `git diff --check`, 시작 SHA256 대조. 기존725파일 중 이번 코드/테스트5+문서4만 변경, Task15·마이그레이션·계약·의존성/lockfile 불변 |
+
+**경계·다음 단계:** 이 요청에서 DB·Docker·기존 서버·브라우저·원격·private 설정 읽기/변경·패키지 설치/갱신·커밋/푸시·하위 에이전트를 실행하지 않았다. 요청한 루트 테스트의 임시 HTTP 대역만 예외로 포함한다. 원격/M07/M08·Task17 이후는 시작하지 않는다. 검증 로그는 `/private/tmp/outfoot-ui16-request1-*.log`에 두고 Git에 추가하지 않는다. 공용 문서에는 Task16 절만 추가하며 Task15 내용은 보존한다.
+
+**Ruling:** 현재 작업 트리 보존과 사용자 지정 최소 수정/검토 순서를 우선해 같은 트리에서 요청1만 수행하고 자체 diff 대조 후 사용자 전달 Claude 검토를 기다린다. SQLSTATE 없음만으로 JS AssertionError였다고 단정하지 않는다. **Claude 검토 → 별도 요청2 승인 → 기존 A안으로4개 실제 검사 모두 확인**이 다음 순서다. 실패하면 다음 검사/재시도로 진행하지 않고 승인된 정리·잔여 확인·정지만 수행한다. Task16은 DB 검증 미완료이며 실제 DB PASS2/4와 이전 종료/잔여0 기록을 그대로 유지한다.
+
+---
+
+#### Task 16 실제 PostgreSQL 검사 재실행 기록(A안·요청 1 보완 후) — 2026-11-01 (Codex)
+
+**판정: 재개 전 대상 확인 실패로 중단. 실제 UI16 검사4건 모두 미실행 / 실행 절차 Claude 검토 대기.** 사용자 전달 Claude의 요청1 검토는 ‘요청2 준비 가능(P1/P2 없음)’이며 이번에는 기존 M02A A안만 한 회차 승인했다. HEAD9870062·기존41파일(추적22/미추적19)·Task15/16/요청1을 보존하고 공개725파일 SHA256을 `/private/tmp/outfoot-ui16-request2-before.json`에 저장했다. 기존 ledger에 이번 기록을 덧붙인다.
+
+| 단계 | 명령/처리 | 종료 코드·결과 |
+| --- | --- | --- |
+| 0 기준 | `git log --oneline -3`, `git status --short --untracked-files=all`, `git diff --stat` | 0. HEAD9870062·기존41파일 확인 |
+| 0 지문/state/역할 | 공개 파일 SHA256 저장, state 경로 존재만 확인, 역할 migration 경로 Git 상태와 로컬 파일 개수 | 0. 공개725파일, stateExists=true, roleFiles=7, rolePathUnchanged=true. state 원문 출력 없음 |
+| 0 이미지 | `docker image inspect postgres:17.11-bookworm --format '{{.RepoTags}}'` | 0. 지정 태그 존재. 처음부터 Docker 접근 승인받음; pull 없음 |
+| 0 중지 | `docker ps -a --filter name=^outfoot-m02a-ce08ca6e$ --format '{{.Names}} {{.State}}'` | 0. 지정 M02A exited. 처음부터 Docker 접근 승인받음; 다른 대상 조회/실행 없음 |
+| 0 기록 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts --status` | 0. mode=files,records=0,incomplete=0,database=NOT_CHECKED |
+| 1 재개 전 확인 | 파일 없는 Node 래퍼: 기존 `loadTarget()`→기존 대상 이름 확인→예정된 `npm run pg:up`→포트 전후 비교 | **래퍼1. `{"upAttempted":false,"error":"TARGET_MISMATCH"}`. pg:up 호출 전 중단**. 처음부터 Docker 접근 승인받음 |
+| 1 실제 재개 | `npm run pg:up` | **미실행**. 포트 전후 비교 결과도 없음 |
+| 2 상태 | `npm run pg:status` | 미실행 |
+| 3 역할 원장 | 기존 bootstrap 연결의 읽기 전용 역할 원장/파일 이름·순서·체크섬 대조 | 미실행. 로컬7파일 확인을 DB 원장7개 증거로 쓰지 않음 |
+| 4 API 준비/원장 재확인 | `npm run pg:prepare-api` 및 3단계 반복 | 미실행. 새 migration0건을 DB 대조한 것으로 보고하지 않음 |
+| 5 설정 대조 | `loadTarget`·`readDatabaseFile`의 설정5항목 비교 | 미실행 |
+| 6 UI16 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts` | **미실행**. 실제 검사 실행 횟수0, TARGET/PASS/FAIL/종합 성공 출력 없음 |
+| 7 기록/복구 | UI16 `--status`, 필요시 기록별 상태/정리 | 미실행. 0~5 불일치 중단 규칙 적용; 0단계 파일0만 확인됨 |
+| 8 DB 잔여 | 승인된 표식 기관 개수 읽기 전용 확인 | 미실행. 이번 DB 잔여0 증거 없음 |
+| 9 중지/종료 확인 | `npm run pg:stop`, 종료 시 `docker inspect` | 미실행. 재개하지 않았으므로 정지 불필요; 마지막 직접 상태는0단계 exited |
+
+**검사 이름별 결과(모두 호출 전)**
+
+1. 미실행 — `MINE/organization counts exclude finalized, deleted and the other organization`
+2. 미실행 — `each queue returns its exact IDs and agrees with literal contract cases`
+3. 미실행 — `queue paging preserves created_at/id order without repeats; unfiltered search retains finalized`
+4. 미실행 — `created_at outranks link id; revoked/expired latest link never falls back to older active/submitted`
+
+UI16 `FAIL <검사 이름> <분류>` 줄은 없다. 유일한 실패 출력은 위 래퍼의 안전한 TARGET_MISMATCH다. 원문 오류/접속값/SQL/식별값을 출력하거나 추가 조사하지 않았다. 승인된 Docker 접근으로 시작했으며 **인프라 권한 재시도0, UI16 재시도0**이다.
+
+**실행 순서의 차이와 중단 판단**
+
+- 포트 변경 여부만 출력하려고 Codex가 기존 A안의 `pg:up` 앞에 `loadTarget()`/이름 확인을 추가했다. 기존 `up()`은 저장된 대상을 확인하고 재개·포트 갱신 후 전체 대상을 대조하지만, 이번 선행 확인은 그 갱신보다 앞선다. 따라서 이번 사전 확인 실패를 제품 SQL·커서 보완 실패 또는 실제 A안 검사 실패로 간주하지 않는다. 정확히 어느 조건이 달랐는지는 안전 출력만으로 특정하지 않았고, 추가 진단은 금지 범위라 수행하지 않았다.
+- `upAttempted`는 pg:up 자식 명령을 호출하기 직전에만 true가 된다. 이번 false 출력은 **pg:up을 호출하지 않았다는 근거**다. DB 연결·fixture 생성·역할/설정 갱신·잠금 획득·정리가 수행됐다는 근거는 없다. 기존 볼륨/자격증명은 조작하지 않았다.
+- **Ruling:** 0~5단계 기대 불일치 시6단계로 가지 않고, 재개했을 때만9단계를 수행하라는 지시를 적용했다. 선행 확인을 생략하고 계속하거나 같은 명령을 재시도하지 않는다. 기존 A안과 이번 선행 확인의 차이를 기록하고 Claude 검토 뒤 별도 재실행 결정을 기다린다.
+
+**문서·검증·제한**
+
+README·docs15·docs26·이 계획과 기존 ledger에 이번 중단 결과만 추가한다. 이전 실제 PASS2/4·정리/잠금/잔여0·정지 기록, 요청1 원인/RED/GREEN은 그대로 보존한다. 시작 공개725파일 지문과 끝 지문을 대조해 **문서4개 외 변경0**을 확인하고 `git diff --check`·변경 문서/ledger 공백을 검사한다. 코드/테스트를 바꾸지 않았으므로 테스트·typecheck·lint·build는 반복하지 않는다.
+
+이번 증거는 사전 로컬 파일/이미지/중지/파일 기록 확인과 재개 전 대상 확인 실패뿐이다. SQL 집계·queue 검색·마이크로초 페이지·최신 링크 규칙은 이번에 미검증이며, API/Auth 업무 흐름·화면·실제 동시 경합·5초 초과 유휴·단절도 미검증이다. M02A 외 대상·M06·Supabase·기존 서버·브라우저·원격·패키지·커밋/푸시·하위 에이전트는 실행하지 않았다. 승인된 기존 loadTarget 내부 확인 외 private 설정 원문 직접 읽기/출력·변경은 없다.
+
+**다음: Claude가 이번 사전 확인 절차와 기존 A안의 순서 차이를 검토 → 별도 재실행 결정.** 실제4건 통과와 실행 기록 검토 후에만 사용자가 Task16 완료·Task15/16 커밋 여부를 결정한다. Task16 DONE·Task17/M07/M08 진행으로 바꾸지 않는다.
+
+---
+
+#### Task 16 실제 PostgreSQL 검사 재실행 기록(A안·재개 전 선행 확인 제거 후) — 2026-11-01 (Codex)
+
+**판정: pg:up 호출 결과 미확인으로 중단. 실제 UI16 검사4건 모두 미실행 / 실행 기록 검토 대기.** 사용자는 앞선 사전 `loadTarget()` 문제를 제거한 보완 절차의 실행을 승인했다. 사전 확인을 통과한 뒤 pg:up을 한 번 호출했으나 도구 응답 잘림으로 완료 출력·종료 코드를 확보하지 못했다. 이번 중단은 실행 응답 확보 문제이며 제품 SQL 또는 pg:up 자체 실패로 판정하지 않는다. HEAD9870062·기존41파일(추적22/미추적19)을 보존하고 공개725파일 SHA256을 `/private/tmp/outfoot-ui16-request2-corrected-before.json`에 저장했다.
+
+| 단계 | 명령/처리 | 종료 코드·결과 |
+| --- | --- | --- |
+| 0 기준 | `git log --oneline -3`, `git status --short --untracked-files=all`, `git diff --stat` | 0. HEAD9870062·기존41파일 확인 |
+| 0 지문/state/역할 | 공개 파일 SHA256 저장, state 경로 존재만 확인, 역할 migration 경로 Git 상태/파일 개수 | 0. 공개725파일, stateExists=true, roleFiles=7, rolePathUnchanged=true |
+| 0 이미지 | `docker image inspect postgres:17.11-bookworm --format '{{.RepoTags}}'` | 0. 지정 이미지 존재. 처음부터 Docker 접근 승인 |
+| 0 중지 | `docker ps -a --filter name=^outfoot-m02a-ce08ca6e$ --format '{{.Names}} {{.State}}'` | 0. 지정 M02A exited |
+| 0 파일 기록 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts --status` | 0. mode=files,records=0,incomplete=0,database=NOT_CHECKED |
+| 1 재개 | 파일 없는 Node 래퍼의 `npm run pg:up` 1회 호출. 재개 전 loadTarget 없음 | **완료 출력/종료 코드 미확인.** 도구 응답이 잘려 확보하지 못함. 실행하지 않았다고 간주하지 않고 중단/정지로 전환. portChanged=NOT_CHECKED이며 실제 비교 결과 없음 |
+| 2 상태 | `npm run pg:status` | 미실행 |
+| 3 역할 원장 | bootstrap 읽기 전용 원장/로컬7파일 이름·순서·체크섬 대조 | 미실행. 로컬7파일을 DB 원장 증거로 쓰지 않음 |
+| 4 API 준비/원장 재확인 | `npm run pg:prepare-api` 및 3단계 반복 | 미실행. 새 migration0건을 원장 대조한 것으로 보고하지 않음 |
+| 5 설정 대조 | `loadTarget`·`readDatabaseFile`의 설정5항목 비교 | 미실행 |
+| 6 UI16 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts` | **미실행.** 실제 실행0회, TARGET/PASS/FAIL/CLEANUP/LOCK/종합 성공 출력 없음 |
+| 7 파일 기록 | 정지 후 UI16 `--status` 재확인 | 0. records=0,incomplete=0,database=NOT_CHECKED. 기록별 상태/정리는 불필요 |
+| 8 DB 잔여 | 승인된 UI16 표식 기관 COUNT | 미실행. 이번 DB 잔여0 증거 없음 |
+| 9 정지 | `npm run pg:stop` | **0.** 기존 대상 확인/DB 연결·버전 조회 후 정지. 포트32771, PostgreSQL17.11(Debian17.11-1.pgdg12+2), 업무 migration11. `M02A container stopped; volume and credentials retained` |
+| 9 종료 확인 | `docker inspect outfoot-m02a-ce08ca6e --format '{{json .State.Status}} {{json .State.Running}} {{json .State.ExitCode}}'` | **0. exited / false / 0.** 기존 볼륨·자격증명 보존 |
+
+실제 진행 순서는0→1→중단→9→최종 inspect/파일 상태 확인이다. Docker/DB 명령은 처음부터 접근 승인을 요청했다. **인프라 권한 재시도0, pg:up 재호출0, UI16 재시도0**이다. pg:stop이 확인한 DB 연결·버전은 그 명령의 증거이며 미확인 pg:up 종료 코드를0으로 채우는 근거로 사용하지 않는다. `pg:status`를 실행했다고도 기록하지 않는다.
+
+**검사 이름별 결과(모두 호출 전)**
+
+1. 미실행 — `MINE/organization counts exclude finalized, deleted and the other organization`
+2. 미실행 — `each queue returns its exact IDs and agrees with literal contract cases`
+3. 미실행 — `queue paging preserves created_at/id order without repeats; unfiltered search retains finalized`
+4. 미실행 — `created_at outranks link id; revoked/expired latest link never falls back to older active/submitted`
+
+FAIL 줄은 없다. UI16 잠금/소유 자료 준비/정리 경로를 호출하지 않았다. 종료 후 파일 기록0은 DB 잔여 COUNT 또는 잠금 해제의 대체 증거가 아니다. 이전 실제 PASS2/4·요청1 RED/GREEN·이전 정리/잔여0·직전 사전 확인 실패 이력과 이번 결과를 합산하지 않는다.
+
+**문서·검증·범위**
+
+- README·docs15·docs26·이 계획에 이번 회차를 추가하고 기존 ledger에는 append만 한다. 시작 공개725파일 지문 대비 문서4개 외 변경0과 `git diff --check`·문서/ledger 공백을 확인한다. Task15 절/파일·코드/테스트·역할 migration·의존성은 보존한다. 테스트/typecheck/lint/build는 실행하지 않고 이전 수치를 재사용하지 않는다.
+- private 설정 원문을 직접 읽거나 출력/수동 수정하지 않았다. 승인된 pg:up 내부 state 갱신 가능성은 있으므로 private 설정 불변을 주장하지 않는다. pg:prepare-api는 미실행이며 볼륨/자격증명은 유지한다. SQL·원문 예외·환자/기관 식별값은 출력하지 않았다.
+- 이번 증거는 사전 확인, pg:up 호출, pg:stop 내부 대상 확인/DB 연결·정지, 최종 exited/running=false/exit0와 파일 기록0이다. SQL 집계·queue 검색·마이크로초 커서 페이지·최신 링크는 미검증이다. 환자 목록의 실제 DB 페이지 검사는 기존 UI16 네 검사에 포함되지 않으므로 향후4/4만으로 환자 목록까지 확인했다고 확대하지 않는다. API/Auth 업무 흐름·화면·실제 동시 경합·5초 초과 유휴·연결 단절도 미검증이다.
+- 다른 컨테이너·M06·Supabase·기존 서버·브라우저·원격·패키지 설치/갱신·커밋/푸시·하위 에이전트·Task17/M07/M08는 실행하지 않았다.
+
+**다음:** 실행 기록 검토 → 출력·종료 코드를 보존하는 실행 방식으로 별도 A안 재실행 결정 → 실제4건 확인과 기록 검토 후 사용자가 Task16 완료·Task15/16 커밋 여부 결정. Task16을 DONE으로 바꾸지 않는다.
+
+---
+
+#### Task 16 실제 PostgreSQL 검사 재실행 기록(A안·실행 결과 파일 보존 후) — 2026-11-01 (Codex)
+
+**판정: 실제 SQL4/4 통과·실행 기록 검토 대기. Task16 DONE은 사용자 결정 전이다.** 이번 사용자 승인 A안을 기존 M02A에 한 회차 실행했다. HEAD9870062·기존41파일(추적22/미추적19)을 보존했고 공개725파일 SHA256을 이번 전용 디렉터리 `/private/tmp/outfoot-ui16-request2-bjvazydi/public-before.json`에 저장했다. 실행은2026-11-01 23:14~23:16 KST이며 결과 JSON의 시각은 UTC다. 이전 PASS2/4·요청1 RED/GREEN·사전 loadTarget 중단·직전 응답 유실 기록과 합산하거나 대체하지 않는다.
+
+**결과 보존과 실행 경계**
+
+- 사용자 승인 임시 래퍼 `run.mjs`는 저장소 밖 이번 디렉터리에만 둔다. 고정된 단계별 기존 명령을 호출하고 `*.started.json`의 배타적 생성으로 같은 단계의 중복 호출을 거부한다. 재개 전 loadTarget은 호출하지 않는다.
+- 허용된 결과만 `*.events.jsonl`에 기록하고, 자식 명령 종료 코드·출력 해석 여부·래퍼 종료 코드·안전한 결과를 `*.result.json`에 fsync 후 rename한 다음 대화에 출력한다. 결과 파일에 SQL/원문 예외/자격증명/자료 식별값을 넣지 않는다. pg:up의 포트 외 접속값은 결과에서 제외한다.
+- 이번 시작/완료 파일은 기준 확인을 포함해 각각15개, 미완성 pending0개다. 모든 자식 명령/래퍼 exit0·출력 해석 성공, 알 수 없는 출력0줄이다. 임시 래퍼는 `node --check` exit0을 확인했으며 제품 테스트를 실행한 것으로 세지 않는다.
+- Docker/DB 접근은 처음부터 승인 요청했다. **인프라 권한 재시도0·pg:up 재호출0·실제 UI16 실행1회·재시도0**이다. 이전 포트를 직접 읽어 비교하지 않아 portChanged=NOT_CHECKED로 기록한다.
+
+| 단계 | 명령/처리 | 종료 코드·결과 | 완료 파일 |
+| --- | --- | --- | --- |
+| 0 기준 | `git log --oneline -3`, `git status --short --untracked-files=all`, `git diff --stat`; 공개 SHA256/state 존재/역할 파일 검사 | 0. HEAD9870062·41파일·공개725파일, stateExists=true, 역할7파일/Git 변경 없음 | `00-baseline.result.json` |
+| 0 이미지 | `docker image inspect postgres:17.11-bookworm --format '{{.RepoTags}}'` | 0. 지정 이미지 존재, pull 없음 | `00-image.result.json` |
+| 0 중지 | `docker ps -a --filter name=^outfoot-m02a-ce08ca6e$ --format '{{.Names}} {{.State}}'` | 0. 기존 M02A exited | `00-stopped.result.json` |
+| 0 파일 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts --status` | 0. records0/incomplete0/database NOT_CHECKED | `00-files.result.json` |
+| 1 재개 | `npm run pg:up` | 0. 기존 M02A·포트32772·READY, portChanged NOT_CHECKED | `01-up.result.json` |
+| 2 상태 | `npm run pg:status` | 0. PostgreSQL17.11(Debian17.11-1.pgdg12+2), 업무 migration11 | `02-status.result.json` |
+| 3 원장 | 기존 loadTarget→connectTarget(bootstrap)→read-only 원장과 정렬된 로컬7파일 SHA256 비교 | 0. localFiles7/ledgerRows7, namesMatch/orderMatch/checksumsMatch/allMatch 모두true | `03-roles.result.json` |
+| 4 준비 | `npm run pg:prepare-api` | 0. prepared=true, 기존 API 연결 역할, 자격증명 비출력 | `04-prepare.result.json` |
+| 4 원장 재확인 | 3단계와 같은 읽기 전용 비교 | 0. 같은7/7·비교 모두true. 준비 전후 일치하므로 새 역할 migration0 | `04b-roles.result.json` |
+| 5 설정 | 기존 loadTarget·readDatabaseFile의 설정 비교 | 0. host/port/cluster/identity/database 모두true만 출력 | `05-config.result.json` |
+| 6 실제 검사 | `node --experimental-transform-types --no-warnings db/postgres/tools/check-work-queue-local.ts` | **0. TARGET 확인→PASS4→CLEANUP→UI16_LOCK_RELEASED→종합4건 통과** | `06-ui16.result.json` |
+| 7 파일 | UI16 `--status` 재실행 | 0. records0/incomplete0/database NOT_CHECKED. 기록별 상태/정리는 불필요 | `07-files.result.json` |
+| 8 DB 잔여 | 기존 검증된 bootstrap 연결의 read-only UI16 표식 기관 COUNT | 0. ui16SyntheticOrganizations=0만 출력 | `08-residue.result.json` |
+| 9 정지 | `npm run pg:stop` | 0. M02A 정지, 볼륨·자격증명 보존 | `09-stop.result.json` |
+| 9 종료 확인 | `docker inspect outfoot-m02a-ce08ca6e --format '{{.State.Status}} {{.State.Running}} {{.State.ExitCode}}'` | 0. **exited / false / 0** | `09b-inspect.result.json` |
+
+**검사 이름별 실제 결과**
+
+| 결과 | 검사 이름 |
+| --- | --- |
+| PASS | `MINE/organization counts exclude finalized, deleted and the other organization` |
+| PASS | `each queue returns its exact IDs and agrees with literal contract cases` |
+| PASS | `queue paging preserves created_at/id order without repeats; unfiltered search retains finalized` |
+| PASS | `created_at outranks link id; revoked/expired latest link never falls back to older active/submitted` |
+
+FAIL 줄은 없다. 실제 검사 뒤 `CLEANUP UI16 owned synthetic rows absent; record removed; no roles/triggers/configuration changed`, `UI16_LOCK_RELEASED`, `UI16 real PostgreSQL scenarios passed: 4; synthetic SQL state fixtures, not Auth/API workflow evidence`를 순서대로 확인했다. 파일 기록0과 별도 읽기 전용 DB COUNT0을 각각 확인했으며 하나로 다른 증거를 대신하지 않는다. 위 CLEANUP의 roles/configuration 불변 문구는 UI16 시나리오 범위이며 앞선 승인된 pg:prepare-api까지 불변이었다는 뜻이 아니다.
+
+**문서·검증·제한**
+
+- README·docs15·docs26·이 계획 Task16 절에 이번 회차를 추가하고 ledger에는 append만 한다. 이전 문서 내용과 Task15 절을 보존한다. 시작 공개725파일 지문 대비 **허용 문서4개 외 변경0**, `git diff --check`·변경 문서/ledger 공백 검사를 확인한다. 코드/테스트·역할 migration·의존성/lockfile은 변경하지 않는다.
+- 테스트·typecheck·lint·build·Deno는 이번에 실행하지 않는다. 이전 요청1 또는 부분 검사 수치를 이번 검증 수치로 재사용하지 않는다. 이번 검증은 실제 UI16 네 검사·정리/상태/잔여/종료와 문서 범위/공백 검사다.
+- 승인된 pg:up/pg:prepare-api 내부 state/API 설정 갱신은 포함한다. private 설정 원문 직접 읽기/출력·수동 변경은 없으며 공개 파일 지문 불변을 private 설정 불변으로 확대하지 않는다. 볼륨·자격증명을 보존했다.
+- 증거는 **합성 상태 표에 대한 제품 SQL 집계·queue 검색·상담 마이크로초 커서 페이지·최신 링크 규칙과 소유 정리·잠금**이다. 환자 목록의 실제 DB 페이지는 UI16 네 검사에 포함되지 않아 미검증이다. API/Auth 업무 흐름·화면·실제 동시 실행 경합·5초 초과 유휴·연결 단절도 미검증이다.
+- 다른 컨테이너·M06·Supabase·기존 서버·브라우저·원격·패키지 설치/갱신·커밋/푸시·하위 에이전트·Task17/M07/M08는 실행하지 않았다. 승인된 pg:prepare-api 밖의 migration·seed·GRANT는 실행하지 않았다.
+
+**다음:** 실행 기록 검토 → 통과 시 사용자가 Task16 완료·Task15/16 커밋 여부 결정 → Task17. 이번에는 Task16 DONE으로 변경하지 않는다.
+
+---
+
+#### Task 15·16 완료·커밋 인계 — 2026-11-01 (Codex)
+
+사용자가 실제SQL4/4 및 필수 보완 없음이라는 이번 실행·기록 범위의 대조 결과 뒤 **커밋과 다음 작업 요청문 작성**을 지시했다. 이를 Task15·16 완료/로컬 커밋 인계 승인으로 반영한다. Task15는 사용자 전달 Claude/P3의 ‘다음 묶음 진행’ 판정이 있었고, Task16 요청1은 사용자 전달 Claude의 ‘요청2 준비 가능(P1/P2 없음)’ 판정 뒤 실제SQL4/4를 확인했다. 이번 실행 기록은 Codex가 대조했으며 별도 Claude 최종 검토를 받았다고 기록하지 않는다.
+
+- Task15 **DONE — 최종결과 UI·로컬 회귀 범위**. Task16 **DONE — 작업함 API·단위/회귀·합성 실제 PostgreSQL4/4 범위**. 기존 실패·미실행·부분 통과·RED/GREEN 이력은 그대로 보존한다.
+- 기존41파일(추적22/신규19)을 한 로컬 커밋에 포함한다. 코드/테스트·역할 migration·계약·의존성은 이번 마무리에서 추가 변경하지 않는다. 검증 시점의 공개725파일 SHA256과 대조해 문서4개 외 변경0을 확인하고 stage 경로/내용·공백을 검사한다. private 설정·실행 결과 임시 파일·ignored ledger는 Git에 추가하지 않는다.
+- **Ruling:** 사용자의 커밋 선택과 기존 테스트 비반복 지시를 우선해 같은 작업 트리에서 로컬 커밋만 한다. 코드 지문이 동일하므로 완료 스킬의 전체 테스트 반복/선택 메뉴·별도 worktree/merge/PR·정리 절차를 추가하지 않는다. 이번에 테스트/typecheck/lint/build/Deno·DB/Docker/서버/브라우저/원격을 재실행하지 않는다. 이전 통과 수치를 새 검증 결과로 세지 않는다.
+- 환자 목록 실제 DB 페이지·API/Auth 업무 흐름·화면·실제 동시 경합·5초 초과 유휴·단절은 미검증이다. Task15 P3-3 모달 Tab 후보 공통화는 Task23 후속으로 유지한다. M07/M08·실자료/원격 운영 승인으로 확대하지 않는다.
+- 다음은 Task17 요청문 인계이며, 이번에는 Task17 구현/패키지 설치·Task18 이후·푸시는 수행하지 않는다. 다음 작업은 계획 Task17의 QR·촬영 전 대상 확인·파일 수명·기존 업로드/권한 유지 범위만 별도 요청으로 실행한다.
 
 ---
 

@@ -161,7 +161,8 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 
 | 메서드·경로 | 요청 본문 | 성공 응답 `data` | 주요 오류 |
 | --- | --- | --- | --- |
-| POST `/consultations/search` | `{ query?, status?, assignee?, cursor?, limit? }` — `query`는 환자 이름 일부 또는 전체 전화번호(환자 검색과 같은 규칙, 뒤 네 자리 검색 없음), `status`는 `ALL`·`OPEN`(종결 전)·`CLOSED`·단계 하나, `assignee`는 `ALL`·`MINE`·담당자 ID, `limit` 1~50(기본 20) | `{ mode, consultations: [{ id, sequence, status, finalDecision, createdAt, updatedAt, patient, practitioner, concernTypes, questionnaireLink: { state, expiresAt } \| null, canEdit }], nextCursor }` 최근 접수순 | 400(`fieldErrors.query`·`cursor`) |
+| POST `/consultations/search` | `{ query?, status?, assignee?, concernType?, safety?, queue?, cursor?, limit? }` — `query`는 환자 이름 일부 또는 전체 전화번호(환자 검색과 같은 규칙, 뒤 네 자리 검색 없음), `status`는 `ALL`·`OPEN`(종결 전)·`CLOSED`·단계 하나, `assignee`는 `ALL`·`MINE`·담당자 ID, `queue`는 아래 작업함 5종 중 하나, `limit` 1~50(기본 20) | `{ mode, consultations: [{ id, sequence, status, finalDecision, createdAt, updatedAt, patient, practitioner, concernTypes, questionnaireLink: { state, expiresAt } \| null, canEdit }], nextCursor }` 최근 접수순 | 400(`fieldErrors.query`·`cursor`·`queue` 등) |
+| POST `/consultations/queue-summary` | `{ scope: "MINE" \| "ORGANIZATION" }`만 허용 | `{ scope, counts: { LINK_NEEDED, AWAITING_QUESTIONNAIRE, READY_FOR_VISIT, IN_VISIT, ANALYSIS_REVIEW }, total }` — 다섯 건수 모두 정수·0 이상, `total`은 합계 | 400 `VALIDATION_ERROR`, 401 `AUTH_INVALID`, 403 `ACCOUNT_DISABLED`; 조회 실패는 5xx이며 0건 성공으로 바꾸지 않음 |
 | POST `/patients/:patientId/consultations` | `{ practitionerId?, expectedSequence, requestKey }` — 시술자는 `practitionerId` 생략 또는 본인, 관리자는 사용 중 시술자 필수 | 201 `{ consultation, created: true }`, 같은 요청(같은 `requestKey`·환자·최초 담당자·`expectedSequence`) 재전송은 200 `{ consultation, created: false }`(처음 만든 상담의 현재 값, 그사이 담당자가 바뀌었어도) | 400(`fieldErrors.practitionerId` 등), 403 `FORBIDDEN`(시술자가 다른 사람 지정), 404(환자), 409 `SEQUENCE_CONFLICT`(다음 회차가 바뀜, 이 키의 상담 없음), 409 `REQUEST_KEY_REUSED`(같은 키를 다른 환자·최초 담당자·회차로 보냄, 또는 그 키의 상담이 논리삭제됨 — 새 회차를 만들지 않음) |
 | GET `/consultations/:consultationId` | 없음 | `{ consultation }` | 404 |
 | PATCH `/consultations/:consultationId` | `{ version, practitionerId }` (관리자) | `{ consultation, changed }` — 같은 담당자면 버전과 관계없이 `changed=false` | 400(사용 중 시술자 아님), 403, 404, 409 `VERSION_CONFLICT`, 409 `INVALID_STATE`(종결) |
@@ -181,6 +182,27 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 - 함수 게이트웨이의 JWT 검사는 끄고(`verify_jwt = false`) 위 세 가지를 경로별로 검사합니다. 검사 없는 경로를 추가하지 않습니다. `packages/api-core`의 경로 표(`apiRoutes`)는 경로마다 접근 방식(`public`·`staff`, 이후 질문지 토큰·내부 작업)을 반드시 정하고, 테스트가 공개 경로 목록이 `health` 하나인지, 모든 직원 경로가 토큰 없이·무효 토큰으로 처리기 실행 전에 401이 되는지, `/admin`으로 시작하는 경로가 모두 ADMIN 전용이며 시술자·비활성·생성 미완료 사용자·비활성 기관 요청에서 처리기가 실행되지 않는지(본문에 ADMIN 역할·다른 기관 ID를 넣어도) 확인합니다.
 - 브라우저 요청은 함수 비밀값 `ALLOWED_ORIGINS`에 등록한 출처만 받습니다(CORS). API 자체 OPTIONS 응답은 GET·POST·PUT·PATCH·DELETE·OPTIONS를 허용합니다(2026-10-13 PUT 누락 보완). 등록 경로의 메서드가 허용 목록에서 빠지지 않는지 테스트하며 실제 요청 인증은 그대로입니다. 로컬 Kong의 사전 요청 처리와 별개이고 원격 게이트웨이 확인은 T18A입니다.
 
+### UI Task 16 — 작업함 묶음·건수 (2026-10-30)
+
+`workQueueSummaryRequestSchema`·`workQueueSummarySchema`·`workQueueKeySchema`와 기존 검색의 선택 필드 `queue`를 사용합니다. 요청/응답은 strict이며, 요약은 `scope` 외의 기관·담당자·검색 조건을 받지 않습니다. 응답은 5개 키 모두 필수이고 추가 키·잘못된 합계도 거부합니다. 없는 묶음은 0으로 채웁니다. 경로는 POST이지만 읽기만 하며 `cache-control: no-store`입니다.
+
+ADMIN/PRACTITIONER 모두 기존 인증의 **현재 활성 사용자·활성 기관** 검사를 거칩니다. 기관은 인증된 업무 사용자의 기관으로 고정하며 `MINE`은 요청자 `appUserId` 담당, `ORGANIZATION`은 같은 기관 전체입니다. 다른 기관·논리삭제·`FINALIZED` 상담은 집계와 `queue` 검색에서 제외합니다. 읽기 범위를 변경/최종확정 권한으로 사용하지 않으며 D30·O11·P38, 담당자 배정과 원본·개정은 바뀌지 않습니다.
+
+| 조건(위에서 먼저 일치한 조건 적용) | 묶음 |
+| --- | --- |
+| `FINALIZED` | 제외 (`workQueueOf`는 null) |
+| `ANALYSIS_REVIEW` | `ANALYSIS_REVIEW` |
+| `IN_VISIT` | `IN_VISIT` |
+| `QUESTIONNAIRE` + 최근 링크 `SUBMITTED` | `READY_FOR_VISIT` |
+| `QUESTIONNAIRE` + 최근 링크 `ACTIVE` | `AWAITING_QUESTIONNAIRE` |
+| 나머지 종결 전 상태(링크 없음·만료·폐기 포함) | `LINK_NEEDED` |
+
+최근 링크는 기존 검색과 같은 lateral 조각으로 `created_at desc, id desc limit 1`을 고릅니다. 링크 상태는 `questionnaireLinkState()`와 같은 **제출 > 폐기 > 만료 > 활성**이며 만료는 `expires_at <= clock_timestamp()`입니다. 새 링크가 폐기/만료되어도 과거 제출/활성 링크로 되돌아가지 않습니다. 작업함은 다음 행동을 찾기 위한 표시용 묶음이며 임상 우선순위나 실행 허가가 아닙니다.
+
+검색의 `queue`는 기존 조건과 AND로 결합하고 페이지 제한 전에 적용합니다. 기존 `created_at desc, id desc` 정렬, 정밀 시각+ID 커서, 응답 DTO, 담당자/검색/유형/주의 조건을 유지합니다. `queue`를 생략하면 종결도 조회하던 기존 검색과 같으며, `status: CLOSED`와 `queue`를 함께 주면 결과는 없습니다. 요약은 필터 없는 해당 scope 전체의 합계라 추가 검색 조건이 있는 목록 건수와 같다는 보장은 없습니다. 별도 요청 사이 변경이나 링크 만료로 요약과 목록이 달라질 수 있습니다.
+
+구현: 공유 SQL 원본 `supabase/functions/api/database.ts`와 기존 Node 재수출·`withApiRole`만 사용합니다. GRANT/역할/migration 변경 없음. 웹은 `getWorkQueueSummary(scope)` 서비스만 추가했고 홈/메뉴 연결은 Task18입니다. **계약·서비스/handler·SQL 생성·회귀 검사까지 확인했으며 실제 PostgreSQL 실행/권한·정리 검증은 미실행**입니다. 중지된 M02A 대상과 재실행 조건은 [Task16 실행 기록](plans/2026-10-16-ui-flow-layout-redesign-plan.md#task-16-실행-기록--2026-10-30-codex)을 따릅니다.
+
 ## 주요 엔드포인트
 
 | 메서드·경로 | 용도 | 권한 |
@@ -192,6 +214,7 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 | GET·PATCH `/patients/:id` | 상세·수정 | 직원(구현됨, T05) |
 | GET·POST `/patients/:id/consultations` | 회차 조회(구현됨, T05)·생성(구현됨, T06) | 직원(생성 담당자 지정은 관리자) |
 | POST `/consultations/search`, GET `/consultation-assignees` | 기관 내 상담 목록·담당자 후보(구현됨, T06) | 직원 |
+| POST `/consultations/queue-summary` | 작업함 5묶음의 MINE/ORGANIZATION 건수(구현됨, UI Task16; 실제 DB 검사 대기) | 현재 활성 관리자·시술자, 요청자 기관만 |
 | GET·PATCH `/consultations/:id` | 상담 조회·담당자 변경(구현됨, T06). 상담 작업 입력 저장은 T08에서 별도 정함 | 조회 권한/담당자 변경은 관리자 |
 | DELETE `/consultations/:id` | 사유 있는 논리삭제 | 관리자 |
 | POST `/consultations/:id/questionnaire-links`, POST `/consultations/:id/questionnaire-links/:linkId/revoke` | 링크 발급·재발급·폐기(구현됨, T06) | 담당자·관리자 |

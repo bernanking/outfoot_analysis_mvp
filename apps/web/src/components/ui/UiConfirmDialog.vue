@@ -12,7 +12,7 @@ const id = Symbol("confirm-dialog");
 const host = modalHost();
 const isTop = computed(() => isTopModal(id));
 const layerAttrs = computed(() => modalLayerAttrs(id));   // 재검토 N1: 표시 순서·inert는 모달 순서 기준
-const focusable = (): HTMLElement[] => [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])") ?? [])];
+const focusable = (): HTMLElement[] => [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary") ?? [])];
 /** 평소 초점 위치: 누를 수 있는 취소 버튼, 없으면 첫 조작 요소, 그것도 없으면 패널. */
 const restingTarget = (): HTMLElement | null => cancelButton.value && !cancelButton.value.disabled ? cancelButton.value : focusable()[0] ?? panel.value;
 const focusInside = (): boolean => !!panel.value && panel.value.contains(document.activeElement) && document.activeElement !== panel.value;

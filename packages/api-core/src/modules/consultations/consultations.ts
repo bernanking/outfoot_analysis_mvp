@@ -2,10 +2,10 @@ import type { z } from "zod";
 import {
   consultationAssigneesResponseSchema, consultationCreateRequestSchema, consultationDetailSchema, consultationListItemSchema, consultationSearchRequestSchema,
   consultationUpdateRequestSchema, looksLikePhone, maskPatientPhone, normalizePatientPhone, questionnaireLinkIssueRequestSchema,
-  questionnaireLinkRevokeRequestSchema, questionnaireLinkTtlHours,
+  questionnaireLinkRevokeRequestSchema, questionnaireLinkTtlHours, workQueueSummaryRequestSchema, workQueueSummarySchema,
   type ConsultationAssigneesResponse, type ConsultationCreateResponse, type ConsultationDetail, type ConsultationListItem, type ConsultationMutationResponse,
   type ConsultationResponse, type ConsultationSearchResponse, type PatientSummary, type QuestionnaireLinkIssueResponse, type QuestionnaireLinkRevokeResponse,
-  type StaffRole,
+  type StaffRole, type WorkQueueSummary,
 } from "@outfoot/contracts";
 import { RouteError } from "../../errors.ts";
 import type {
@@ -40,6 +40,7 @@ export interface ConsultationServiceDeps {
 }
 
 export interface ConsultationService {
+  queueSummary(principal: StaffPrincipal, body: unknown): Promise<WorkQueueSummary>;
   search(principal: StaffPrincipal, body: unknown): Promise<{ data: ConsultationSearchResponse; logDetail?: string }>;
   get(principal: StaffPrincipal, consultationId: string): Promise<{ data: ConsultationResponse; logDetail?: string }>;
   create(principal: StaffPrincipal, patientId: string, body: unknown, requestId: string): Promise<{ status: 200 | 201; data: ConsultationCreateResponse }>;
@@ -50,6 +51,8 @@ export interface ConsultationService {
 }
 
 const fieldMessages: Record<string, string> = {
+  scope: "작업함 조회 범위를 선택해 주세요.",
+  queue: "작업함 묶음을 확인해 주세요.",
   practitionerId: "담당 시술자를 선택해 주세요. 사용 중인 같은 기관 시술자만 지정할 수 있습니다.",
   expectedSequence: "회차 정보가 없습니다. 환자를 다시 선택해 주세요.",
   requestKey: "접수 요청 정보가 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.",
@@ -168,6 +171,11 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
   }
 
   return {
+    async queueSummary(principal, body) {
+      const input = parseBody(workQueueSummaryRequestSchema, body);
+      const counts = await deps.store.queueCounts(principal.organizationId, input.scope === "MINE" ? principal.appUserId : null);
+      return workQueueSummarySchema.parse({ scope: input.scope, counts, total: Object.values(counts).reduce((sum, value) => sum + value, 0) });
+    },
     async search(principal, body) {
       const input = parseBody(consultationSearchRequestSchema, body ?? {});
       const raw = (input.query ?? "").trim();
@@ -193,6 +201,7 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
       else if (input.assignee && input.assignee !== "ALL") filter.practitionerId = input.assignee.toLowerCase();
       if (input.concernType && input.concernType !== "ALL") filter.concernType = input.concernType;
       if (input.safety && input.safety !== "ALL") filter.safety = input.safety;
+      if (input.queue) filter.queue = input.queue;
       const rows = await deps.store.search(filter);
       const page = rows.slice(0, limit);
       const consultations: ConsultationListItem[] = [];

@@ -2,7 +2,7 @@
 // 구현체는 실행환경 진입점(현재 supabase/functions/*)에 두고, 해당 기능 작업 때 필요한 것만 만듭니다.
 // AWS 이전 시 같은 타입으로 RDS·S3·Node 구현을 붙입니다(docs/19_PLATFORM_MIGRATION.md).
 import type {
-  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, FinalDecision, PatientSex, QuestionnaireLinkRevokeReason, StaffRole,
+  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, FinalDecision, PatientSex, QuestionnaireLinkRevokeReason, StaffRole, WorkQueueKey,
 } from "@outfoot/contracts";
 
 /**
@@ -281,6 +281,7 @@ export interface ConsultationListRow extends ConsultationView {
 
 /** 상담 목록 조건. 기관은 요청자의 업무 DB 기관이며 환자 이름(부분 일치) 또는 전화번호 조회 해시(완전 일치) 중 하나만 씁니다. */
 export interface ConsultationSearchFilter {
+  queue?: WorkQueueKey;
   concernType?: ConcernType;
   safety?: "NONE" | "UNREVIEWED" | "REVIEWED" | "UNAVAILABLE";
   organizationId: string;
@@ -346,6 +347,8 @@ export interface ConsultationTransaction {
 }
 
 export interface ConsultationStore {
+  /** 같은 기관의 종결 전·미삭제 상담. null 담당은 기관 전체, 없는 묶음은 0. */
+  queueCounts(organizationId: string, practitionerId: string | null): Promise<Record<WorkQueueKey, number>>;
   search(filter: ConsultationSearchFilter): Promise<ConsultationListRow[]>;
   /** 삭제되지 않은 상담. 다른 기관·없음·삭제면 null. */
   get(organizationId: string, id: string): Promise<ConsultationView | null>;

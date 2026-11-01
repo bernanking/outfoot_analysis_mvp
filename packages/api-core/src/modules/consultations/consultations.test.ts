@@ -78,6 +78,7 @@ async function setup() {
   };
   const calls = { transactions: 0, generated: [] as string[], locks: [] as string[], searches: [] as ConsultationSearchFilter[] };
   const store: ConsultationStore = {
+    async queueCounts() { throw new Error("queueCounts is not used by the legacy consultation scenarios"); },
     async search(filter) {
       calls.searches.push(structuredClone(filter));
       return state.consultations.filter((row) => row.organizationId === filter.organizationId && !row.deleted)

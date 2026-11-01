@@ -512,11 +512,11 @@ describe("consultation routes (T06)", () => {
     return { calls, service };
   };
 
-  it("registers seven staff routes, with only the reassignment (PATCH) limited to the current ADMIN role", () => {
+  it("registers eight staff routes, with only the reassignment (PATCH) limited to the current ADMIN role", () => {
     expect(consultationRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
       "GET /consultation-assignees", "GET /consultations/:consultationId", "PATCH /consultations/:consultationId",
       "POST /consultations/:consultationId/questionnaire-links", "POST /consultations/:consultationId/questionnaire-links/:linkId/revoke",
-      "POST /consultations/search", "POST /patients/:patientId/consultations",
+      "POST /consultations/queue-summary", "POST /consultations/search", "POST /patients/:patientId/consultations",
     ]);
     for (const route of consultationRoutes) {
       expect(route.access).toBe("staff");

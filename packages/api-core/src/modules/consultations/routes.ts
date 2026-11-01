@@ -21,6 +21,10 @@ function idParam(params: Readonly<Record<string, string>>, name: string, entity:
 
 export const consultationRoutes: readonly ApiRoute[] = [
   {
+    name: "consultations.queueSummary", method: "POST", path: "/consultations/queue-summary", access: "staff",
+    handle: async ({ principal, services, readJson }) => ({ status: 200, body: { data: await consultations(services).queueSummary(principal, await readJson()) } }),
+  },
+  {
     name: "consultations.search", method: "POST", path: "/consultations/search", access: "staff",
     // 검색어는 JSON 본문으로만 받습니다(전체 목록은 {}). URL 쿼리로 받지 않아 이름·전화번호가 경로 기록에 남지 않습니다.
     handle: async ({ principal, services, readJson }) => {
