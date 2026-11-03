@@ -4595,6 +4595,8 @@ it("PC의 ④는 고르면 확인 창 없이 기존 업로드 절차를 시작�
 
 ### Task 18: 메뉴 재구성과 홈(내 작업함)
 
+**2026-11-03 완료:** 사용자 전달 Claude ‘보완 후 커밋’ 판정에 따라 P2/P3 보완과 로컬 회귀를 마쳐 **DONE — 메뉴·홈 UI·로컬 검증 범위**로 기록한다. 아래 최초 계획의 제출 시각/관리자 자리 표시는 후속 연결 전 숨김 기본값으로 보완했다. [이번 기록](#task-18-claude-검토-보완과-완료--2026-11-03-codex)을 현재 기준으로 읽고, 이전 실행의 검토 대기·커밋 없음은 이력으로 보존한다.
+
 **Files:**
 - Create: `apps/web/src/pages/HomePage.vue`, `HomePage.test.ts`
 - Modify: `apps/web/src/router/index.ts`(`/` → `/home`, `home` 경로, 로그인 후 기본 이동 `/home`), `apps/web/src/app/redirect.ts`(기본값), `apps/web/src/layouts/StaffLayout.vue`, `StaffLayout.test.ts`
@@ -4603,7 +4605,7 @@ it("PC의 ④는 고르면 확인 창 없이 기존 업로드 절차를 시작�
 - Consumes: `getWorkQueueSummary`(Task 16), `searchConsultations`(+`queue`), `defaultStepFor`·`workSteps`(Task 8), `safetyBadge`(Task 2)
 - Produces: 메뉴 `[+ 신규 접수] · 홈 · 상담 · 환자 · 관리(사용자·상담 기록·감사 기록)`
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 it("메뉴는 신규 접수 버튼과 홈·상담·환자, 관리자에게만 관리 3개를 보인다", async () => {
@@ -4630,10 +4632,99 @@ it("작업함 조회에 실패하면 건수를 0으로 보이지 않고 다시 �
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/pages/HomePage.test.ts src/layouts/StaffLayout.test.ts` / Expected: FAIL
-- [ ] **Step 3: 구현** — `HomePage.vue`: 인사(`session.displayName`) → 검색 폼(환자 이름·전화번호, 제출 시 `/patients?query=`가 아닌 **메모리 전달**로 환자 목록 검색 실행 — 기존 P32 원칙대로 URL에 검색어를 남기지 않음) + `RouterLink “신규 접수”` → `내 담당 | 기관 전체` 토글(`UiChoiceGroup` 칩) → 5개 `button[data-test="queue-tab"]`(선택 시 `searchConsultations({ queue, assignee, status: "OPEN", limit: 20 })`) → 행 목록(`data-test="queue-row"`: 환자·회차·유형·제출 시각·`safetyBadge`, 클릭 시 `defaultStepFor` 경로). 관리자는 오른쪽에 ‘관리 확인 필요’ 카드 자리(Task 21에서 연결). 767px 이하에서는 검색·작업함 묶음이 첫 화면에 들어오도록 인사 문장을 생략하고, 작업함 위에 “촬영 화면에서 바로 사진을 찍거나 이미지를 올릴 수 있습니다” 한 줄(2026-10-20 문구 갱신, U3)과 ‘방문·사진 작성 중’ 묶음 행의 보조 링크 ‘촬영 화면 열기’(`/capture/:id`)를 둔다(앱 안 QR 스캐너는 만들지 않음 — PC의 QR은 휴대폰 기본 카메라로 읽음). 테스트 추가: 360px 폭 마운트에서 `queue-tab`이 인사 문장보다 앞쪽 DOM 순서에 있고 ‘방문·사진 작성 중’ 행에 `/capture/` 링크가 있다. **태블릿(768~1023px, U1)**: PC와 같은 순서를 유지하고 묶음 탭은 3열 격자(`@media (768px <= width < 1024px) { .queue-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }`), 행은 두 줄(환자·주의 표시 / 유형·제출 시각)과 오른쪽 다음 행동으로 둡니다. 폭 흉내로 통과시키는 단위 테스트는 두지 않고 Task 23의 820×1180 캡처로 확인합니다. `StaffLayout.vue`: 메뉴를 위 구성으로(`side-nav-new`는 `primary-button` 모양 링크), 묶음 제목(상담 관리/환자 관리/운영 관리) 삭제, 관리 3개는 ‘관리’ 제목 아래. `redirect.ts` 기본 이동을 `/home`.
-- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(로그인 후 이동 기대값 `/home`으로 갱신)
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/pages/HomePage.test.ts src/layouts/StaffLayout.test.ts` / Expected: FAIL
+- [x] **Step 3: 구현** — `HomePage.vue`: 인사(`session.displayName`) → 검색 폼(환자 이름·전화번호, 제출 시 `/patients?query=`가 아닌 **메모리 전달**로 환자 목록 검색 실행 — 기존 P32 원칙대로 URL에 검색어를 남기지 않음) + `RouterLink “신규 접수”` → `내 담당 | 기관 전체` 토글(`UiChoiceGroup` 칩) → 5개 `button[data-test="queue-tab"]`(선택 시 `searchConsultations({ queue, assignee, status: "OPEN", limit: 20 })`) → 행 목록(`data-test="queue-row"`: 환자·회차·유형·제출 시각·`safetyBadge`, 클릭 시 `defaultStepFor` 경로). 관리자는 오른쪽에 ‘관리 확인 필요’ 카드 자리(Task 21에서 연결). 767px 이하에서는 검색·작업함 묶음이 첫 화면에 들어오도록 인사 문장을 생략하고, 작업함 위에 “촬영 화면에서 바로 사진을 찍거나 이미지를 올릴 수 있습니다” 한 줄(2026-10-20 문구 갱신, U3)과 ‘방문·사진 작성 중’ 묶음 행의 보조 링크 ‘촬영 화면 열기’(`/capture/:id`)를 둔다(앱 안 QR 스캐너는 만들지 않음 — PC의 QR은 휴대폰 기본 카메라로 읽음). 테스트 추가: 360px 폭 마운트에서 `queue-tab`이 인사 문장보다 앞쪽 DOM 순서에 있고 ‘방문·사진 작성 중’ 행에 `/capture/` 링크가 있다. **태블릿(768~1023px, U1)**: PC와 같은 순서를 유지하고 묶음 탭은 3열 격자(`@media (768px <= width < 1024px) { .queue-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }`), 행은 두 줄(환자·주의 표시 / 유형·제출 시각)과 오른쪽 다음 행동으로 둡니다. 폭 흉내로 통과시키는 단위 테스트는 두지 않고 Task 23의 820×1180 캡처로 확인합니다. `StaffLayout.vue`: 메뉴를 위 구성으로(`side-nav-new`는 `primary-button` 모양 링크), 묶음 제목(상담 관리/환자 관리/운영 관리) 삭제, 관리 3개는 ‘관리’ 제목 아래. `redirect.ts` 기본 이동을 `/home`.
+- [x] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(로그인 후 이동 기대값 `/home`으로 갱신)
+- [x] **Step 5: 검토 준비**
+
+---
+
+#### Task 18 실행 기록 — 2026-11-02 Codex
+
+**상태: 구현·로컬 검증 완료, Claude 검토 대기. DONE 아님.** 사용자 ‘위 작업 요청 프롬프트대로 진행’ 승인에 따라 HEAD `89686066a44cc741b089e8fac2d979eb71c57663`의 깨끗한 기존 작업 트리에서 Task18만 진행했다. 커밋/푸시·별도 worktree·하위 에이전트·Task19 이후·M07/M08는 실행하지 않았다. 기존 Task15~17 기록은 보존한다.
+
+**구현과 변경 범위**
+
+| 파일 | 결과 |
+| --- | --- |
+| `apps/web/src/pages/HomePage.vue`, `HomePage.test.ts` | 인사·환자 검색·신규 접수, 역할별 범위, 작업함5개, 목록/더 보기/다음 단계, 실패·빈 결과·재시도, 응답 수명 관리 |
+| `apps/web/src/layouts/StaffLayout.vue`, `StaffLayout.test.ts` | 상단 신규 접수·홈·상담·환자와 ADMIN 관리3개, 기존 계정/로그아웃/메뉴 포커스/촬영 전용 경계 보존 |
+| `apps/web/src/router/index.ts`, `index.test.ts`, `app/redirect.ts`, `env.d.ts`, `pages/LoginPage.test.ts` | `/home` 직원 경로와 기본 이동, nav 타입, 안전한 명시 복귀·촬영 경로 회귀 |
+| `apps/api/src/static.ts`, `static.test.ts` | 기존 SPA 경로 허용 목록에 `/home` 추가, 임시 HTTP 직접 접근 검사 |
+| `apps/web/src/components/patients/PatientsPage.test.ts` | 새 사이드바 링크와 구별하도록 기존 환자 상세 링크 선택 범위를 본문으로 한정. 기대 URL·제품 환자 화면은 그대로 |
+| `README.md`, `docs/04_SCREENS.md`, `docs/14_ACCEPTANCE_TESTS.md`, `docs/15_TASKS.md`, 이 계획 | 최신 상태 추가와 이력 보존. ignored ledger에도 진행/판단 기록 |
+
+기존 `getWorkQueueSummary`/`searchConsultations`를 사용한다. 집계 scope `MINE`은 목록 assignee `MINE`, `ORGANIZATION`은 `ALL`로 매핑한다. 목록은 queue/status OPEN/limit20과 반환된 불투명 cursor를 그대로 보낸다. `defaultStepFor`/`workSteps`로 행의 다음 단계를 정하고 `safetyBadge`의 null은 중립 ‘판정 불가’다. 검색은 제출 시 기존 `usePatientListStore`로 전달한 후 `/patients`로 이동한다. URL/hash·영속 저장소·로그에는 검색어를 넣지 않는다.
+
+범위를 바꾸면 이전 집계·행·커서를 먼저 비운다. 목록 탭 변경과 더 보기에도 요청 세대를 확인하며, 이전 요청의 성공/실패/finally가 새 상태를 덮지 못하게 한다. 세션 종료/계정·기관 교체는 동기 watcher로 무효화하고 검색 입력도 지운다. 언마운트 이후 집계 응답은 목록 요청을 새로 시작하지 않는다. API 실패를 0건/빈 목록으로 표시하지 않으며 더 보기 실패는 이전 행/커서를 유지한다.
+
+**계획 대조와 판단(Ruling)**
+
+- 현행 `ConsultationListItem`에는 제출 시각 필드가 없다. 승인 범위의 계약/SQL 변경 금지를 우선하여 **‘제출 시각 정보 없음’**으로 표시한다. createdAt·updatedAt·expiresAt에서 추정하지 않고 실제 시각 연결은 후속 승인/검토 사항으로 남긴다. 원래 Step3의 제출 시각 요구는 이 한계가 있는 상태이며 충족했다고 보고하지 않는다.
+- ADMIN ‘관리 확인 필요’는 제목/자리만 제공한다. 실제 관리 자료와 건수는 Task21이며 합성 건수를 만들어 넣지 않는다.
+- 모바일은 CSS로 인사말을 숨기고 검색/작업함·촬영 안내를 앞세운다. 방문·사진 묶음의 `/capture/:id` 보조 링크를 제공한다. 태블릿은 3열 묶음·두 줄 행·오른쪽 다음 행동을 구현했다. 기존 계획의 ‘360px 마운트’ 예시로 실제 배치를 증명하지 않는다. **Task23 실제 360px/820×1180 배치·접근성 검수가 필요**하며 Task17의 `(hover: none) and (pointer: coarse)`는 변경하지 않았다.
+- `executing-plans`/TDD/검증·검토 준비 절차를 적용했다. 승인된 설계/요청문을 다시 승인받거나 별도 worktree/리뷰 하위 에이전트를 만들지 않는다. 최신 사용자 범위에 따라 같은 작업 트리에서 직접 구현하고 Claude 검토 요청문만 준비한다.
+
+**RED → GREEN 및 실행별 검증**
+
+| 실행 | 종료 코드 | 직접 확인한 결과 |
+| --- | --- | --- |
+| 관련 웹 RED: `npm run test --workspace @outfoot/web -- src/pages/HomePage.test.ts src/layouts/StaffLayout.test.ts src/router/index.test.ts` | 1 | 31실패/38통과. 홈 미등록→404, 신규 메뉴 없음, 기본 이동 `/consultations`와 `/home` 기대 불일치 |
+| 로그인 RED: `npm run test --workspace @outfoot/web -- src/pages/LoginPage.test.ts` | 1 | 새 기본 도착지 2실패/기존7통과 |
+| 정적 RED: apps/api에서 `../../node_modules/.bin/vitest run --config vitest.config.ts src/static.test.ts` | 1 | 첫 실행6건은 `listen EPERM 127.0.0.1` 인프라 차단. 기능 RED로 세지 않음 |
+| 같은 정적 명령 접근 승인 후 재실행 | 1 | `/home` HTTP404≠200 단언 실패1/통과5. 제품 기능 RED |
+| 관련 GREEN: HomePage/StaffLayout/router/LoginPage/CapturePage 테스트 | 0 | 5파일93건 통과. 최종 전체 검사와 중복이므로 합산하지 않음 |
+| 첫 `npm run typecheck` | 2 | 홈 nav 타입2오류·합성 practitioner.role 누락1오류를 확인해 보완 |
+| 첫 접근 승인 `npm test` | 1 | 웹1실패/1,158통과. 새 메뉴 링크를 환자 상세 링크로 선택한 테스트 범위 문제. 본문 선택자로 고치고 환자 ID 포함 기대값 유지. scripts 단계는 시작되지 않음 |
+| 최종 접근 승인 `npm test` | 0 | **2,003건**, 아래 묶음별 최종 로그로 집계. 실제 DB/Docker 없이 단위·회귀/테스트 소유 임시 HTTP |
+| 최종 `npm run typecheck` | 0 | 전체 workspace·PostgreSQL 도구·container 도구 타입 검사 통과 |
+| 최종 `npm run lint -- --max-warnings=0` | 0 | 경고0 |
+| `npm run build` | 0 | 기존 웹 빌드·번들 비밀값 검사 통과. 청크500kB 경고 유지 |
+| `npm run web:build-node` | 0 | Node 웹 빌드·번들 비밀값 검사 통과. 같은 크기 경고 유지 |
+
+최종 루트 총계는 API50 + 웹1,159(69파일) + Worker5 + api-core368 + contracts128 + questionnaire-definitions34 + server-adapters32 + auth-poc5 + storage-local3 + scripts155 + PostgreSQL 도구49 + container 도구15 = **2,003**이다. 이전 Task17/관련 검사/실패 회차 수치를 재사용하거나 합산하지 않았다. 루트에 웹 전체가 포함되어 별도의 웹 전체 반복 실행은 하지 않았다.
+
+로컬 임시 로그는 `/private/tmp/outfoot-task18-` 접두사 아래 `red-web.log`, `red-login.log`, `red-static.log`, `red-static-approved.log`, `green-web.log`, `root-tests.log`, `root-tests-final.log`, `typecheck.log`, `typecheck-final.log`, `lint.log`, `lint-final.log`, `build.log`, `build-node.log`다. 로그는 Git에 넣지 않는다. 시작 공개729파일 SHA256은 `before.json`, 검증 후 코드 지문은 `code-verified.json`으로 같은 접두사에 저장했다. private/ignored 설정 원문은 직접 읽거나 변경하지 않았다.
+
+최종 공개 파일은731개이며 변경17파일(추적15·신규2), 삭제0·범위 밖 변경0·검증 후 문서 외 변경0을 SHA256으로 대조했다. Task18 앞 계획/Task19 이후 계획과 README·화면·검수·작업 문서의 이전 본문은 보존했다. `git diff --check`·문서 공백 검사 통과, stage 비어 있음, HEAD `8968606` 유지. 대조 결과는 `/private/tmp/outfoot-task18-final-scope.json`에 남겼다.
+
+**남은 제한과 다음 단계**
+
+실제 DB/Auth 업무·Docker·기존 서버·브라우저/실기기·원격·Deno는 실행하지 않았다. Deno/SQL/계약/업무 권한·패키지/lockfile·Task17 촬영 제품 로직은 변경하지 않았다. 반응형/키보드·보조기기 접근성/카메라·QR·사진첩 검수(Task23), Task15 P3-3와 Task16 실제 SQL 증거 제한, M07/M08 게이트는 유지한다. 먼저 **Claude 검토 → 필요 보완 → 사용자 Task18 완료·커밋 결정 → 별도 Task19 요청** 순서로 진행한다.
+
+---
+
+#### Task 18 Claude 검토 보완과 완료 — 2026-11-03 Codex
+
+**상태: DONE — 메뉴·홈 UI 및 로컬 회귀 범위.** 사용자가 전달한 Claude ‘보완 후 커밋’ 판정과 이번 요청에 따라, HEAD `8968606` 위 기존 Task18 미커밋17파일을 보존하며 보완했다. 구현과 자체 재검토는 Codex가 직접 수행했다. 별도 Claude 재검토·하위 에이전트·다음 Task 착수는 하지 않았다. 기존 구현과 이번 보완·문서를 하나의 로컬 커밋에 포함한다. 푸시는 요청 범위에 없다.
+
+| 검토 항목 | 확인과 보완 |
+| --- | --- |
+| P2 · 2026-11-01 사용자 메뉴 결정(이번 사용자 전달) | 첫 글자와 관리자 ‘상’ 중복을 제거했다. 7개 링크에 직접 작성 SVG와 `title`/`aria-label`: 접수표＋·집·말풍선·두 사람·한 사람·기록표·문서 돋보기. SVG는 `aria-hidden`/`focusable=false`, 외부 아이콘 패키지 없음. 구체적인 그림 선택은 구현 기본값이다. |
+| P3-1 | 단일 getter가 반환하는 새 배열 대신 세션 상태·사용자 ID·기관 ID를 각각 소스로 감시한다. 같은 신원의 `me` 교체로 집계 재조회/목록·검색 입력 초기화가 일어나지 않는다. 실제 신원 교체·로그아웃의 늦은 응답 폐기는 유지한다. |
+| P3-4 | 신규 접수 링크는 nav 밖에 있으므로 aside를 참조해 첫 초점을 명시 지정한다. Escape·선택 뒤 복귀는 유지하고 이미 nav 밖으로 옮긴 링크의 태블릿 `order:-1` 규칙을 삭제했다. SVG에 맞춰 기존 글자용 아이콘 표시 규칙도 조정했다. |
+| P3-2 · 제출 시각 | 선택 회신이 없어 **실제 필드 연결 전 숨김**을 구현 기본값으로 적용했다. ‘제출 시각 정보 없음’과 칸을 제거하고 createdAt/updatedAt/만료 시각으로 추정하지 않는다. 계약/SQL 변경 없이 원래 실제 시각 요구는 후속으로 남긴다. 사용자 확정 정책 아님. |
+| P3-3 · 관리자 빈 카드 | 같은 이유로 **Task21 연결 전 숨김**을 구현 기본값으로 적용했다. 빈 카드·전용 빈 열 CSS를 제거하고 관리 자료/건수를 만들지 않는다. Task21/22 연결 책임은 유지하며 사용자 확정 정책으로 기록하지 않는다. |
+
+이번 추가 제품 수정은 `StaffLayout.vue`·`HomePage.vue`·`styles/global.css`, 회귀는 두 화면 테스트다. 최초 Task18의 경로/로그인/정적 `/home`과 기존 테스트 변경도 함께 커밋하며 패키지/lockfile·SQL·계약·업무 권한·촬영 제품 로직은 보존했다. README·화면·검수·작업 문서·이 계획을 최신 상태에 맞췄다.
+
+**실행별 검증**
+
+| 실행 | 종료 코드 | 결과 |
+| --- | --- | --- |
+| 관련2파일 RED | 1 | 툴팁 누락·첫 초점·동일 신원 객체 교체의 중복 조회 3실패/37통과. 최초 테스트의 `$patch`는 객체를 병합해 P3-1을 재현하지 못했으므로 새 `me` 대입으로 고쳐 확인했다. |
+| P2/P3-1/P3-4 GREEN | 0 | 2파일40건 통과 |
+| 홈 표시 RED | 1 | 두 역할의 제출 시각 숨김 단언 2실패/19통과 |
+| 전체 보완 관련 GREEN | 0 | 홈·레이아웃·라우터·로그인·촬영 5파일97건 통과 |
+| 첫 `npm test` | 1 | 샌드박스 임시 HTTP `listen EPERM`: API30건·S3 HTTP 어댑터15건 실패. scripts 단계 미실행. 기능 결함으로 세지 않음. |
+| 승인 후 `npm test` | 0 | **2,007건**, API50+웹1,163+Worker5+core368+contracts128+questionnaire34+adapters32+auth-poc5+storage3+scripts155+PG도구49+container도구15 |
+| `npm run typecheck` | 0 | 전체 workspace·PG/container 도구 타입 검사 |
+| 첫 lint / 보완 후 `npm run lint -- --max-warnings=0` | 1 / 0 | SVG 닫는 태그 공백 경고15건 보완 후 경고0 |
+| `npm run build` / `npm run web:build-node` | 0 / 0 | 기존·Node 웹 빌드와 번들 비밀값 검사 통과. JS 1,082.43kB / 1,081.82kB, 기존500kB 경고 유지 |
+
+관련 검사·실패 회차·이전2,003건은 최종 총계에 합산하지 않는다. 전체 로그는 `/private/tmp/outfoot-task18-review-root.log`(실패)·`root-approved.log`·`build.log`·`build-node.log`(뒤 세 파일도 같은 `outfoot-task18-review-` 접두사), 검증 코드 SHA256은 `/private/tmp/outfoot-task18-review-verified-code.json`에 보존한다. 공개 비문서671파일 지문을 커밋 전 대조해 검증 뒤 코드 변경0을 확인했다. 최종 변경18파일(추적16·신규2)을 함께 포함하며 삭제는 없다. 로그/지문은 Git에 넣지 않는다.
+
+**남은 제한과 다음 작업:** 실제 DB/Auth 업무·실제 S3·Docker·기존 서버·브라우저/실기기·Deno·원격은 미실행이다. title/초점의 DOM 검사는 실제 마우스/키보드·화면 낭독기·반응형 검수를 대신하지 않는다. Task23·Task15 P3-3 모달 후속·Task16 실제 SQL 증거 제한과 M07/M08 게이트는 유지한다. 다음은 별도 요청으로 Task19 목록 공통화이며 이번에는 시작하지 않는다.
 
 ---
 

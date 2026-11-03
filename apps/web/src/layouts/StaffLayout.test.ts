@@ -32,6 +32,31 @@ async function mountLayout(path = "/consultations", role: StaffRole = "PRACTITIO
 }
 
 describe("staff layout with a signed-in session", () => {
+  it.each(["PRACTITIONER", "ADMIN"] as const)("%s 메뉴를 신규 접수·홈·상담·환자 순으로 보이고 관리자만 관리 3개를 본다", async (role) => {
+    const { wrapper } = await mountLayout("/home", role);
+    expect(wrapper.get(".side-nav-new").text()).toBe("+ 신규 접수");
+    expect(wrapper.get(".side-nav-new").attributes("href")).toBe("/consultations/new");
+    expect(wrapper.findAll(".side-nav .nav-text").map(link => link.text())).toEqual(role === "ADMIN"
+      ? ["홈", "상담", "환자", "사용자", "상담 기록", "감사 기록"] : ["홈", "상담", "환자"]);
+    expect(wrapper.findAll(".nav-heading").map(item => item.text())).toEqual(role === "ADMIN" ? ["관리"] : []);
+    expect(wrapper.get('.brand').attributes('href')).toBe('/home');
+  });
+
+  it("접힌 메뉴의 7개 링크는 서로 다른 그림과 이름 툴팁을 제공한다", async () => {
+    const { wrapper } = await mountLayout("/consultations/00000000-0000-4000-8000-000000000102/visit", "ADMIN");
+    const links = wrapper.findAll(".nav-link");
+    expect(links.map(link => link.attributes("title"))).toEqual(["신규 접수", "홈", "상담", "환자", "사용자", "상담 기록", "감사 기록"]);
+    const drawings = links.map(link => {
+      const icon = link.get("svg.nav-icon");
+      expect(icon.attributes("aria-hidden")).toBe("true");
+      expect(icon.attributes("focusable")).toBe("false");
+      expect(icon.find("text").exists()).toBe(false);
+      expect(icon.text()).toBe("");
+      return icon.element.innerHTML;
+    });
+    expect(new Set(drawings).size).toBe(7);
+  });
+
   it("촬영 전용 경로는 사이드바·메뉴 토글 없이 계정 머리만 두고 다른 경로에서 메뉴를 복구한다", async () => {
     const { wrapper, router } = await mountLayout("/capture/00000000-0000-4000-8000-000000000102");
     expect(router.currentRoute.value.name).toBe("capture");
@@ -56,11 +81,12 @@ describe("staff layout with a signed-in session", () => {
     expect(wrapper.find(".sidebar-compact-toggle").exists()).toBe(true);
   });
   it.each([
+    ["/home", "/home"],
     ["/consultations/c-103/visit", "/consultations"],
     ["/consultations/c-101/print", "/consultations"],
     ["/patients/00000000-0000-4000-8000-0000000000a1", "/patients"],
     ["/consultations/new", "/consultations/new"],
-    ["/patients/new", "/patients/new"],
+    ["/patients/new", "/patients"],
   ])("keeps the parent menu active on %s", async (path, activeHref) => {
     const { wrapper } = await mountLayout(path);
     const active = wrapper.findAll(".nav-link.nav-link--active");
@@ -135,13 +161,13 @@ describe("staff layout with a signed-in session", () => {
     expect(router.currentRoute.value.name).toBe("login");
   });
 
-  it("moves focus into the menu and restores it on Escape", async () => {
+  it("메뉴를 열면 신규 접수에 초점을 두고 Escape로 토글에 돌려준다", async () => {
     const { wrapper } = await mountLayout();
     const toggle = wrapper.get<HTMLButtonElement>(".menu-toggle");
     await toggle.trigger("click");
     await flushPromises();
 
-    expect(document.activeElement).toBe(wrapper.get('a[href="/consultations"].nav-link').element);
+    expect(document.activeElement).toBe(wrapper.get('a[href="/consultations/new"].side-nav-new').element);
     expect(wrapper.get(".staff-content").attributes("inert")).toBeDefined();
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));

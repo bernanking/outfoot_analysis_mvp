@@ -19,7 +19,7 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await app?.close();await rm(directory,{recursive:true,force:true});});
 it('serves known frontend routes as HTML with CSP and no-store, not arbitrary paths',async()=>{
- for(const path of ['/','/login','/patients/10000000-0000-4000-8000-000000000001','/consultations/id/analysis','/capture/10000000-0000-4000-8000-000000000001','/admin/records/audit','/q/synthetic/complete']) {
+ for(const path of ['/','/home','/login','/patients/10000000-0000-4000-8000-000000000001','/consultations/id/analysis','/capture/10000000-0000-4000-8000-000000000001','/admin/records/audit','/q/synthetic/complete']) {
   const r=await fetch(app.url+path);expect(r.status).toBe(200);expect(r.headers.get('content-type')).toContain('text/html');
   expect(r.headers.get('cache-control')).toBe('no-store');expect(r.headers.get('content-security-policy')).toContain("connect-src 'self'");
  }

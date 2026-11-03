@@ -276,7 +276,7 @@ describe("환자 상세·수정·회차", () => {
     ]);
     expect(wrapper.text()).toContain("회차에서 사전답변·방문상담을 열고");
     expect(history.map(row => row.get('a[href$="/questionnaire"]').attributes("href"))).toEqual(history.map(row => row.get('a[href$="/intake"]').attributes("href")!.replace("/intake", "/questionnaire")));
-    expect(wrapper.get('a.primary-link[href^="/consultations/new"]').attributes("href")).toBe("/consultations/new?patientId=00000000-0000-4000-8000-0000000000a4");
+    expect(wrapper.get('#main-content a.primary-link[href^="/consultations/new"]').attributes("href")).toBe("/consultations/new?patientId=00000000-0000-4000-8000-0000000000a4");
     expect(wrapper.text()).not.toContain("삭제된 상담은 이 목록에 나오지 않습니다");
     const admin = await openApp(a4, { role: "ADMIN" });
     expect(admin.wrapper.get("#main-content").text()).toContain("삭제된 상담은 이 목록에 나오지 않습니다");

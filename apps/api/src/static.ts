@@ -14,7 +14,7 @@ export function isSafeRequestPath(raw:string):boolean {
   return path.startsWith('/')&&!/[\\\x00-\x1f\x7f%]/.test(path)&&!path.split('/').some(s=>s.startsWith('.'));
  }catch{return false;}
 }
-const frontendPatterns=[/^\/$/,/^\/(?:login|logout|403|404|error|patients|patients\/new|consultations|consultations\/new|q)\/?$/,
+const frontendPatterns=[/^\/$/,/^\/(?:home|login|logout|403|404|error|patients|patients\/new|consultations|consultations\/new|q)\/?$/,
  /^\/patients\/[A-Za-z0-9_-]+\/?$/,/^\/consultations\/[A-Za-z0-9_-]+\/(?:intake|questionnaire|visit|media|analysis|result|print)\/?$/,/^\/capture\/[A-Za-z0-9_-]+\/?$/,
  /^\/q\/[A-Za-z0-9_-]+(?:\/complete)?\/?$/,/^\/admin\/(?:users|records(?:\/(?:consultations|audit))?)\/?$/,
  /^\/preview\/admin\/records\/(?:consultations|audit)\/?$/];

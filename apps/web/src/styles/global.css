@@ -608,7 +608,7 @@ button.badge-button { cursor: pointer; }
   .staff-layout--rail .sidebar { padding: 12px 6px; }
   .staff-layout--rail .brand { margin-left: 8px; }
   .staff-layout--rail .brand > span:last-child, .staff-layout--rail .sidebar-caption, .staff-layout--rail .nav-heading, .staff-layout--rail .nav-subheading, .staff-layout--rail .nav-text { display: none; }
-  .staff-layout--rail .nav-icon { display: grid; place-items: center; width: 36px; height: 36px; }
+  .staff-layout--rail .nav-icon { display: block; width: 24px; height: 24px; }
   .staff-layout--rail .nav-link { justify-content: center; padding: 4px; }
   .staff-layout--rail .side-nav { margin-top: 16px; }
 }
@@ -618,9 +618,8 @@ button.badge-button { cursor: pointer; }
   .sidebar .brand { margin: 0; }
   .brand--sidebar > span:last-child, .sidebar-caption, .nav-heading, .nav-subheading, .sidebar-compact-toggle { display: none; }
   .nav-link { flex-direction: column; justify-content: center; min-height: 56px; padding: 4px; font-size: var(--text-xs); text-align: center; }
-  .nav-icon { display: block; font-size: var(--text-lg); }
+  .nav-icon { display: block; }
   .side-nav { display: flex; flex-direction: column; margin-top: 12px; }
-  .side-nav > a[href="/consultations/new"] { order: -1; }
   .staff-main { padding: 20px 16px 60px; }
 }
 

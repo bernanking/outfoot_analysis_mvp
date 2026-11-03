@@ -2,6 +2,7 @@ import { watch } from "vue";
 import { createRouter, createWebHistory, type Router, type RouterHistory } from "vue-router";
 
 import StaffLayout from "../layouts/StaffLayout.vue";
+import HomePage from "../pages/HomePage.vue";
 import ConsultationsPage from "../pages/ConsultationsPage.vue";
 import ErrorPage from "../pages/ErrorPage.vue";
 import LoginPage from "../pages/LoginPage.vue";
@@ -27,7 +28,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
     history,
     scrollBehavior,
     routes: [
-      { path: "/", name: "root", redirect: "/consultations" },
+      { path: "/", name: "root", redirect: "/home" },
       { path: "/login", name: "login", component: LoginPage },
       // 사용자 로그아웃은 이 경로로 이동해 처리합니다. 화면의 이탈 가드(저장하지 않은 입력 확인)가 먼저 실행되므로
       // 취소하면 로그인 상태와 입력이 그대로 남고, 확인한 뒤에만 인증을 해제합니다. 화면을 그리지 않고 로그인 화면으로 보냅니다.
@@ -44,6 +45,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: "/q/:token/complete", name: "public-questionnaire-complete", component: QuestionnairePage },
       {
         path: "/", name: "staff-layout", component: StaffLayout, meta: { requiresStaff: true }, children: [
+          { path: "home", name: "home", component: HomePage, meta: { nav: "home", connected: true } },
           { path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true, connected: true, capture: true } },
           // connected: 실제 API·업무 DB에 연결된 화면(T03 사용자 관리, T05 환자 관리, T06 상담 목록·접수·접수 상세). 나머지 직원 화면은 합성 시안입니다(상단 배지·메뉴 안내).
           { path: "consultations", name: "consultations", component: ConsultationsPage, meta: { nav: "consultations", connected: true } },

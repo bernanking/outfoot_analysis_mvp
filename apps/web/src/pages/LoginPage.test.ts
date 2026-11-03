@@ -77,6 +77,14 @@ describe("staff login page (real authentication)", () => {
     expect(auth.signIn).not.toHaveBeenCalled();
   });
 
+  it.each(["/login", "/login?redirect=//evil.example"])("%s 로그인 기본 도착지는 홈이다", async path => {
+    fakeAuth({ ok: true });
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { data: syntheticMe() })));
+    const { wrapper, router } = await openLogin(path);
+    await submit(wrapper, "practitioner.kim", "synthetic-pass-1");
+    expect(router.currentRoute.value.path).toBe("/home");
+  });
+
   it("logs in, confirms /me and returns to the requested screen", async () => {
     const auth = fakeAuth({ ok: true });
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { data: syntheticMe() })));

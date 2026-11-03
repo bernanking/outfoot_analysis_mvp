@@ -26,7 +26,7 @@ afterEach(() => {
 
 describe("T04 routes with a signed-in staff session", () => {
   it.each([
-    ["/", "/consultations", "consultations"],
+    ["/", "/home", "home"],
     ["/admin/records", "/admin/records/consultations", "admin-consultation-records"],
     ["/admin/records/audit", "/admin/records/audit", "admin-audit-records"],
     ["/missing-screen", "/404", "not-found"],
@@ -58,7 +58,7 @@ describe("T04 routes with a signed-in staff session", () => {
   });
 
   it.each([
-    "/patients", "/patients/new", "/patients/00000000-0000-4000-8000-0000000000a1", "/consultations/new",
+    "/home", "/patients", "/patients/new", "/patients/00000000-0000-4000-8000-0000000000a1", "/consultations/new",
     "/consultations/c-101/intake", "/consultations/c-101/questionnaire",
     "/consultations/c-101/visit", "/consultations/c-101/media",
     "/consultations/c-101/analysis", "/consultations/c-101/result",
@@ -135,7 +135,7 @@ describe("staff authentication guard", () => {
     expect(router.currentRoute.value.path).toBe("/patients");
     const other = createAppRouter(createMemoryHistory());
     await other.push("/login?redirect=//evil.example/steal");
-    expect(other.currentRoute.value.path).toBe("/consultations");
+    expect(other.currentRoute.value.path).toBe("/home");
   });
 
   it("returns to login when a business API later reports AUTH_INVALID", async () => {
@@ -155,12 +155,13 @@ describe("staff authentication guard", () => {
 
 describe("login redirect target", () => {
   it.each([
-    [undefined, "/consultations"],
+    [undefined, "/home"],
+    ["/capture/00000000-0000-4000-8000-000000000102", "/capture/00000000-0000-4000-8000-000000000102"],
     ["/patients?q=1", "/patients?q=1"],
-    ["//evil.example", "/consultations"],
-    ["/\\evil.example", "/consultations"],
-    ["https://evil.example", "/consultations"],
-    ["/login?redirect=/x", "/consultations"],
+    ["//evil.example", "/home"],
+    ["/\\evil.example", "/home"],
+    ["https://evil.example", "/home"],
+    ["/login?redirect=/x", "/home"],
     [["/patients", "/admin/users"], "/patients"],
   ])("maps %j to %j", (value, expected) => {
     expect(safeRedirect(value as never)).toBe(expected);
