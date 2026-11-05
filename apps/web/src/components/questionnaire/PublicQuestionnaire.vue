@@ -3,9 +3,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute } from "vue-router";
 import { questionnaireTokenPattern, type PublicQuestionnaireOpenResponse } from "@outfoot/contracts";
 import {
-  answerText, cleanAnswers, concernTypesOf, definitionByVersion, effectiveOptions, fieldMap, isAnswered, isFieldVisible, stepsFor, toggleOption, validateAnswers,
+  answerText, cleanAnswers, concernTypesOf, definitionByVersion, effectiveOptions, fieldMap, isAnswered, isFieldVisible, stepsFor, validateAnswers,
   type AnswerValue, type ConcernType, type QuestionnaireDefinition, type QuestionnaireField, type QuestionnaireQuestion,
 } from "@outfoot/questionnaire-definitions";
+import UiChoiceGroup from "../ui/UiChoiceGroup.vue";
+import UiScoreSelect from "../ui/UiScoreSelect.vue";
+import UiToeSelect from "../ui/UiToeSelect.vue";
+import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import MediaPanel from "../media/MediaPanel.vue";
 import { ApiError } from "../../services/http";
@@ -60,7 +64,8 @@ watch(current, value => { if (value?.kind === "photo") mediaOpened.value = true;
 const typeChoice = computed({
   get: () => (concernTypes.value.length === 2 ? "BOTH" : concernTypes.value[0] ?? ""),
   set: (value: string) => {
-    answers.C01 = value === "BOTH" ? ["NAIL", "PAIN_INSOLE"] : value ? [value] : undefined;
+    if (locked.value) return;
+    setValue("C01", value === "BOTH" ? ["NAIL", "PAIN_INSOLE"] : value ? [value] : undefined);
     if (value) showTypeError.value = false;
   },
 });
@@ -69,8 +74,8 @@ const questionOf = (id: string): QuestionnaireQuestion | undefined => definition
 const fieldsOf = (questionId: string) => (definition.value?.fields ?? []).filter((field) => field.question === questionId && field.id !== "C01");
 const visible = (field: QuestionnaireField) => (definition.value ? isFieldVisible(definition.value, field, answerView.value) : false);
 const visibleQuestion = (questionId: string) => fieldsOf(questionId).some(visible);
-const options = (field: QuestionnaireField) => (definition.value ? effectiveOptions(definition.value, field, answerView.value) : []);
-// 선택지가 적은 단일 선택은 라디오, 점수·다른 답에서 정해지는 선택지(P02·대표 발톱)는 선택 상자로 둡니다(P15).
+const options = (field: QuestionnaireField) => (definition.value ? [...effectiveOptions(definition.value, field, answerView.value)] : []);
+// 선택지가 적은 단일 선택은 칩, 점수는 점수 버튼, 다른 답에서 정해지는 선택지(P02·대표 발톱)는 선택 상자로 둡니다.
 const asRadio = (field: QuestionnaireField) => field.kind === "single" && !field.optionsFrom && options(field).length <= 6;
 const stepQuestions = computed(() => (current.value?.questionIds ?? []).filter((id) => id !== "C01" && visibleQuestion(id)).map((id) => questionOf(id)!));
 
@@ -87,19 +92,27 @@ function setToggle(field: QuestionnaireField, checked: boolean): void {
     if (other.visibleWhen && "notTrue" in other.visibleWhen && other.visibleWhen.field === field.id) setValue(other.id, undefined);
   }
 }
-function toggle(field: QuestionnaireField, value: string): void {
-  setValue(field.id, toggleOption(field, (answers[field.id] as string[] | undefined) ?? [], value));
-}
 function numberValue(event: Event): number | undefined {
   const raw = (event.target as HTMLInputElement | HTMLSelectElement).value.trim();
   if (raw === "") return undefined;
   const value = Number(raw);
   return Number.isFinite(value) ? value : undefined;
 }
-const isChecked = (field: QuestionnaireField, value: string) => ((answers[field.id] as string[] | undefined) ?? []).includes(value);
+const typeOptions = [
+  { value: "NAIL", label: "발톱", description: "발톱 질문 3단계 + 사진(선택)" },
+  { value: "PAIN_INSOLE", label: "통증·인솔", description: "통증·인솔 질문 3단계" },
+  { value: "BOTH", label: "발톱 + 통증·인솔", description: "공통 질문은 한 번만" },
+];
+function setType(value: string | string[] | undefined): void { if (typeof value === "string") typeChoice.value = value; }
+const isToes = (field: QuestionnaireField) => field.id === "N01" && field.kind === "multiple" && !field.optionsFrom && options(field).length === 10 && options(field).every(option => /^[LR][1-5]$/.test(option.value));
+const inputAttrs = (field: QuestionnaireField) => ({
+  id: `answer-${field.id}`, "aria-invalid": Boolean(fieldErrors.value[field.id]),
+  "aria-describedby": [!field.supplementary && questionOf(field.question)?.help ? `answer-${field.id}-help` : "", fieldErrors.value[field.id] ? `answer-${field.id}-error` : ""].filter(Boolean).join(" ") || undefined,
+});
 
 async function focusStep(): Promise<void> {
   await nextTick();
+  if (disposed) return;
   stepHeading.value?.focus();
   document.scrollingElement?.scrollTo?.({ top: 0, behavior: "instant" });
 }
@@ -107,7 +120,7 @@ async function moveStep(direction: 1 | -1): Promise<void> {
   if (direction === 1 && current.value?.questionIds.includes("C01") && concernTypes.value.length === 0) {
     showTypeError.value = true;
     await nextTick();
-    document.getElementById("consultation-type-NAIL")?.focus();
+    document.querySelector<HTMLInputElement>('#answer-C01 input')?.focus();
     return;
   }
   step.value = Math.max(0, Math.min(step.value + direction, steps.value.length - 1));
@@ -143,7 +156,12 @@ const reviewSections = computed(() => steps.value.map((item, index) => ({ ...ite
     }));
   }),
 })));
-const missingRequired = computed(() => reviewSections.value.flatMap((section) => section.rows).filter((row) => row.required && row.text === "미응답").length);
+const missingIn = (rows: ReviewRow[]) => rows.filter(row => row.required && row.text === "미응답").length;
+const missingRequired = computed(() => reviewSections.value.reduce((total, section) => total + missingIn(section.rows), 0));
+function firstMissing(): void {
+  const section = reviewSections.value.find(item => missingIn(item.rows) > 0);
+  if (section) void goToStep(section.index);
+}
 const errorCount = computed(() => reviewSections.value.flatMap((section) => section.rows).filter((row) => row.error).length);
 
 function applyOpen(result: PublicQuestionnaireOpenResponse): void {
@@ -154,7 +172,7 @@ function applyOpen(result: PublicQuestionnaireOpenResponse): void {
   else phase.value = { kind: "closed", state: result.state, reissued: result.revokeReason === "REISSUED" };
 }
 
-async function load(): Promise<void> {
+async function load(focusResult = false): Promise<void> {
   if (!token.value) { phase.value = { kind: "invalid" }; return; }
   phase.value = { kind: "loading" };
   try {
@@ -166,6 +184,7 @@ async function load(): Promise<void> {
       ? { kind: "not-found" }
       : { kind: "load-error", message: error instanceof ApiError && error.code === "NETWORK_ERROR" ? "인터넷 연결을 확인한 뒤 다시 시도해 주세요." : "잠시 후 다시 시도해 주세요." };
   }
+  if (focusResult && !disposed) await focusStep();
 }
 
 const outcomeUnknown = (error: unknown) => error instanceof ApiError && (error.code === "NETWORK_ERROR" || error.code === "INVALID_RESPONSE" || (error.status >= 500 && error.code !== "CONFIG_INVALID"));
@@ -224,6 +243,7 @@ async function submit(): Promise<void> {
     } else {
       submitMessage.value = { tone: "danger", title: "제출하지 않았습니다", body: "잠시 후 다시 시도해 주세요." };
     }
+    await focusStep();
   } finally {
     if (!disposed) submitting.value = false;
   }
@@ -249,38 +269,38 @@ onBeforeUnmount(() => {
 });
 
 const closedText = {
-  EXPIRED: { title: "링크 사용 기간이 지났습니다", body: "이 링크로는 더 이상 작성할 수 없습니다. 상담 기관에 새 링크를 요청해 주세요." },
-  REVOKED: { title: "사용할 수 없는 링크입니다", body: "이 링크는 더 이상 쓸 수 없습니다. 상담 기관에 문의해 주세요." },
-  CLOSED: { title: "이 링크로는 작성할 수 없습니다", body: "상담 진행 단계가 바뀌어 질문지를 받지 않습니다. 고칠 내용은 방문하실 때 담당자에게 말씀해 주세요." },
+  EXPIRED: { title: "링크 사용 기간이 지났습니다", action: "상담 기관에 새 링크를 요청해 주세요", body: "이 링크로는 더 이상 작성할 수 없습니다." },
+  REVOKED: { title: "사용할 수 없는 링크입니다", action: "상담 기관에 문의해 주세요", body: "이 링크는 더 이상 쓸 수 없습니다." },
+  CLOSED: { title: "이 링크로는 작성할 수 없습니다", action: "고칠 내용은 방문하실 때 담당자에게 말씀해 주세요", body: "상담 진행 단계가 바뀌어 질문지를 받지 않습니다." },
 } as const;
 </script>
 
 <template>
-  <section class="questionnaire-body" aria-live="polite">
+  <section class="questionnaire-body">
     <template v-if="phase.kind === 'loading'">
       <h1>질문지를 불러오고 있습니다</h1>
       <p class="muted">잠시만 기다려 주세요.</p>
     </template>
     <template v-else-if="phase.kind === 'invalid' || phase.kind === 'not-found'">
-      <h1>링크를 확인할 수 없습니다</h1>
+      <h1 ref="stepHeading" tabindex="-1">링크를 확인할 수 없습니다</h1>
       <UiNotice title="링크 주소를 다시 확인해 주세요" tone="warning">받은 링크 전체를 다시 열어 주세요. 계속 열리지 않으면 상담 기관에 새 링크를 요청해 주세요.</UiNotice>
     </template>
     <template v-else-if="phase.kind === 'load-error'">
-      <h1>질문지를 불러오지 못했습니다</h1>
+      <h1 ref="stepHeading" tabindex="-1">질문지를 불러오지 못했습니다</h1>
       <UiNotice title="연결에 실패했습니다" tone="danger">{{ phase.message }}</UiNotice>
-      <div class="action-row"><button class="primary-button" type="button" @click="load">다시 시도</button></div>
+      <div class="action-row"><button class="primary-button" type="button" @click="load(true)">다시 시도</button></div>
     </template>
     <template v-else-if="phase.kind === 'closed'">
-      <h1>{{ closedText[phase.state].title }}</h1>
-      <UiNotice :title="closedText[phase.state].title" tone="warning">{{ phase.reissued ? '새 링크가 발급되어 이 링크는 사용할 수 없습니다. 가장 최근에 받은 링크로 작성해 주세요.' : closedText[phase.state].body }}</UiNotice>
+      <h1 ref="stepHeading" tabindex="-1">{{ closedText[phase.state].title }}</h1>
+      <UiNotice :title="phase.reissued ? '가장 최근에 받은 링크로 작성해 주세요' : closedText[phase.state].action" tone="warning">{{ phase.reissued ? '새 링크가 발급되어 이 링크는 사용할 수 없습니다.' : closedText[phase.state].body }}</UiNotice>
     </template>
     <template v-else-if="phase.kind === 'submitted'">
-      <h1>이미 제출한 질문지입니다</h1>
+      <h1 ref="stepHeading" tabindex="-1">이미 제출한 질문지입니다</h1>
       <UiNotice title="답변이 접수되어 있습니다" tone="success">다시 작성할 필요가 없습니다. 고칠 내용이 있으면 방문하실 때 담당자에게 말씀해 주세요.</UiNotice>
       <dl v-if="phase.submittedAt" class="detail-grid"><div><dt>제출 시각</dt><dd>{{ formatTime(phase.submittedAt) }}</dd></div></dl>
     </template>
     <template v-else-if="phase.kind === 'version-mismatch'">
-      <h1>질문지가 새로 바뀌었습니다</h1>
+      <h1 ref="stepHeading" tabindex="-1">질문지가 새로 바뀌었습니다</h1>
       <UiNotice title="화면을 새로 고쳐 주세요" tone="warning">질문지가 바뀌어 이 화면으로는 제출할 수 없습니다. 새로 고친 뒤 다시 작성해 주세요.</UiNotice>
     </template>
     <template v-else-if="phase.kind === 'done'">
@@ -293,9 +313,11 @@ const closedText = {
       <p class="eyebrow">{{ progressKnown ? `${step + 1} / ${steps.length} 단계` : `${step + 1}단계` }}</p>
       <progress v-if="progressKnown" :value="step + 1" :max="steps.length">{{ step + 1 }} / {{ steps.length }}</progress>
       <h1 ref="stepHeading" tabindex="-1">{{ current.title }}</h1>
+      <UiNotice v-if="submitMessage" live :title="submitMessage.title" :tone="submitMessage.tone">{{ submitMessage.body }}<template v-if="errorCount && submitMessage.tone === 'warning'"> (확인할 질문 {{ errorCount }}개)</template></UiNotice>
 
       <section v-if="current.kind === 'intro'" class="surface-card form-stack">
         <h2>작성 안내</h2>
+        <p>새로고침하면 처음부터 다시 작성해야 합니다.</p>
         <p>상담 유형에 따라 질문이 달라집니다. 방문하시면 담당자가 답변을 다시 확인합니다. 제출한 뒤에는 이 화면에서 고칠 수 없습니다.</p>
         <UiNotice title="시험 운영 중 · 안내 문구 확정 전">개인정보 동의와 외부 AI 활용 안내는 확정 전이라 아직 표시하지 않습니다. 시험 운영 중에는 실제 개인정보 대신 안내받은 시험용 정보만 입력해 주세요.</UiNotice>
       </section>
@@ -307,57 +329,45 @@ const closedText = {
 
       <section v-else-if="current.kind === 'review'" class="form-stack">
         <p>제출 전에 답변을 확인해 주세요. 고칠 단계의 '수정'을 누르면 그 단계로 이동합니다.</p>
-        <UiNotice v-if="missingRequired" title="아직 답하지 않은 필수 질문이 있습니다" tone="warning">필수 질문 {{ missingRequired }}개가 비어 있습니다. 모두 답해야 제출할 수 있습니다.</UiNotice>
+        <UiNotice v-if="missingRequired" title="아직 답하지 않은 필수 질문이 있습니다" tone="warning">필수 질문 {{ missingRequired }}개가 비어 있습니다. 모두 답해야 제출할 수 있습니다.<button data-test="first-missing" class="text-button" type="button" :disabled="locked" @click="firstMissing">첫 미응답 질문으로 이동</button></UiNotice>
         <section v-for="section in reviewSections" :key="section.title" class="surface-card review-section" :aria-label="`${section.title} 답변`">
-          <div class="surface-heading"><h2>{{ section.title }}</h2><button class="secondary-button" type="button" :disabled="locked" @click="goToStep(section.index)">수정<span class="sr-only"> · {{ section.title }}</span></button></div>
+          <div class="surface-heading"><h2>{{ section.title }}</h2><UiStatusBadge v-if="missingIn(section.rows)" :label="`필수 미응답 ${missingIn(section.rows)}`" tone="warning" /><button class="secondary-button" type="button" :disabled="locked" @click="goToStep(section.index)">수정<span class="sr-only"> · {{ section.title }}</span></button></div>
           <dl class="review-list">
             <div v-for="row in section.rows" :key="row.id" :data-question-id="row.id" :class="{ 'review-sub': row.supplementary }">
               <dt>{{ row.label }}</dt>
-              <dd :class="{ 'review-missing': (row.text === '미응답' && row.required) || row.error }">{{ row.text }}<span v-if="row.error && row.text !== '미응답'" class="field-error"> · {{ row.error }}</span></dd>
+              <dd :class="{ 'review-missing': (row.text === '미응답' && row.required) || row.error }">{{ row.required && row.text === '미응답' ? '필수 · 미응답' : row.text }}<span v-if="row.error && row.text !== '미응답'" class="field-error"> · {{ row.error }}</span></dd>
             </div>
           </dl>
         </section>
       </section>
 
       <section v-else class="form-stack">
-        <fieldset v-if="current.questionIds.includes('C01')" class="surface-card form-stack choice-fieldset" data-question-id="C01" :aria-describedby="showTypeError ? 'consultation-type-error' : 'consultation-type-help'">
-          <legend>{{ questionOf('C01')?.label }} <span class="required-mark">필수</span></legend>
-          <label class="checkbox-row"><input id="consultation-type-NAIL" v-model="typeChoice" type="radio" name="consultation-type" value="NAIL" :disabled="locked"> 발톱</label>
-          <label class="checkbox-row"><input v-model="typeChoice" type="radio" name="consultation-type" value="PAIN_INSOLE" :disabled="locked"> 통증·인솔</label>
-          <label class="checkbox-row"><input v-model="typeChoice" type="radio" name="consultation-type" value="BOTH" :disabled="locked"> 발톱 + 통증·인솔</label>
-          <p v-if="showTypeError || fieldErrors.C01" id="consultation-type-error" class="field-error">상담 유형을 선택해 주세요.</p>
-          <p id="consultation-type-help" class="muted">{{ progressKnown ? `선택한 유형에 맞는 질문 ${addedStepCount}단계가 이어집니다. 공통 질문은 한 번만 작성합니다.` : '선택한 유형에 맞는 질문이 뒤에 추가됩니다.' }}</p>
-        </fieldset>
+        <div v-if="current.questionIds.includes('C01')" class="surface-card form-stack" data-question-id="C01">
+          <UiChoiceGroup id="answer-C01" :model-value="typeChoice" :options="typeOptions" :legend="questionOf('C01')!.label" variant="card" required :disabled="locked" :error="showTypeError ? '상담 유형을 선택해 주세요.' : fieldErrors.C01" @update:model-value="setType" />
+          <p class="muted">{{ progressKnown ? `선택한 유형에 맞는 질문 ${addedStepCount}단계가 이어집니다. 공통 질문은 한 번만 작성합니다.` : '선택한 유형에 맞는 질문이 뒤에 추가됩니다.' }}</p>
+        </div>
         <UiNotice v-if="current.title === '안전 확인'" title="방문 시 함께 확인합니다">해당하는 것이 없으면 '없음'을 골라 주세요.</UiNotice>
         <div v-for="question in stepQuestions" :key="question.id" class="surface-card form-stack question-card" :data-question-id="question.id">
           <template v-for="field in fieldsOf(question.id).filter(visible)" :key="field.id">
-            <fieldset v-if="field.kind === 'multiple'" class="choice-fieldset" :aria-required="field.required" :data-field-id="field.id">
-              <legend>{{ field.supplementary ? field.label : question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !field.required }">{{ field.required ? '필수' : '선택' }}</span></legend>
-              <p v-if="!field.supplementary && question.help" class="muted">{{ question.help }}</p>
-              <div class="choice-grid"><label v-for="option in options(field)" :key="option.value" class="checkbox-row"><input type="checkbox" :checked="isChecked(field, option.value)" :disabled="locked" @change="toggle(field, option.value)"> {{ option.label }}</label></div>
-              <p v-if="options(field).some((option) => option.exclusive)" class="field-help">‘없음’을 고르면 다른 선택은 해제됩니다.</p>
-              <p v-if="fieldErrors[field.id]" class="field-error">{{ fieldErrors[field.id] }}</p>
-            </fieldset>
-            <fieldset v-else-if="asRadio(field)" class="choice-fieldset" :aria-required="field.required" :data-field-id="field.id">
-              <legend>{{ field.supplementary ? field.label : question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !field.required }">{{ field.required ? '필수' : '선택' }}</span></legend>
-              <p v-if="!field.supplementary && question.help" class="muted">{{ question.help }}</p>
-              <div class="choice-grid"><label v-for="option in options(field)" :key="option.value" class="checkbox-row"><input type="radio" :name="`answer-${field.id}`" :value="option.value" :checked="answers[field.id] === option.value" :disabled="locked" @change="setValue(field.id, option.value)"> {{ option.label }}</label></div>
-              <p v-if="fieldErrors[field.id]" class="field-error">{{ fieldErrors[field.id] }}</p>
-            </fieldset>
-            <label v-else-if="field.kind === 'toggle'" class="checkbox-row" :data-field-id="field.id"><input type="checkbox" :checked="answers[field.id] === true" :disabled="locked" @change="setToggle(field, ($event.target as HTMLInputElement).checked)"> {{ field.label }}</label>
+            <UiScoreSelect v-if="field.kind === 'score'" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as number | undefined)" :legend="field.supplementary ? field.label : question.label" :required="field.required" :error="fieldErrors[field.id]" :disabled="locked" min-label="불편 없음" max-label="가장 심함" clearable @update:model-value="setValue(field.id, $event)" />
+            <UiToeSelect v-else-if="isToes(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string[] | undefined) ?? []" :legend="question.label" :required="field.required" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
+            <UiChoiceGroup v-else-if="field.kind === 'multiple' || asRadio(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string | string[] | undefined)" :options="options(field)" :multiple="field.kind === 'multiple'" :legend="field.supplementary ? field.label : question.label" :required="field.required" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
+            <label v-else-if="field.kind === 'toggle'" class="checkbox-row" :data-field-id="field.id">
+              <input v-bind="inputAttrs(field)" type="checkbox" :checked="answers[field.id] === true" :disabled="locked" @change="setToggle(field, ($event.target as HTMLInputElement).checked)"> {{ field.label }}
+              <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
+            </label>
             <label v-else class="stacked-label" :data-field-id="field.id">
               <span class="label-row">{{ field.supplementary ? field.label : question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !field.required }">{{ field.required ? '필수' : '선택' }}</span></span>
-              <select v-if="field.kind === 'single' || field.kind === 'score'" :value="answers[field.id] ?? ''" :disabled="locked || (field.optionsFrom !== undefined && options(field).length === 0)" @change="setValue(field.id, field.kind === 'score' ? numberValue($event) : (($event.target as HTMLSelectElement).value || undefined))">
+              <select v-if="field.kind === 'single'" v-bind="inputAttrs(field)" :value="answers[field.id] ?? ''" :disabled="locked || (field.optionsFrom !== undefined && options(field).length === 0)" @change="setValue(field.id, ($event.target as HTMLSelectElement).value || undefined)">
                 <option value="">{{ field.optionsFrom && options(field).length === 0 ? '먼저 위 질문에 답해 주세요' : '선택하세요' }}</option>
-                <template v-if="field.kind === 'score'"><option v-for="score in 11" :key="score - 1" :value="score - 1">{{ score - 1 }}</option></template>
-                <template v-else><option v-for="option in options(field)" :key="option.value" :value="option.value">{{ option.label }}</option></template>
+                <option v-for="option in options(field)" :key="option.value" :value="option.value">{{ option.label }}</option>
               </select>
-              <input v-else-if="field.kind === 'integer'" type="number" inputmode="numeric" :min="field.min" :max="field.max" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, numberValue($event))">
-              <input v-else-if="field.maxLength !== undefined && field.maxLength <= 40" type="text" :maxlength="field.maxLength" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLInputElement).value)">
-              <textarea v-else :maxlength="field.maxLength" :value="(answers[field.id] as string | undefined) ?? ''" :required="field.required" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLTextAreaElement).value)" />
-              <span v-if="!field.supplementary && question.help" class="field-help">{{ question.help }}</span>
-              <span v-if="fieldErrors[field.id]" class="field-error">{{ fieldErrors[field.id] }}</span>
+              <input v-else-if="field.kind === 'integer'" v-bind="inputAttrs(field)" type="number" inputmode="numeric" :min="field.min" :max="field.max" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, numberValue($event))">
+              <input v-else-if="field.maxLength !== undefined && field.maxLength <= 40" v-bind="inputAttrs(field)" type="text" :maxlength="field.maxLength" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLInputElement).value)">
+              <textarea v-else v-bind="inputAttrs(field)" :maxlength="field.maxLength" :value="(answers[field.id] as string | undefined) ?? ''" :required="field.required" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLTextAreaElement).value)" />
+              <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
             </label>
+            <p v-if="field.kind !== 'score' && !field.supplementary && question.help" :id="`answer-${field.id}-help`" class="field-help">{{ question.help }}</p>
           </template>
         </div>
       </section>
@@ -366,9 +376,8 @@ const closedText = {
       <MediaPanel v-if="token && mediaOpened" v-show="current.kind === 'photo' || !concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" :access="{ kind: 'public', token }" :disabled="locked" @state="mediaState = $event" />
       <p v-if="current.kind === 'review' && concernTypes.includes('NAIL')" class="field-help">제출할 사진 {{ (frozenMediaIds ?? mediaState.readyIds).length }}장 · 등록 완료하고 첨부를 선택한 사진만 제출합니다.</p>
       <UiNotice v-if="mediaBlocksSubmit" title="사진 처리를 확인한 뒤 제출할 수 있습니다" tone="warning">사진 목록이나 처리 결과를 아직 확인하지 못했습니다. 사진 단계에서 목록을 다시 확인하고, 완료 확인 전 사진이 있으면 확인하거나 삭제해 주세요.</UiNotice>
-      <UiNotice v-if="submitMessage" live :title="submitMessage.title" :tone="submitMessage.tone">{{ submitMessage.body }}<template v-if="errorCount && submitMessage.tone === 'warning'"> (확인할 질문 {{ errorCount }}개)</template></UiNotice>
       <div class="questionnaire-actions">
-        <button class="secondary-button" type="button" :disabled="step === 0 || locked" @click="moveStep(-1)">이전</button>
+        <button v-if="step > 0" class="secondary-button" type="button" :disabled="locked" @click="moveStep(-1)">이전</button>
         <button v-if="returnToReview && !isLast" class="secondary-button" type="button" :disabled="locked" @click="backToReview">답변 확인으로</button>
         <button v-if="!isLast" class="primary-button" type="button" @click="moveStep(1)">다음</button>
         <button v-else class="primary-button" type="button" :disabled="submitting || mediaBlocksSubmit" @click="submit">{{ submitting ? '제출 중…' : unresolved ? '같은 답변으로 다시 확인' : '제출하기' }}</button>

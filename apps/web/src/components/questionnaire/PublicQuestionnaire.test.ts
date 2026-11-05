@@ -14,7 +14,12 @@ vi.mock("../../services/media", async (original) => ({ ...await original<typeof 
 // 실제 서버 규칙(토큰 해시·잠금·동시성·트리거)과 게이트웨이·함수 로그 확인은 api-core 테스트와 로컬 통합 검사(npm run questionnaires:check-local)에서 합니다.
 
 const mounted: VueWrapper[] = [];
-afterEach(() => { mounted.splice(0).forEach((wrapper) => wrapper.unmount()); document.body.innerHTML = ""; });
+const originalScrollingElement = Object.getOwnPropertyDescriptor(document, "scrollingElement");
+afterEach(() => {
+  mounted.splice(0).forEach((wrapper) => wrapper.unmount()); document.body.innerHTML = "";
+  if (originalScrollingElement) Object.defineProperty(document, "scrollingElement", originalScrollingElement);
+  else Reflect.deleteProperty(document, "scrollingElement");
+});
 
 async function open(path = `/q#${syntheticQuestionnaireToken}`) {
   const pinia = createPinia();
@@ -54,7 +59,7 @@ async function fillStep(wrapper: VueWrapper) {
 /** 안내 → 유형 선택 → 모든 단계 채우기 → 답변 확인까지 갑니다. */
 async function fillAll(wrapper: VueWrapper, type: "NAIL" | "PAIN_INSOLE" | "BOTH") {
   await click(wrapper, "다음");
-  await wrapper.get(`input[name="consultation-type"][value="${type}"]`).setValue(true);
+  await wrapper.get(`[data-question-id="C01"] input[value="${type}"]`).setValue(true);
   for (let guard = 0; guard < 20 && button(wrapper, "다음"); guard += 1) {
     await fillStep(wrapper);
     await click(wrapper, "다음");
@@ -116,6 +121,7 @@ describe("공개 질문지 열기(T07)", () => {
     installFakePublicQuestionnaireApi(options);
     const wrapper = await open();
     expect(wrapper.get("h1").text()).toBe(heading);
+    expect(wrapper.text().split(heading)).toHaveLength(2);
     expect(wrapper.text()).toContain(guide);
     expect(wrapper.find(".question-card").exists()).toBe(false);
     expect(button(wrapper, "제출하기")).toBeUndefined();
@@ -152,6 +158,7 @@ describe("공개 질문지 작성·제출(T07)", () => {
     expect(wrapper.text()).not.toMatch(/\bC0\d\b|\bN0\d\b/);
     await click(wrapper, "제출하기");
     expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+    expect(document.activeElement).toBe(wrapper.get("h1").element);
     const [request] = submits(api);
     expect(request.body).toMatchObject({ token: syntheticQuestionnaireToken, definitionVersion: currentQuestionnaire.version, answers: { C01: ["NAIL"], N01: ["L1"] }, mediaIds: [] });
     expect(request.body!.submissionKey).toMatch(/^[0-9a-f-]{36}$/);
@@ -167,7 +174,7 @@ describe("공개 질문지 작성·제출(T07)", () => {
     // 상담 내용 단계로 돌아가 발톱만 남기면 통증·인솔 답은 보내지 않습니다.
     await wrapper.findAll(".review-section button")[0].trigger("click");
     await flushPromises();
-    await wrapper.get('input[name="consultation-type"][value="NAIL"]').setValue(true);
+    await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
     await click(wrapper, "답변 확인으로");
     expect(wrapper.text()).not.toContain("불편 부위와 느낌");
     await click(wrapper, "제출하기");
@@ -180,7 +187,7 @@ describe("공개 질문지 작성·제출(T07)", () => {
     const api = installFakePublicQuestionnaireApi();
     const wrapper = await open();
     await click(wrapper, "다음");
-    await wrapper.get('input[name="consultation-type"][value="NAIL"]').setValue(true);
+    await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
     for (let guard = 0; guard < 20 && button(wrapper, "다음"); guard += 1) await click(wrapper, "다음");
     expect(wrapper.text()).toContain("아직 답하지 않은 필수 질문이 있습니다");
     await click(wrapper, "제출하기");
@@ -344,7 +351,7 @@ describe("공개 질문지 작성·제출(T07)", () => {
     installFakePublicQuestionnaireApi();
     const wrapper = await open();
     await click(wrapper, "다음");
-    await wrapper.get('input[name="consultation-type"][value="NAIL"]').setValue(true);
+    await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
     await flushPromises();
     const event = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(event);
@@ -354,3 +361,232 @@ describe("공개 질문지 작성·제출(T07)", () => {
 });
 
 const submitsLast = (api: ReturnType<typeof installFakePublicQuestionnaireApi>) => api.state.requests.filter((item) => item.path === "/public/questionnaire/submit").at(-1);
+
+
+describe("Task20 공개 질문지 재배치", () => {
+  async function content(type: "NAIL" | "PAIN_INSOLE" | "BOTH" = "NAIL") {
+    const api = installFakePublicQuestionnaireApi();
+    const wrapper = await open(); await click(wrapper, "다음");
+    await wrapper.get(`input[value="${type}"]`).setValue(true);
+    return { api, wrapper };
+  }
+  async function goTo(wrapper: VueWrapper, heading: string) {
+    for (let i = 0; i < 20 && wrapper.get("h1").text() !== heading; i++) await click(wrapper, "다음");
+    expect(wrapper.get("h1").text()).toBe(heading);
+  }
+  it("안내에 새로고침 안내를 한 번 두고 첫 이전 버튼과 본문 live를 제거한다", async () => {
+    installFakePublicQuestionnaireApi(); const wrapper = await open();
+    expect(wrapper.text().split("새로고침하면 처음부터 다시 작성해야 합니다.")).toHaveLength(2);
+    expect(button(wrapper, "이전")).toBeUndefined();
+    expect(wrapper.get(".questionnaire-body").attributes("aria-live")).toBeUndefined();
+    await click(wrapper, "다음");
+    expect(button(wrapper, "이전")).toBeDefined();
+    expect(wrapper.text()).not.toContain("새로고침하면 처음부터 다시 작성해야 합니다.");
+  });
+  it("상담 유형은 바깥 카드 안에 제목과 설명이 있는 세 선택 카드다", async () => {
+    const { wrapper } = await content(); const card = wrapper.get('[data-question-id="C01"]');
+    expect(card.element.tagName).toBe("DIV");
+    expect(card.findAll(".choice-cards > .checkbox-row")).toHaveLength(3);
+    expect(card.text()).toContain("발톱 질문 3단계 + 사진(선택)");
+    expect(card.text()).toContain("통증·인솔 질문 3단계");
+    expect(card.text()).toContain("공통 질문은 한 번만");
+    expect(card.get("fieldset > legend").text()).toContain("상담받고 싶은 내용");
+  });
+  it("점수 0은 응답이며 선택 해제하면 필수 미응답으로 돌아간다", async () => {
+    const { wrapper } = await content(); const score = wrapper.get('[data-field-id="C04"]');
+    expect(score.findAll(".score-button")).toHaveLength(11);
+    expect(score.text()).toContain("0 불편 없음 · 10 가장 심함");
+    await score.get('input[value="0"]').setValue(true);
+    await goTo(wrapper, "답변 확인");
+    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("0");
+    await wrapper.findAll(".review-section button")[0].trigger("click"); await flushPromises();
+    expect(wrapper.get<HTMLInputElement>('[data-field-id="C04"] input[value="0"]').element.checked).toBe(true);
+    await wrapper.get('[data-field-id="C04"] [data-test="clear-score"]').trigger("click");
+    expect(wrapper.findAll('[data-field-id="C04"] input:checked')).toHaveLength(0);
+    await click(wrapper, "답변 확인으로");
+    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("필수 · 미응답");
+  });
+  it("발톱 좌우 코드와 대표 발톱 동적 select를 보존해 제출한다", async () => {
+    const { wrapper, api } = await content(); await fillStep(wrapper);
+    await click(wrapper, "다음"); await fillStep(wrapper); await click(wrapper, "다음"); await fillStep(wrapper); await click(wrapper, "다음");
+    const toes = wrapper.get('[data-field-id="N01"]');
+    expect(toes.findAll(".toe-side legend").map(item => item.text())).toEqual(["왼발", "오른발"]);
+    expect(toes.findAll("input").map(item => item.attributes("value"))).toEqual(["L1","L2","L3","L4","L5","R1","R2","R3","R4","R5"]);
+    await toes.get('input[value="L1"]').setValue(true); await toes.get('input[value="R2"]').setValue(true);
+    const rep = wrapper.get('[data-field-id="N01_REP"] select');
+    expect(rep.findAll("option").map(item => item.attributes("value"))).toEqual(["", "L1", "R2"]);
+    await rep.setValue("R2");
+    for (let i = 0; i < 20 && button(wrapper, "다음"); i++) { await fillStep(wrapper); await click(wrapper, "다음"); }
+    await click(wrapper, "제출하기");
+    expect(submits(api)[0].body?.answers).toMatchObject({ N01: ["L1", "R2"], N01_REP: "R2", C04: 0 });
+  });
+  it("필수 미응답을 글자와 묶음별 수로 알리고 첫 미응답 단계로 초점을 옮긴다", async () => {
+    const { wrapper } = await content(); await goTo(wrapper, "답변 확인");
+    const section = wrapper.findAll(".review-section")[0];
+    expect(section.get(".review-missing").text()).toBe("필수 · 미응답");
+    expect(section.text()).toContain(`필수 미응답 ${section.findAll("dd.review-missing").length}`);
+    await wrapper.get('[data-test="first-missing"]').trigger("click"); await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("상담 내용");
+    expect(document.activeElement).toBe(wrapper.get("h1").element);
+  });
+  it.each([
+    ["C02", "textarea", "상담 내용"], ["C03", "fieldset", "상담 내용"], ["C04", "fieldset", "상담 내용"],
+    ["N01", "fieldset", "발톱 상태"], ["N01_REP", "select", "발톱 상태"],
+  ])("서버 오류 %s를 입력과 연결하고 수정하면 해제한다", async (id, tag, heading) => {
+    const api = installFakePublicQuestionnaireApi(); const wrapper = await open(); await fillAll(wrapper, "NAIL");
+    api.failNext("/public/questionnaire/submit", { status: 400, code: "VALIDATION_ERROR", fieldErrors: { [id]: "합성 입력 확인" } });
+    await click(wrapper, "제출하기");
+    expect(wrapper.get("h1").element.nextElementSibling?.textContent).toContain("제출하지 않았습니다");
+    const section = wrapper.findAll(".review-section").find(item => item.get("h2").text() === heading)!;
+    await section.get("button").trigger("click"); await flushPromises();
+    const input = wrapper.get(`#answer-${id}`);
+    expect(input.element.tagName).toBe(tag.toUpperCase());
+    expect(input.attributes("aria-invalid")).toBe("true");
+    expect(input.attributes("aria-describedby")).toContain(`answer-${id}-error`);
+    expect(wrapper.get(`#answer-${id}-error`).text()).toBe("합성 입력 확인");
+    if (tag === "textarea") await input.setValue("합성 수정");
+    else if (tag === "select") await input.setValue("L1");
+    else await input.findAll("input")[1].setValue(true);
+    expect(wrapper.find(`#answer-${id}-error`).exists()).toBe(false);
+  });
+});
+
+
+it("공통 복수 칩의 없음 배타 선택과 P02 동적 select·두 점수의 독립 값을 보존한다", async () => {
+  installFakePublicQuestionnaireApi(); const wrapper = await open();
+  await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true);
+  await wrapper.get('#answer-C04 input[value="0"]').setValue(true);
+  await click(wrapper, "다음");
+  const safety = wrapper.get('[data-field-id="C05"]');
+  await safety.get('input[value="없음"]').setValue(true); await safety.get('input[value="출혈"]').setValue(true);
+  expect(safety.findAll("input:checked").map(item => item.attributes("value"))).toEqual(["출혈"]);
+  await safety.get('input[value="없음"]').setValue(true);
+  expect(safety.findAll("input:checked").map(item => item.attributes("value"))).toEqual(["없음"]);
+  for (let i = 0; i < 20 && wrapper.get("h1").text() !== "불편 부위와 느낌"; i++) await click(wrapper, "다음");
+  const representative = wrapper.get<HTMLSelectElement>("#answer-P02");
+  expect(representative.element.tagName).toBe("SELECT");
+  expect(representative.element.disabled).toBe(true);
+  await wrapper.get('#answer-P01 input[value="왼쪽 발가락"]').setValue(true);
+  expect(representative.findAll("option").map(item => item.attributes("value"))).toEqual(["", "왼쪽 발가락"]);
+  await representative.setValue("왼쪽 발가락");
+  await wrapper.get('#answer-P01 input[value="왼쪽 발가락"]').setValue(false);
+  expect(representative.element.disabled).toBe(true);
+  await wrapper.get('#answer-P05 input[value="8"]').setValue(true);
+  for (let i = 0; i < 20 && button(wrapper, "다음"); i++) await click(wrapper, "다음");
+  expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("0");
+  expect(wrapper.get('[data-question-id="P05"] dd').text()).toBe("8");
+  // 기존 공개 화면은 종속 선택을 자동 삭제하지 않고 공유 검증의 잘못된 선택 오류를 표시합니다.
+  expect(wrapper.get('[data-question-id="P02"] dd').text()).toContain("선택할 수 없는 값입니다.");
+});
+
+describe("Task20 검토 보완: 서버 응답 뒤 초점과 안내", () => {
+  // jsdom에서는 실제 배치를 측정하지 않고 스크롤 요청만 확인합니다(Task23 실제 기기 검수 별도).
+  function trackScroll() {
+    const scrollTo = vi.fn();
+    Object.defineProperty(document, "scrollingElement", { configurable: true, value: { scrollTo } });
+    return scrollTo;
+  }
+  function focusButton(wrapper: VueWrapper, label: string) {
+    const target = button(wrapper, label)!;
+    target.element.focus();
+    expect(document.activeElement).toBe(target.element);
+  }
+  function expectHeading(wrapper: VueWrapper, heading: string, scrollTo: ReturnType<typeof vi.fn>) {
+    expect(wrapper.get("h1").text()).toBe(heading);
+    expect(document.activeElement).toBe(wrapper.get("h1").element);
+    expect(wrapper.get("h1").attributes("tabindex")).toBe("-1");
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: "instant" });
+    expect(wrapper.get(".questionnaire-body").attributes("aria-live")).toBeUndefined();
+  }
+
+  it.each<Parameters<ReturnType<typeof installFakePublicQuestionnaireApi>["failNext"]>[1]>([
+    { status: 400, code: "VALIDATION_ERROR", fieldErrors: { C03: "합성 확인 오류" } },
+    { status: 0, network: true },
+    { status: 409, code: "QUESTIONNAIRE_CONCERN_CONFLICT" },
+    { status: 500, code: "CONFIG_INVALID" },
+  ])("제출 오류 뒤 제목으로 이동하고 바로 다음 안내를 표시한다: %o", async (failure) => {
+    const api = installFakePublicQuestionnaireApi(); const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    const scrollTo = trackScroll(); focusButton(wrapper, "제출하기");
+    api.failNext("/public/questionnaire/submit", failure);
+    await click(wrapper, "제출하기");
+    expectHeading(wrapper, "답변 확인", scrollTo);
+    const notice = wrapper.get("h1").element.nextElementSibling!;
+    expect(notice.textContent).toContain(failure.network ? "제출 결과를 확인하지 못했습니다" : "제출하지 않았습니다");
+    expect(notice.getAttribute("role")).toBe(failure.code === "VALIDATION_ERROR" ? "status" : "alert");
+    if (failure.network) {
+      expect(button(wrapper, "같은 답변으로 다시 확인")).toBeDefined();
+      expect(button(wrapper, "이전")!.attributes("disabled")).toBeDefined();
+      expect(wrapper.findAll(".review-section button").every(item => item.attributes("disabled") !== undefined)).toBe(true);
+    }
+    await click(wrapper, failure.network ? "같은 답변으로 다시 확인" : "제출하기");
+    expect(submits(api)).toHaveLength(2);
+    expect(submits(api)[1].body).toEqual(submits(api)[0].body);
+    expect(document.activeElement).toBe(wrapper.get("h1").element);
+    expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+  });
+
+  it.each([
+    ["QUESTIONNAIRE_ALREADY_SUBMITTED", "이미 제출한 질문지입니다"],
+    ["QUESTIONNAIRE_EXPIRED", "링크 사용 기간이 지났습니다"],
+    ["QUESTIONNAIRE_REVOKED", "사용할 수 없는 링크입니다"],
+    ["QUESTIONNAIRE_CLOSED", "이 링크로는 작성할 수 없습니다"],
+    ["QUESTIONNAIRE_VERSION_MISMATCH", "질문지가 새로 바뀌었습니다"],
+    ["NOT_FOUND", "링크를 확인할 수 없습니다"],
+  ] as const)("제출 뒤 %s 상태 화면의 제목에 초점을 둔다", async (code, heading) => {
+    const api = installFakePublicQuestionnaireApi(); const wrapper = await open();
+    await fillAll(wrapper, "NAIL");
+    const scrollTo = trackScroll(); focusButton(wrapper, "제출하기");
+    api.failNext("/public/questionnaire/submit", { status: code === "NOT_FOUND" ? 404 : 409, code });
+    await click(wrapper, "제출하기");
+    expectHeading(wrapper, heading, scrollTo);
+    expect(button(wrapper, "제출하기")).toBeUndefined();
+  });
+
+  it.each([
+    ["OPEN", "안내"], ["SUBMITTED", "이미 제출한 질문지입니다"],
+    ["EXPIRED", "링크 사용 기간이 지났습니다"], ["VERSION", "질문지가 새로 바뀌었습니다"],
+    ["NOT_FOUND", "링크를 확인할 수 없습니다"], ["NETWORK", "질문지를 불러오지 못했습니다"],
+  ] as const)("첫 열기에서는 초점을 유지하고 다시 시도한 %s 결과의 제목으로 이동한다", async (result, heading) => {
+    const api = installFakePublicQuestionnaireApi(); const scrollTo = trackScroll();
+    api.failNext("/public/questionnaire/open", { status: 0, network: true });
+    const wrapper = await open();
+    expect(wrapper.get("h1").text()).toBe("질문지를 불러오지 못했습니다");
+    expect(document.activeElement).toBe(document.body);
+    expect(scrollTo).not.toHaveBeenCalled();
+    if (result === "VERSION") api.state.definitionVersion = "v9-unknown";
+    else if (result === "NOT_FOUND") api.failNext("/public/questionnaire/open", { status: 404, code: "NOT_FOUND" });
+    else if (result === "NETWORK") api.failNext("/public/questionnaire/open", { status: 0, network: true });
+    else api.state.linkState = result;
+    focusButton(wrapper, "다시 시도");
+    api.holdNext("/public/questionnaire/open");
+    await click(wrapper, "다시 시도");
+    expect(wrapper.get("h1").text()).toBe("질문지를 불러오고 있습니다");
+    expect(scrollTo).not.toHaveBeenCalled();
+    api.release("/public/questionnaire/open"); await flushPromises();
+    expectHeading(wrapper, heading, scrollTo);
+  });
+
+  it("재시도 응답 전에 화면을 떠나면 늦은 응답으로 초점·스크롤을 옮기지 않는다", async () => {
+    const api = installFakePublicQuestionnaireApi();
+    api.failNext("/public/questionnaire/open", { status: 0, network: true });
+    const wrapper = await open(); const scrollTo = trackScroll();
+    api.holdNext("/public/questionnaire/open");
+    await click(wrapper, "다시 시도");
+    wrapper.unmount(); mounted.splice(mounted.indexOf(wrapper), 1);
+    const outside = document.createElement("button"); document.body.append(outside); outside.focus();
+    api.release("/public/questionnaire/open"); await flushPromises();
+    expect(document.activeElement).toBe(outside);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+it.each([["C04", "상담 내용"], ["P05", "불편 부위와 느낌"]])("실제 %s 점수 설명은 입력과 연결된 눈금 한 번만 표시한다", async (id, heading) => {
+  installFakePublicQuestionnaireApi(); const wrapper = await open();
+  await click(wrapper, "다음"); await wrapper.get('input[value="PAIN_INSOLE"]').setValue(true);
+  for (let i = 0; i < 20 && wrapper.get("h1").text() !== heading; i++) await click(wrapper, "다음");
+  const card = wrapper.get(`[data-question-id="${id}"]`);
+  expect(card.findAll("p")).toHaveLength(1);
+  expect(card.get("p").text()).toBe("0 불편 없음 · 10 가장 심함");
+  expect(card.get("fieldset").attributes("aria-describedby")).toBe(card.get("p").attributes("id"));
+});

@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import QuestionnairePage from "./QuestionnairePage.vue";
 import { createAppRouter } from "../router";
@@ -26,7 +26,7 @@ async function next(wrapper: ReturnType<typeof mount>) {
 
 async function chooseType(wrapper: ReturnType<typeof mount>, type: string) {
   await next(wrapper);
-  await wrapper.get(`input[name="consultation-type"][value="${type}"]`).setValue(true);
+  await wrapper.get(`[data-question-id="C01"] input[value="${type}"]`).setValue(true);
 }
 
 function question(wrapper: ReturnType<typeof mount>, id: string) {
@@ -158,8 +158,8 @@ describe("questionnaire preview", () => {
     await question(wrapper, "C07").get("textarea").setValue("합성 설명: 지난주 계단");
     await goTo(wrapper, "발톱 상태");
     const n01 = question(wrapper, "N01");
-    await n01.findAll("label").find((label) => label.text().includes("L1"))!.get("input").setValue(true);
-    await n01.findAll("label").find((label) => label.text().includes("R2"))!.get("input").setValue(true);
+    await n01.get('input[value="L1"]').setValue(true);
+    await n01.get('input[value="R2"]').setValue(true);
     await n01.get("select").setValue("R2 · 오른쪽 둘째");
     await goTo(wrapper, "신발과 인솔");
     await question(wrapper, "P11").findAll("label").find((label) => label.text().trim() === "걷기")!.get("input").setValue(true);
@@ -226,12 +226,12 @@ describe("questionnaire preview", () => {
     const wrapper = await open();
     await next(wrapper);
     expect(document.activeElement).toBe(wrapper.get("h1").element);
-    expect(wrapper.find("#consultation-type-error").exists()).toBe(false);
+    expect(wrapper.find("#answer-C01-error").exists()).toBe(false);
     await next(wrapper);
-    expect(wrapper.get("#consultation-type-error").text()).toContain("선택해 주세요");
-    expect(document.activeElement).toBe(wrapper.get("#consultation-type-nail").element);
+    expect(wrapper.get("#answer-C01-error").text()).toContain("선택해 주세요");
+    expect(document.activeElement).toBe(wrapper.get('#answer-C01 input[value="NAIL"]').element);
     await wrapper.get('input[value="NAIL"]').setValue(true);
-    expect(wrapper.find("#consultation-type-error").exists()).toBe(false);
+    expect(wrapper.find("#answer-C01-error").exists()).toBe(false);
   });
 
   it.each([
@@ -241,6 +241,7 @@ describe("questionnaire preview", () => {
   ])("explains the %s link state and the next step without a form", async (token, heading, guide) => {
     const wrapper = await open(`/q/preview-${token}`);
     expect(wrapper.get("h1").text()).toBe(heading);
+    expect(wrapper.text().split(heading)).toHaveLength(2);
     expect(wrapper.text()).toContain(guide);
     expect(wrapper.find(".question-card").exists()).toBe(false);
     expect(wrapper.find("button.primary-button").exists()).toBe(false);
@@ -253,4 +254,34 @@ describe("questionnaire preview", () => {
     expect(wrapper.text()).toContain("다시 작성하지 않아도 되며");
     expect(wrapper.text()).toContain("실제로 제출되지 않았습니다");
   });
+});
+
+
+describe("Task20 합성 시안 공통 입력", () => {
+  it("실제 전송 없이 유형 카드·점수 0/해제·첫 미응답 이동을 제공한다", async () => {
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    const wrapper = await open();
+    expect(wrapper.text()).toContain("새로고침하면 처음부터 다시 작성해야 합니다.");
+    expect(wrapper.findAll("button").some(item => item.text() === "이전")).toBe(false);
+    await chooseType(wrapper, "NAIL");
+    expect(wrapper.findAll('[data-question-id="C01"] .choice-cards > label')).toHaveLength(3);
+    expect(question(wrapper, "C04").findAll(".score-button")).toHaveLength(11);
+    await question(wrapper, "C04").get('input[value="0"]').setValue(true);
+    await goTo(wrapper, "답변 확인");
+    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("0");
+    await wrapper.get('[data-test="first-missing"]').trigger("click"); await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("상담 내용");
+    await question(wrapper, "C04").get('[data-test="clear-score"]').trigger("click");
+    await wrapper.findAll("button").find(item => item.text() === "답변 확인으로")!.trigger("click"); await flushPromises();
+    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("필수 · 미응답");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+it.each([["C04", "상담 내용"], ["P05", "불편 부위와 느낌"]])("시안 %s 점수 설명은 입력과 연결된 눈금 한 번만 표시한다", async (id, heading) => {
+  const wrapper = await open(); await chooseType(wrapper, "PAIN_INSOLE"); await goTo(wrapper, heading);
+  const card = question(wrapper, id);
+  expect(card.findAll("p")).toHaveLength(1);
+  expect(card.get("p").text()).toBe("0 불편 없음 · 10 가장 심함");
+  expect(card.get("fieldset").attributes("aria-describedby")).toBe(card.get("p").attributes("id"));
 });

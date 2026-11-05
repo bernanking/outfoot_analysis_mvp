@@ -4822,9 +4822,23 @@ jsdom은 실제 CSS 배치·히트 영역·키보드/화면 낭독기 통과 증
 
 다음 작업 요청문은 **Task20 환자 사전질문지 재배치**다. PublicQuestionnaire·QuestionnairePage 시안·관련 스타일/테스트에서 기존 공통 입력/확인 창을 재사용하고 문항 정의/공유 계약·제출 수명·사진 차단·토큰 보호를 유지하도록 인계한다. 승인된 아래 Task20 계획은 수정하거나 구현하지 않았다.
 
+#### Task 19 사후 전달된 Claude 검토 결과 — 2026-11-05
+
+사용자가 이번 Task20 보완 요청에서 **2026-11-05 Claude 판정 ‘검토 통과(P1/P2 없음)’**를 사후 전달했다. 이전 ‘별도 Claude 검토 결과는 전달받지 않았다’는 문장은 당시 인계 사실로 보존하며, 현재는 이 추가 기록을 함께 읽는다. Task19는 `cf7e57c`에 이미 커밋된 DONE 상태로 유지한다. 검토 결과 기록만 추가했고 Task19 제품/테스트 코드는 변경하지 않았다. 새 Claude 검토를 실행하거나 Task19 검증을 반복했다는 뜻이 아니다.
+
+| 항목 | Task22/23 후속(이번 코드 변경 없음) |
+| --- | --- |
+| 미확인 위험 · DataList 행 덮개 | `.row-link::after`의 `inset:0`이 `tbody tr { position:relative }`를 기준으로 삼는지 iPad Safari 등에서 Task23 검수한다. 기준이 달라 표 전체를 덮으면 서로 다른 행 클릭이 같은 링크로 갈 수 있으나 이번에 실기기 재현/확정하지 않았다. |
+| P3 · 상담 목록 재시도 | `ConsultationListPanel`의 ‘다시 시도’는 `submit()`으로 현재 미제출 검색어도 전송한다. 환자 목록은 `attemptedQuery`를 사용한다. 재시도 기준 통일 여부를 Task22/23에서 판단한다. |
+| P3 · 환자 회차 머리글 | ‘상태·담당’과 별도 ‘담당자’ 열의 중복 표현을 Task23에서 검수한다. |
+| P3 · 종결 행 행동 문구 | FINALIZED 상담 목록은 ‘다음: 최종결과’, 환자 회차는 ‘최종결과’다. 문구 일관성을 Task23에서 판단한다. |
+| P3 · FilterBar 재사용 | 이름·전화번호 검색 도움말과 `진행 상태` legend가 고정이다. Task22 관리자 화면 연결 시 용도에 맞게 지정할 수 있어야 한다. |
+
 ---
 
 ### Task 20: 환자 사전질문지 재배치
+
+**2026-11-05 완료: DONE — 환자 사전질문지 UI·로컬 회귀 검증 범위.** 사용자 커밋·다음 작업 요청에 따른 [완료·커밋 인계](#task-20-완료커밋-인계--2026-11-05)를 현재 기준으로 읽는다. 별도 Claude 재검토 결과는 전달받지 않았다. 아래 최초 계획·실행·검토 대기는 당시 이력으로 보존한다.
 
 **Files:**
 - Modify: `apps/web/src/components/questionnaire/PublicQuestionnaire.vue`, `apps/web/src/pages/QuestionnairePage.vue`(시안 경로도 같은 부품 사용), `apps/web/src/styles/global.css:379,385`
@@ -4834,7 +4848,7 @@ jsdom은 실제 CSS 배치·히트 영역·키보드/화면 낭독기 통과 증
 - Consumes: `UiChoiceGroup`(card/chip)·`UiScoreSelect`·`UiToeSelect`(Task 6), `UiConfirmDialog`(Task 4)
 - Produces: 없음(화면)
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 it("상담 유형은 설명이 있는 선택 카드 3개이고 제목이 카드 안에 있다", async () => {
@@ -4879,10 +4893,93 @@ it("만료 화면은 제목을 한 번만 보이고 할 일 문장을 준다", a
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/questionnaire` / Expected: FAIL
-- [ ] **Step 3: 구현** — `PublicQuestionnaire.vue:259` `aria-live` 제거(제출 결과 `UiNotice live`만 유지). `:323-330` 상담 유형을 `div.surface-card > UiChoiceGroup variant="card"`(옵션 설명: 발톱 “발톱 질문 3단계 + 사진(선택)”, 통증·인솔 “통증·인솔 질문 3단계”, 둘 다 “공통 질문은 한 번만”). `:334-360` 필드 렌더(그룹 부품의 `id`는 `answer-{field.id}` — 현행 라디오 이름과 같은 접두사, R5): `kind === "score"` → `UiScoreSelect`(minLabel “불편 없음”, maxLabel “가장 심함”, `clearable` — 현행 `select`의 ‘선택하세요’로 되돌릴 수 있는 가능성 유지, R6. 필수 여부·검증 불변), `optionsFrom` 없는 복수 발가락(`N01`, 옵션 값 `/^[LR][1-5]$/`) → `UiToeSelect`, 그 밖의 복수 → `UiChoiceGroup multiple`, 현행 `asRadio`(`optionsFrom` 없는 단일·선택지 6개 이하) → `UiChoiceGroup`(현행 라디오처럼 해제 행동 없음 — 기능을 넓히지 않음), `optionsFrom` 단일(`N01_REP`·`P02`)·그 밖의 단일 → 기존 `select`, 그 외 기존 입력에 `id`·`aria-describedby`·`aria-invalid` 연결. 답변 확인 `:313-317`: `dd` 미응답이 필수면 `<span class="review-missing">필수 · 미응답</span>`, 묶음 제목 옆 `UiStatusBadge label="필수 미응답 N" tone="warning"`, 위쪽 경고 안 `button[data-test="first-missing"]`(첫 미응답 묶음 `goToStep`). 제출 실패 안내를 위쪽(제목 다음)으로 이동. 닫힘 상태 `:273-276`의 `UiNotice` 제목을 행동 문장으로(“새 링크를 요청해 주세요” 등)로 바꿔 h1과 중복 제거. 첫 단계에 “새로고침하면 처음부터 다시 작성해야 합니다.” 추가. `step === 0`에서 ‘이전’ 버튼 숨김. 사진 삭제는 Task 4 대화상자 사용. `global.css:379` `.surface-card.choice-fieldset` 규칙 삭제(테두리는 바깥 카드), `:385` `.review-missing`에 `font-weight: 600` 추가(글자 표시와 함께).
-- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(제출 키·결과 불명·버전 불일치·사진 차단 기존 테스트 포함)
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/questionnaire` / Expected: FAIL
+- [x] **Step 3: 구현** — `PublicQuestionnaire.vue:259` `aria-live` 제거(제출 결과 `UiNotice live`만 유지). `:323-330` 상담 유형을 `div.surface-card > UiChoiceGroup variant="card"`(옵션 설명: 발톱 “발톱 질문 3단계 + 사진(선택)”, 통증·인솔 “통증·인솔 질문 3단계”, 둘 다 “공통 질문은 한 번만”). `:334-360` 필드 렌더(그룹 부품의 `id`는 `answer-{field.id}` — 현행 라디오 이름과 같은 접두사, R5): `kind === "score"` → `UiScoreSelect`(minLabel “불편 없음”, maxLabel “가장 심함”, `clearable` — 현행 `select`의 ‘선택하세요’로 되돌릴 수 있는 가능성 유지, R6. 필수 여부·검증 불변), `optionsFrom` 없는 복수 발가락(`N01`, 옵션 값 `/^[LR][1-5]$/`) → `UiToeSelect`, 그 밖의 복수 → `UiChoiceGroup multiple`, 현행 `asRadio`(`optionsFrom` 없는 단일·선택지 6개 이하) → `UiChoiceGroup`(현행 라디오처럼 해제 행동 없음 — 기능을 넓히지 않음), `optionsFrom` 단일(`N01_REP`·`P02`)·그 밖의 단일 → 기존 `select`, 그 외 기존 입력에 `id`·`aria-describedby`·`aria-invalid` 연결. 답변 확인 `:313-317`: `dd` 미응답이 필수면 `<span class="review-missing">필수 · 미응답</span>`, 묶음 제목 옆 `UiStatusBadge label="필수 미응답 N" tone="warning"`, 위쪽 경고 안 `button[data-test="first-missing"]`(첫 미응답 묶음 `goToStep`). 제출 실패 안내를 위쪽(제목 다음)으로 이동. 닫힘 상태 `:273-276`의 `UiNotice` 제목을 행동 문장으로(“새 링크를 요청해 주세요” 등)로 바꿔 h1과 중복 제거. 첫 단계에 “새로고침하면 처음부터 다시 작성해야 합니다.” 추가. `step === 0`에서 ‘이전’ 버튼 숨김. 사진 삭제는 Task 4 대화상자 사용. `global.css:379` `.surface-card.choice-fieldset` 규칙 삭제(테두리는 바깥 카드), `:385` `.review-missing`에 `font-weight: 600` 추가(글자 표시와 함께).
+- [x] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(제출 키·결과 불명·버전 불일치·사진 차단 기존 테스트 포함)
+- [x] **Step 5: 검토 준비**
+
+### Task 20 실행 기록 — 2026-11-05 Codex
+
+**상태: Task20 구현·로컬 검증 완료 / Claude 검토 대기. DONE 아님.** 기준 `cf7e57cca6486ef7e8e09187b2f577f9e6741ca7`의 깨끗한 기존 작업 트리에서 승인된 Task20만 직접 구현했다. AGENTS·README·결정/작업 문서·설계7절/계획을 대조했다. 사용자 지시에 따라 하위 에이전트·별도 worktree·커밋/푸시 없이 진행했고 Task21 이후·M07/M08는 시작하지 않았다.
+
+**구현과 계약 보존**
+
+- `PublicQuestionnaire.vue`: UiChoiceGroup의 설명 카드3개, 고정 N01의 UiToeSelect, 점수 C04/P05의 UiScoreSelect(0~10·선택 해제), 일반 복수/짧은 단일의 UiChoiceGroup을 연결했다. optionsFrom 단일과 기타 단일은 기존 select다. 질문/필드 정의·라벨·선택지 값·필수/조건부 검증은 변경하지 않는다. 그룹/입력 ID와 오류 연결, C01 오류 후 첫 입력 초점, 오류 수정 해제를 제공한다.
+- 필수 미응답은 글자와 묶음별 수로 알리고 첫 미응답 묶음의 단계 제목으로 이동한다. 수정/답변 확인 복귀를 유지한다. 제출 알림을 제목 다음으로 옮기고 본문 전체 aria-live를 제거했다. 첫 단계의 이전 버튼 숨김·새로고침 안내, 닫힘 제목 중복 제거·행동 안내를 적용했다. 완료 제목 초점과 제출 실패 UiNotice live는 유지한다.
+- `QuestionnairePage.vue`: 시안도 같은 부품을 사용한다. 답변·사진을 API로 보내지 않는 기존 합성 시안이며 실제 공개 링크 분기와 해시 변경 시 초기화는 그대로다. 점수0/해제·미응답/오류 표시·새로고침 안내·닫힘 제목을 맞췄다.
+- `global.css`: 두 화면의 바깥 카드/안쪽 fieldset 분리로 사용처가 없어진 `.surface-card.choice-fieldset` 규칙만 제거하고 `.review-missing` 글자 굵기를 추가했다. 기존 하단/반응형 스타일은 유지했다.
+- MediaPanel/UiConfirmDialog 제품 코드는 변경하지 않는다. 이미 적용된 확인 창을 사용하며 공개 사진 최대4장·등록 완료 첨부 선택·사진 조회/변경 실패/결과 불명 시 제출 차단·결과 불명 때 고정 mediaIds를 보존한다. 공개 화면에서 삭제 취소/초점 회귀를 추가 검사했다.
+
+**판단·제안 기본값(업무 확정 정책 아님)**
+
+1. 실제 답변은 정의의 코드/형식을, 시안 답변은 기존 표시 문구를 보존한다. 시안 N01은 정의의 코드↔문구 변환으로 공통 부품을 연결한다. 시안에서 실제 전송을 추가하지 않는다.
+2. 공유 effectiveOptions는 읽기 전용 배열이다. 공통 부품의 배열 타입에는 얕은 복사로 전달하며 정의/공통 부품 계약을 바꾸지 않는다. N01의 고정10개 코드 조건을 확인한 경우만 UiToeSelect를 사용한다.
+3. 실제 화면의 P02 상위 선택을 해제하면 기존 메모리 값은 남고 공유 검증이 잘못된 선택으로 알린다. 시안은 기존처럼 P02를 비운다. 신규 회귀 검사의 ‘실제도 자동 미응답’ 기대가 틀려 기준 HEAD의 setValue 및 변경 없는 answerText/검증을 대조한 뒤 기존 오류 표시를 검사했다. 자동 삭제/검증 정책 변경은 하지 않는다.
+4. 명시된 무에이전트/현재 트리/무커밋 인계가 스킬의 에이전트·worktree·커밋 도구보다 우선한다. 직접 코드/계약/범위를 대조했으며 별도 Claude 검토가 있었다고 기록하지 않는다. 통과한 전체 검사는 원장 기록을 위해 반복하지 않는다.
+
+**RED → GREEN·실행 증거**
+
+- 구현 전 `npm run test --workspace @outfoot/web -- src/components/questionnaire src/pages/QuestionnairePage.test.ts`: **18실패/54통과**. 카드/점수·발가락·미응답/오류 연결·안내/제목 중복 누락을 확인했다. `/private/tmp/outfoot-task20-red.log`.
+- 첫 구현 후3파일72건 통과. 이후 사진 확인 창과 복수/동적 선택·두 점수 독립 회귀를 추가했다. 실제 P02의 자동 미응답 기대1실패/104통과는 위 기존 동작 차이로 정정했다. 초기 readonly 선택지 타입1오류와 Vue 템플릿 union 타입 단언의 괄호/속성 순서 린트 문제도 보완했다.
+- 최종 관련 검사 `npm run test --workspace @outfoot/web -- src/components/questionnaire src/pages/QuestionnairePage.test.ts src/components/ui`: **8파일105건 통과**. `/private/tmp/outfoot-task20-related.log`. 기존 제출 키·결과 불명 고정 답변·버전/닫힘·토큰 보호·사진 차단과 공통 모달 초점·Tab/Escape/복귀를 포함한다.
+- 최초 `npm test`는 API30/50·server-adapters15/32의 임시 HTTP `listen EPERM`으로 exit1. scripts는 앞 명령 실패로 미실행이다. 제품 RED가 아닌 환경 차단으로 구분한다. `/private/tmp/outfoot-task20-root-sandbox.log`.
+- 권한 절차 후 `npm test` **exit0, 전체2,052건**: API50·웹1,208(70파일)·Worker5·api-core368·contracts128·questionnaire-definitions34·server-adapters32·auth-poc5·storage-local3·scripts155·PostgreSQL 도구49·container 도구15. `/private/tmp/outfoot-task20-root-approved.log`. Task18·19 회귀도 포함하며 관련105건/초기/이전 실행과 합산하지 않는다.
+- 전체 `npm run typecheck`, `npm run lint -- --max-warnings=0`, `npm run build`, `npm run web:build-node` 모두 exit0. `/private/tmp/outfoot-task20-{types,lint,build,build-node}.log`. 기존/Node 번들 비밀값 검사는 각각3/4파일 통과, 기존 청크500kB 경고는 유지한다. `git diff --check` 통과.
+- 최종 범위 대조: 공개734파일 중 Task20의 화면/테스트/스타일6개와 문서5개만 변경했다. 신규/삭제/범위 밖 변경0, 검증 이후 소스/테스트 변경0이다. README·화면/검수/작업 문서의 이전 본문과 계획의 Task20 이전/Task21 이후를 보존했다. HEAD `cf7e57c`·스테이징 없음. `/private/tmp/outfoot-task20-final-scope.json`.
+
+**미검증과 후속 경계**
+
+실제360px 배치·좌우 발가락 구분·11개 점수 버튼/긴 문구·화면 키보드와 하단 행동·스크롤/초점·화면 낭독기·사진 선택/삭제는 Task23에서 검수한다. jsdom을 실제 브라우저/실기기·접근성 증거로 보지 않는다. 실제 DB/Auth/S3 업무·Docker·기존 서버·복원 대상/자료·private 설정·볼륨·원격·Deno는 변경/실행하지 않았다. 테스트 소유 임시 HTTP만 승인 후 실행했다.
+
+API/공유 계약/SQL/권한/질문 정의·임상/동의 정책·패키지/lockfile 변경은 없다. 기존 원답/제출1회·토큰 보호와 Task18·19, Task15 P3-3 모달 Tab 후보 후속, Task16 증거 제한·Task23·M07/M08 게이트를 유지한다. 다음은 **현재 Task20 미커밋 변경의 Claude 검토**이며 사용자 완료·커밋 결정과 별도 Task21 요청 전 후속을 시작하지 않는다.
+
+#### Task 20 Claude 검토 보완 — 2026-11-05 Codex
+
+**상태: Task20 보완 완료·Claude 재검토 대기. DONE 아님.** 사용자 전달 판정은 ‘보완 필요’(필수 P2-1, 선택 P3)였고, 전달된 Claude 검사는 diff/관련105건/웹 타입/변경 파일 lint 통과다. 이는 이전 외부 검토 근거이며 아래 이번 실행과 구분한다. 착수 시 `main`·HEAD `cf7e57cca6486ef7e8e09187b2f577f9e6741ca7`·기존 미커밋11파일을 확인했다. 공개734파일 지문과 기존 변경 사본을 `/private/tmp/outfoot-task20-review-fixes/`에 보존하고 그 위에서 직접 보완했다.
+
+**항목별 처리**
+
+| 항목 | 보완과 판단 |
+| --- | --- |
+| P2-1 · 제출 응답 | 서버 catch의 상태/오류 분기 적용 후 기존 `focusStep()`을 호출한다. 같은 화면이면 ‘답변 확인’ 제목으로 초점·상단 스크롤을 요청해 바로 다음 제출 안내를 보여 준다. 상태가 바뀌면 해당 h1에 공통 ref/tabindex=-1을 두어 이미 제출·만료·폐기·닫힘·버전 불일치·대상 없음 제목으로 이동한다. |
+| P2-1 · 다시 불러오기 | `load(focusResult=false)`의 기본 첫 진입은 초점을 옮기지 않는다. ‘다시 시도’만 `load(true)`를 호출하고 성공·닫힘·버전 불일치·404·다시 실패 결과 적용 뒤 제목으로 이동한다. loading 상태에는 이동하지 않으며 nextTick 뒤 disposed 확인으로 이탈 후 스크롤도 막는다. |
+| 기존 보호 | 제출 키 생성·payload/mediaIds 고정·결과 불명/제출 중 잠금·오류 우선순위를 바꾸지 않았다. 결과 불명 재확인의 NOT_FOUND 등은 기존처럼 고정 답변 화면에 남는다. 완료 제목 초점, 제출 UiNotice live, MediaPanel 자체 live를 유지한다. |
+| P3-1 · 첫 버튼 정렬 | 공용 `.questionnaire-actions > :first-child:not(:only-child)`로 단독 다음 버튼의 자동 오른쪽 여백을 없앴다. 사용처는 실제 공개 질문지와 합성 시안 두 곳뿐이다. 768px 미만 grid/단독 전체 폭 규칙을 보존했다. CSS·사용처 대조이며 실제 위치 검수는 Task23이다. |
+| P3-2 · 점수 설명 | 실제/시안 C04·P05에서 공통 점수 부품의 연결된 눈금 설명을 남기고 추가 문항 도움말만 숨긴다. 정의 파일·문구·공통 부품 계약은 변경하지 않는다. |
+| P3-5 · 선택 정리 미수행 | `questionnairePreview.ts`의 `toggleExclusiveChoice`가 현재 테스트에서만 사용됨을 확인했다. 사용자 선택 항목이며 이번 화면 보완에 필요하지 않아 함수/테스트 정리는 하지 않았다. |
+
+**RED → GREEN·이번 직접 검증**
+
+- 제품 수정 전 새 회귀를 실행해 **20실패/106통과**: 제출 같은 화면4·상태 전환6·재시도 결과6의 초점 누락16건, 실제/시안 C04/P05 설명 중복4건. 새 이탈 후 늦은 재시도 응답1건은 기존에도 통과한 보호 검사이며 실패 재현으로 세지 않는다. 기존 완료 초점 단언도 보강했다. `red.log`.
+- 최소 보완 뒤 `npm run test --workspace @outfoot/web -- src/components/questionnaire src/pages/QuestionnairePage.test.ts src/components/ui`: **8파일126건 통과**, exit0. `related.log`. 버튼을 먼저 실제 focus한 뒤 제목 이동을 검사해 단계 이동 때 남아 있던 초점으로 통과하지 않도록 했다. 안내의 제목 다음 위치·status/alert 역할·상단 scrollTo 호출·고정 키/답변/잠금·완료 복귀와 기존 사진 보호 회귀를 포함한다.
+- 최초 `npm test`는 API30/50·server-adapters15/32에서 임시 HTTP `listen EPERM`으로 exit1. 앞 workspace 명령 실패 때문에 scripts는 미실행이다. 환경 차단으로 구분한다. `root-sandbox.log`.
+- 권한 절차 후 `npm test` exit0, **전체2,073건**: API50·웹1,229(70파일)·Worker5·api-core368·contracts128·questionnaire-definitions34·server-adapters32·auth-poc5·storage-local3·scripts155·PostgreSQL 도구49·container 도구15. `root-approved.log`. 이전2,052/105건·Claude 검사·이번 부분126건·실패 실행은 합산하지 않는다.
+- 전체 `npm run typecheck`, `npm run lint -- --max-warnings=0`, `npm run build`, `npm run web:build-node` 모두 exit0. `types.log`·`lint.log`·`build.log`·`build-node.log`. 기존/Node 웹 번들 비밀값 검사3/4파일 통과, 기존 청크500kB 경고 유지. `git diff --check` 통과.
+- 보완분은 기존 소스/테스트/스타일5파일과 문서5파일이다. 기존 `PublicQuestionnaire.media.test.ts`를 추가 수정하지 않았으며 이전 미커밋11파일 안에서만 작업했다. 신규/삭제/범위 밖 공개 파일 변경0, HEAD/스테이징 보존. 보완 전 사본과 제품 diff를 직접 재검토했고 별도 Claude 재검토를 수행한 것으로 기록하지 않는다.
+
+**기록만 한 후속**
+
+| 항목 | 기록만 한 후속과 담당 |
+| --- | --- |
+| P3-3 · N01 도움말/연결 | 도움말은 L/R·번호를 설명하지만 새 부품은 왼발/오른발·엄지~새끼로 표시하고 대표 발톱 select는 `L1 · 왼쪽 엄지`다. 문항 도움말이 선택지·오류 뒤에 있고 공통 묶음에 연결되지 않는 점도 포함한다. O03 문구 확인 전 화면용 문구/연결 방식을 Task22/23에서 판단한다. 이번 문구·공통 부품 변경 없음. |
+| P3-4 · 선택 표시 | 공통 부품은 필수만 표시하여 C09·C12·N11·N12·P11 등 선택 문항이 글 입력/select와 다르게 보인다. 공통 부품 계약 변경 여부는 Task22/23에서 판단한다. |
+| 미확인 위험 · C01 | 미선택 오류 뒤 첫 라디오 초점은 유지되지만 오류는 묶음의 aria-describedby에 연결된다. 실제 화면 낭독기가 이를 읽는지는 Task23 기기별 검수 대상이며 실패/통과를 단정하지 않는다. |
+| 기존 문제 · P12 | 실제 공개 질문지의 P12 칸은 모두 supplementary여서 `!field.supplementary && question.help` 조건상 질문 제목/도움말이 표시되지 않는다. 시안은 표시한다. 알고 있는 환자 입력값을 실제 측정값으로 보지 않는 안내와 관련되며 Task20 이전 문제로 Task23/O03에 남긴다. |
+| 기존 문서 불일치 · T18A | `docs/15_TASKS.md` T18A 행의 ‘M06 잔여’는 최신 M06 로컬 DONE과 다르다. 사용자 지정 범위에 따라 해당 행은 이번에 수정하지 않는다. |
+
+Task19 사후 전달 판정과 후속은 바로 앞 Task19 절 및 `docs/15_TASKS.md`에 별도로 기록했다. 기존 Task15 P3-3·Task16 SQL 증거 제한을 유지한다.
+
+**한계·다음 작업:** jsdom의 activeElement/scrollTo 단언은 실제 화면에서 제목·안내가 보이는 위치, 화면 키보드, 읽기 순서/화면 낭독기 발화, Safari 행 덮개, 실기기 촬영의 증거가 아니다. Task23에서 검수한다. 실제 DB/Auth/S3·Docker·기존 서버·복원 대상/자료/private 설정/볼륨·원격·Deno는 실행/변경하지 않았다. 테스트 소유 임시 HTTP만 권한 절차 후 실행했다. 질문 정의/API/공유 계약/SQL/권한/임상/동의·공통 부품·패키지/lockfile 변경 없음. 사용자 지정 무에이전트/현재 트리/무커밋 경계를 스킬의 별도 설계·worktree·위임·커밋 절차보다 우선했다. 다음은 **Claude 재검토 → 필요 보완 → 사용자 완료·커밋 결정**이며 Task21 이후·M07/M08는 시작하지 않는다.
+
+#### Task 20 완료·커밋 인계 — 2026-11-05
+
+사용자가 보완 결과를 받은 뒤 **커밋과 다음 작업 요청 프롬프트 작성**을 지시했다. 기존 Task20 구현·P2-1/P3-1/P3-2 보완·테스트·문서11파일을 한 로컬 커밋으로 보존하고 **Task20 DONE — 환자 사전질문지 UI·로컬 회귀 검증 범위**로 기록한다. 이는 Codex의 보완·직접 재검토·검증과 사용자 커밋 지시를 반영하며, 별도 Claude 재검토 통과를 뜻하지 않는다. 이전 검토 대기·무커밋 표기는 당시 사실로 유지한다.
+
+커밋 준비에서 `/private/tmp/outfoot-task20-review-fixes/verified.json`의 공개734파일 지문과 현재 트리를 대조해 검증 이후 추가 변경0을 확인했다. 소스·테스트는 그대로 두고 이번 완료/인계 문서만 갱신했다. 앞선 관련126건·전체2,073건(웹70파일1,229건 포함)·전체 타입·린트 경고0·양쪽 웹 빌드/번들 통과 기록을 유지하며 동일 검사를 반복하지 않는다. 이번 직접 검사는 지문·공백·스테이징/커밋 범위 대조다. 기존 청크500kB 경고와 임시 HTTP EPERM의 권한 재실행 이력도 보존한다.
+
+Task20 P3-3/4·C01 발화·기존 P12 누락·선택 P3-5, Task19 사후 전달 검토와 Task22/23 후속, T18A 문서 불일치 원문, Task15 P3-3·Task16 증거 제한·Task23 실기기/접근성 검수·M07/M08 게이트를 유지한다. 커밋 준비에서 실제 DB/Auth/S3·Docker·기존 서버·복원 자료/private 설정/볼륨·원격은 실행/변경하지 않았다. 푸시·별도 worktree·하위 에이전트도 만들지 않는다.
+
+다음 요청은 **Task21 관리 확인 필요 요약 API `GET /admin/attention`**이다. 기존 관리자 계정 목록·상담 검색 서비스와 현재 기관/권한을 재사용하고 조회만 제공한다. Task21 설계/계약 예시는 착수 시 실제 타입·반환값·페이지 의미와 대조하도록 인계한다. Task22 관리자 화면/홈 카드 연결과 Task19/20 후속은 이번 커밋 및 Task21의 구현 범위가 아니다. 이번에는 Task21을 구현하지 않고 요청 프롬프트만 작성한다.
 
 ---
 

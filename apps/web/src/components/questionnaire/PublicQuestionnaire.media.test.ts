@@ -7,6 +7,7 @@ import { createAppRouter } from "../../router";
 import { installFakePublicQuestionnaireApi, syntheticQuestionnaireToken } from "../../test/publicQuestionnaireApi";
 import { syntheticMediaAsset, syntheticMediaList, syntheticUploadBody } from "../media/mediaTest";
 import * as media from "../../services/media";
+import { appRoot, bodyFind, bodyGet } from "../../test/dom";
 import { ApiError } from "../../services/http";
 import type { MediaListResponse } from "@outfoot/contracts";
 
@@ -19,7 +20,7 @@ const button = (wrapper: VueWrapper, label: string) => wrapper.findAll("button")
 async function click(wrapper: VueWrapper, label: string) { await button(wrapper, label).trigger("click"); await flushPromises(); }
 async function open() {
   const pinia = createPinia(); setActivePinia(pinia); const router = createAppRouter(createMemoryHistory()); await router.push(`/q#${syntheticQuestionnaireToken}`); await router.isReady();
-  const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [pinia, router] } }); mounted.push(wrapper); await flushPromises(); return wrapper;
+  const wrapper = mount(QuestionnairePage, { attachTo: appRoot(), global: { plugins: [pinia, router] } }); mounted.push(wrapper); await flushPromises(); return wrapper;
 }
 async function fillStep(wrapper: VueWrapper) {
   for (let pass = 0; pass < 3; pass++) {
@@ -30,7 +31,7 @@ async function fillStep(wrapper: VueWrapper) {
   }
 }
 async function fillToReview(wrapper: VueWrapper, initial = true) {
-  if (initial) { await click(wrapper, "다음"); await wrapper.get('input[name="consultation-type"][value="NAIL"]').setValue(true); }
+  if (initial) { await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true); }
   for (let step = 0; step < 20 && button(wrapper, "다음"); step++) { await fillStep(wrapper); await click(wrapper, "다음"); }
 }
 const submits = (api: ReturnType<typeof installFakePublicQuestionnaireApi>) => api.state.requests.filter(request => request.path === "/public/questionnaire/submit");
@@ -103,7 +104,7 @@ describe("T09 공개 질문지 사진 첨부 · 가짜 API", () => {
   });
   it("submits without a photo list when the photo step was never opened", async () => {
     const api = installFakePublicQuestionnaireApi(); const wrapper = await open();
-    await click(wrapper, "다음"); await wrapper.get('input[name="consultation-type"][value="PAIN_INSOLE"]').setValue(true);
+    await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true);
     await fillToReview(wrapper, false);
     expect(list).not.toHaveBeenCalled(); expect(button(wrapper, "제출하기").attributes("disabled")).toBeUndefined();
     await click(wrapper, "제출하기"); expect(submits(api)[0]!.body!.mediaIds).toEqual([]);
@@ -116,10 +117,33 @@ describe("T09 공개 질문지 사진 첨부 · 가짜 API", () => {
   it("preserves uploaded photos but excludes them from the submission when the nail branch is removed", async () => {
     const api = installFakePublicQuestionnaireApi(); const wrapper = await open(); await fillToReview(wrapper);
     await wrapper.findAll(".review-section button")[0]!.trigger("click"); await flushPromises();
-    await wrapper.get('input[name="consultation-type"][value="PAIN_INSOLE"]').setValue(true); await flushPromises();
+    await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true); await flushPromises();
     expect(wrapper.text()).toContain("사진은 자동 삭제되지 않습니다"); expect(wrapper.find(".media-panel").isVisible()).toBe(true);
     await fillToReview(wrapper, false); await click(wrapper, "제출하기");
     expect(submits(api)[0]!.body!.mediaIds).toEqual([]); expect(media.removeMedia).not.toHaveBeenCalled();
     expect((submits(api)[0]!.body!.answers as Record<string, unknown>).C01).toEqual(["PAIN_INSOLE"]);
   });
+});
+
+
+it("공개 사진 삭제는 공통 확인 창에서 취소 초점·Tab·Escape·호출자 복귀를 유지한다", async () => {
+  installFakePublicQuestionnaireApi(); const wrapper = await open();
+  await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
+  for (let i = 0; i < 20 && wrapper.get("h1").text() !== "사진"; i++) await click(wrapper, "다음");
+  expect(wrapper.get("h1").text()).toBe("사진");
+  expect(wrapper.text()).toContain("최대 4장");
+  expect(wrapper.text()).toContain("질문지 제출에 첨부");
+  const opener = wrapper.get<HTMLButtonElement>('[data-test="remove"]'); opener.element.focus();
+  await opener.trigger("click"); await flushPromises();
+  const dialog = bodyGet('[role="alertdialog"]');
+  expect(dialog.text()).toContain("이 사진은 질문지에 첨부되지 않습니다.");
+  expect(document.activeElement?.textContent).toBe("취소");
+  expect(appRoot().hasAttribute("inert")).toBe(true);
+  await dialog.trigger("keydown", { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(dialog.get('[data-test="confirm"]').element);
+  await dialog.trigger("keydown", { key: "Escape" }); await flushPromises();
+  expect(bodyFind('[role="alertdialog"]')).toBeNull();
+  expect(appRoot().hasAttribute("inert")).toBe(false);
+  expect(document.activeElement).toBe(opener.element);
+  expect(media.removeMedia).not.toHaveBeenCalled();
 });
