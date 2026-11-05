@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import type { PatientSearchResponse, PatientSummary } from "@outfoot/contracts";
+import DataList from "../lists/DataList.vue";
+import FilterBar from "../lists/FilterBar.vue";
 import UiBreadcrumb from "../ui/UiBreadcrumb.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import { ageText, formatDate, phoneText, sexLabel } from "./patientFormat";
@@ -40,6 +42,7 @@ const sessionEnded = (error: unknown) => error instanceof ApiError && (error.cod
 
 async function run(query: string): Promise<void> {
   const current = ++sequence;
+  loadingMore.value = false;
   attemptedQuery.value = query;
   state.value = "loading";
   queryError.value = "";
@@ -81,7 +84,7 @@ async function loadMore(): Promise<void> {
     if (disposed || current !== sequence || sessionEnded(error)) return;
     moreError.value = describe(error);
   } finally {
-    if (!disposed) loadingMore.value = false;
+    if (!disposed && current === sequence) loadingMore.value = false;
   }
 }
 
@@ -101,6 +104,12 @@ const lastConsultation = (item: PatientSummary) => item.lastConsultationAt ? for
 /** 회차 수와 최근 담당자(서버가 준 값만, 없으면 표시하지 않음). 데스크톱 행과 모바일 카드가 같은 문구를 씁니다. */
 const consultationText = (item: PatientSummary) => `${item.consultationCount}회${item.lastPractitionerName ? ` · 최근 담당 ${item.lastPractitionerName}` : ""}`;
 
+const columns = [
+  { key: "patient", label: "환자" }, { key: "profile", label: "성별·나이" },
+  { key: "recent", label: "최근 상담" }, { key: "date", label: "등록일", class: "compact num" },
+];
+const rowTo = (item: PatientSummary) => `/patients/${item.id}`;
+const nextAction = (item: PatientSummary) => ({ label: "회차 확인", to: rowTo(item) });
 onMounted(() => { void run(store.query); });
 </script>
 
@@ -108,19 +117,11 @@ onMounted(() => { void run(store.query); });
   <div class="page-stack">
     <div class="page-heading">
       <div><UiBreadcrumb :items="[{ label: '환자 관리' }, { label: '환자 목록' }]" /><h1>환자 관리</h1><p class="muted">이름이나 전화번호로 환자를 찾고 기본정보와 상담 회차를 확인합니다.</p></div>
-      <RouterLink class="primary-link" to="/patients/new">신규 환자 등록</RouterLink>
+      <RouterLink class="secondary-link" to="/patients/new">신규 환자 등록</RouterLink>
     </div>
-    <UiNotice title="환자 관리는 실제 서버에 연결되어 있습니다">같은 기관의 환자만 보이며 목록의 전화번호는 가운데를 가립니다. 실제 환자정보 수집 전에는 합성 정보만 입력·검색해 주세요(동의·보관 정책 확정 전).</UiNotice>
     <section class="surface-card list-card" aria-labelledby="patient-list-title">
       <div class="surface-heading"><h2 id="patient-list-title">환자 목록</h2></div>
-      <form class="filter-bar filter-bar--short" role="search" @submit.prevent="submit">
-        <label for="patient-search">이름 또는 전화번호
-          <input id="patient-search" v-model="input" type="search" maxlength="60" autocomplete="off" placeholder="예: 합성 환자 가 또는 010-0000-0000" :aria-invalid="Boolean(queryError)" :aria-describedby="queryError ? 'patient-search-error' : 'patient-search-help'">
-          <span v-if="queryError" id="patient-search-error" class="field-error">{{ queryError }}</span>
-          <span v-else id="patient-search-help" class="field-help">이름은 일부만, 전화번호는 전체 번호로 찾습니다(뒤 네 자리 검색 없음).</span>
-        </label>
-        <div class="action-row"><button class="secondary-button" type="submit" :disabled="state === 'loading'">검색</button></div>
-      </form>
+      <FilterBar id="patient-search" v-model:query="input" :error="queryError" :busy="state === 'loading'" @submit="submit" />
       <div class="result-summary" aria-live="polite">
         <p><strong>{{ state === 'ready' ? summary : state === 'loading' ? '불러오는 중' : '조회 실패' }}</strong></p>
         <button v-if="appliedQuery !== '' || input !== ''" class="text-button" type="button" @click="clear">검색어 지우기</button>
@@ -133,25 +134,17 @@ onMounted(() => { void run(store.query); });
       <div v-else-if="patients.length === 0 && appliedQuery === ''" class="empty-panel"><strong>등록된 환자가 없습니다</strong><p>첫 환자를 등록하면 이곳에 표시됩니다.</p><RouterLink class="secondary-link" to="/patients/new">신규 환자 등록</RouterLink></div>
       <div v-else-if="patients.length === 0" class="empty-panel"><strong>조건에 맞는 환자가 없습니다</strong><p>이름 일부나 전화번호 전체를 다시 확인해 주세요.</p><button class="secondary-button" type="button" @click="clear">검색어 지우기</button></div>
       <template v-else>
-        <div class="table-scroll desktop-only">
-          <table class="data-table">
-            <thead><tr><th>환자</th><th>성별·나이</th><th>최근 상담</th><th>등록일</th></tr></thead>
-            <tbody>
-              <tr v-for="item in patients" :key="item.id">
-                <td class="primary-cell"><RouterLink class="text-link" :to="`/patients/${item.id}`">{{ item.name }}</RouterLink><small>{{ phoneText(item.phone) }}</small></td>
-                <td>{{ sexLabel(item.sex) }} · {{ ageText(item) }}</td>
-                <td class="nowrap num">{{ lastConsultation(item) }}<small>{{ consultationText(item) }}</small></td>
-                <td class="nowrap num">{{ formatDate(item.createdAt) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <ul class="record-cards mobile-only" aria-label="환자 목록">
-          <li v-for="item in patients" :key="item.id" class="record-card">
-            <div class="record-card-head"><RouterLink class="text-link" :to="`/patients/${item.id}`">{{ item.name }}</RouterLink><span class="muted">{{ phoneText(item.phone) }}</span></div>
-            <p class="muted record-card-detail">{{ sexLabel(item.sex) }} · {{ ageText(item) }} · 최근 상담 {{ lastConsultation(item) }} · {{ consultationText(item) }}</p>
-          </li>
-        </ul>
+        <DataList :rows="patients" :columns="columns" :row-to="rowTo" :next-action="nextAction" label="환자 목록">
+          <template #cell-patient="{ row }"><strong>{{ row.name }}</strong><small>{{ phoneText(row.phone) }}</small><span class="list-tablet-detail num">등록 {{ formatDate(row.createdAt) }}</span></template>
+          <template #cell-profile="{ row }">{{ sexLabel(row.sex) }} · {{ ageText(row) }}</template>
+          <template #cell-recent="{ row }"><span class="num">{{ lastConsultation(row) }}</span><small>{{ consultationText(row) }}</small></template>
+          <template #cell-date="{ row }">{{ formatDate(row.createdAt) }}</template>
+          <template #card="{ row }">
+            <div class="record-card-head"><strong>{{ row.name }}</strong><span class="muted">{{ phoneText(row.phone) }}</span></div>
+            <p class="muted">{{ sexLabel(row.sex) }} · {{ ageText(row) }} · 등록 <span class="num">{{ formatDate(row.createdAt) }}</span></p>
+            <p>최근 상담 {{ lastConsultation(row) }} · {{ consultationText(row) }}</p>
+          </template>
+        </DataList>
         <div v-if="nextCursor || moreError" class="action-row">
           <button v-if="nextCursor" class="secondary-button" type="button" :disabled="loadingMore" @click="loadMore">{{ loadingMore ? '불러오는 중…' : '더 보기' }}</button>
           <span v-if="moreError" class="field-error" role="alert">{{ moreError }}</span>
@@ -160,9 +153,3 @@ onMounted(() => { void run(store.query); });
     </section>
   </div>
 </template>
-
-<style scoped>
-/* 좁은 화면에서 공백 없는 긴 이름·담당자명이 카드 밖으로 넘치지 않게 줄바꿈합니다(2026-10-05 실제 Chrome 375px에서 넘침 확인 후 보완). */
-.record-card-head { min-width: 0; }
-.record-card-head .text-link, .record-card-detail { overflow-wrap: anywhere; }
-</style>

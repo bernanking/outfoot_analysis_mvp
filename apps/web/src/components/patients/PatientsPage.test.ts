@@ -60,9 +60,10 @@ async function submitForm(wrapper: Wrapper) {
 }
 
 describe("환자 목록: 실제 API 연결", () => {
-  it("lists the organization's patients from the server with masked phones only and labels the screen as connected", async () => {
+  it("lists the organization's patients with masked phones and a secondary registration entry", async () => {
     const { wrapper, api } = await openApp("/patients");
-    expect(wrapper.text()).toContain("환자 관리는 실제 서버에 연결되어 있습니다");
+    expect(wrapper.text()).not.toContain("환자 관리는 실제 서버에 연결되어 있습니다");
+    expect(wrapper.get('.page-heading a[href="/patients/new"]').classes()).toContain("secondary-link");
     expect(wrapper.find(".preview-badge").exists()).toBe(false);   // Task 5: 실제 연결 화면에는 개발용 배지 없음
     expect(api.patientRequests()).toEqual([expect.objectContaining({ method: "POST", path: "/patients/search", body: { query: "" }, authorization: expect.stringMatching(/^Bearer /) })]);
     expect(rows(wrapper)).toHaveLength(3);
@@ -141,6 +142,46 @@ describe("환자 목록: 실제 API 연결", () => {
     api.release();
     await flushPromises();
     expect(rows(wrapper).map((row) => row.text())).toEqual([expect.stringContaining("합성 페이지 2")]);
+  });
+
+  it("새 검색의 더 보기는 이전 페이지 대기와 독립적이고 늦은 페이지가 새 로딩을 풀지 않는다", async () => {
+    const { wrapper, api } = await openApp("/patients", { pageSize: 1 });
+    api.holdNext("POST", "/patients/search");
+    await button(wrapper, "더 보기").trigger("click"); await flushPromises();
+    await search(wrapper, "합성");
+    expect(button(wrapper, "더 보기").attributes("disabled")).toBeUndefined();
+    api.holdNext("POST", "/patients");
+    await button(wrapper, "더 보기").trigger("click"); await flushPromises();
+    api.release("POST", "/patients/search"); await flushPromises();
+    expect(rows(wrapper)).toHaveLength(1);
+    expect(button(wrapper, "불러오는 중…").attributes("disabled")).toBeDefined();
+    api.release("POST", "/patients"); await flushPromises();
+    expect(rows(wrapper)).toHaveLength(2);
+    expect(api.patientRequests().at(-1)?.body).toEqual({ query: "합성", cursor: "idx:1" });
+  });
+
+  it("페이지 오류는 현재 목록을 보존하고 같은 커서로 재시도한다", async () => {
+    const { wrapper, api } = await openApp("/patients", { pageSize: 1 });
+    const first = rows(wrapper)[0].text();
+    api.failNext("POST", "/patients/search", { status: 0, network: true });
+    await button(wrapper, "더 보기").trigger("click"); await flushPromises();
+    const attempted = api.patientRequests().at(-1)?.body;
+    expect(rows(wrapper).map(row => row.text())).toEqual([first]);
+    expect(wrapper.get('[role="alert"]').text()).toContain("서버 응답");
+    await button(wrapper, "더 보기").trigger("click"); await flushPromises();
+    expect(api.patientRequests().at(-1)?.body).toEqual(attempted);
+    expect(rows(wrapper)).toHaveLength(2);
+  });
+
+  it("세션 종료 뒤 늦은 검색 성공으로 메모리 검색어를 되살리지 않는다", async () => {
+    const { wrapper, api, router, pinia } = await openApp("/patients");
+    api.holdNext("POST", "/patients/search");
+    await search(wrapper, "환자 가");
+    await router.push("/logout"); await flushPromises();
+    api.release(); await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/login");
+    expect(usePatientListStore(pinia).query).toBe("");
+    expect(wrapper.find(".data-list").exists()).toBe(false);
   });
 
   it("forgets the remembered search when the session ends", async () => {
@@ -254,6 +295,23 @@ describe("환자 상세·수정·회차", () => {
   const a1 = "/patients/00000000-0000-4000-8000-0000000000a1";
   const a4 = "/patients/00000000-0000-4000-8000-0000000000a4";
 
+  it.each([
+    ["INTAKE", "intake", "다음: 접수"], ["QUESTIONNAIRE", "intake", "다음: 접수"],
+    ["IN_VISIT", "visit", "다음: 방문상담"], ["ANALYSIS_REVIEW", "analysis", "다음: 분석"], ["FINALIZED", "result", "최종결과"],
+  ] as const)("회차 %s는 %s 단계로 열고 FINALIZED만 최종결과를 표시한다", async (status, target, action) => {
+    const { wrapper } = await openApp(a1, {}, fake => { fake.state.patients[0].consultations[0].status = status; });
+    const history = wrapper.get("#consultation-history");
+    for (const selector of ["tbody tr", "li.record-card"]) {
+      const row = history.get(selector);
+      expect(row.get("a.row-link").attributes("href")).toBe(`/consultations/00000000-0000-4000-8000-000000000101/${target}`);
+      expect(row.get("a.next-action").text()).toBe(action);
+      expect(row.get("a.next-action").attributes("href")).toBe(`/consultations/00000000-0000-4000-8000-000000000101/${target}`);
+      expect(row.text().includes("최종결과")).toBe(status === "FINALIZED");
+      expect(row.text()).toContain("판정 불가");
+      expect(row.text()).not.toMatch(/원답 없음|지원하지 않는 질문지/);
+    }
+  });
+
   it("shows masked phone with an explicit reveal, server history with kept-apart types, and marks unconnected parts", async () => {
     const { wrapper } = await openApp(a4);
     expect(wrapper.get("h1").text()).toBe("합성 환자 라");
@@ -264,18 +322,18 @@ describe("환자 상세·수정·회차", () => {
     await button(wrapper, "번호 가리기").trigger("click");
     expect(wrapper.text()).not.toContain("02-1234-5678");
     const history = rows(wrapper);
-    expect(history.map((row) => row.text().split(" · ")[0])).toEqual(["3회", "2회", "1회"]);
+    expect(history.map((row) => row.get("a.row-link strong").text())).toEqual(["3회", "2회", "1회"]);
     expect(history[0].text()).toContain("시술자 확인: 발톱 + 통증·인솔");
     expect(history[0].text()).toContain("내 담당 · 수정 가능");
     expect(history[1].text()).toContain("의료기관 우선");
     expect(history[1].text()).not.toContain("내 담당");
-    // T08: 서버의 수정 가능 여부를 표시하고 회차마다 실제 상담 작업과 접수 상세로 연결
     expect(history[1].text()).toContain("조회 전용");
-    expect(history.map((row) => row.get('a[href$="/intake"]').attributes("href"))).toEqual([
-      "/consultations/00000000-0000-4000-8000-000000000104/intake", "/consultations/00000000-0000-4000-8000-000000000304/intake", "/consultations/00000000-0000-4000-8000-000000000404/intake",
+    expect(history.map(row => row.get("a.row-link").attributes("href"))).toEqual([
+      "/consultations/00000000-0000-4000-8000-000000000104/analysis", "/consultations/00000000-0000-4000-8000-000000000304/result", "/consultations/00000000-0000-4000-8000-000000000404/result",
     ]);
-    expect(wrapper.text()).toContain("회차에서 사전답변·방문상담을 열고");
-    expect(history.map(row => row.get('a[href$="/questionnaire"]').attributes("href"))).toEqual(history.map(row => row.get('a[href$="/intake"]').attributes("href")!.replace("/intake", "/questionnaire")));
+    expect(history[0].text()).not.toContain("최종결과");
+    expect(history[1].get("a.next-action").text()).toBe("최종결과");
+    expect(history[2].get("a.next-action").text()).toBe("최종결과");
     expect(wrapper.get('#main-content a.primary-link[href^="/consultations/new"]').attributes("href")).toBe("/consultations/new?patientId=00000000-0000-4000-8000-0000000000a4");
     expect(wrapper.text()).not.toContain("삭제된 상담은 이 목록에 나오지 않습니다");
     const admin = await openApp(a4, { role: "ADMIN" });
@@ -656,10 +714,10 @@ describe("최종 보완(2026-10-05): 모바일 최근 담당자·회차 상태 �
     expect(wrapper.get("label[for='history-status-filter']").text()).toContain("진행 상태");
     expect(wrapper.get("#history-count").text()).toBe("전체 3회");
     await select.setValue("FINALIZED");
-    expect(rows(wrapper).map((row) => row.text().split(" · ")[0])).toEqual(["2회", "1회"]);
+    expect(rows(wrapper).map((row) => row.get("a.row-link strong").text())).toEqual(["2회", "1회"]);
     expect(wrapper.get("#history-count").text()).toBe("전체 3회 중 종결 2회");
     await select.setValue("ANALYSIS_REVIEW");
-    expect(rows(wrapper).map((row) => row.text().split(" · ")[0])).toEqual(["3회"]);
+    expect(rows(wrapper).map((row) => row.get("a.row-link strong").text())).toEqual(["3회"]);
     await select.setValue("INTAKE");
     expect(rows(wrapper)).toHaveLength(0);
     expect(wrapper.get("#consultation-history .empty-panel").text()).toContain("접수 상태의 회차가 없습니다");

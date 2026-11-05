@@ -4730,6 +4730,8 @@ it("작업함 조회에 실패하면 건수를 0으로 보이지 않고 다시 �
 
 ### Task 19: 목록 공통(FilterBar·DataList)과 상담·환자 목록
 
+**2026-11-05 완료:** 사용자 커밋·다음 작업 요청문 작성 지시에 따라 **DONE — 목록 공통화·상담/환자 화면·로컬 회귀 범위**로 기록한다. 별도 Claude 검토 결과는 없으며 [완료·커밋 인계](#task-19-완료커밋-인계--2026-11-05)와 아래 이전 실행 이력을 구분한다.
+
 **Files:**
 - Create: `apps/web/src/components/lists/FilterBar.vue`, `DataList.vue`, `lists.test.ts`
 - Modify: `apps/web/src/components/consultations/ConsultationListPanel.vue`, `apps/web/src/components/patients/PatientListPanel.vue`, `PatientDetailPanel.vue`(회차 행 열기·‘최종결과’ 링크 조건)
@@ -4739,7 +4741,7 @@ it("작업함 조회에 실패하면 건수를 0으로 보이지 않고 다시 �
   - `<FilterBar v-model:query :chips="Array<{ value: string; label: string }>" v-model:chip :more-count :more-layout="'responsive' | 'inline'" @submit>` + slot `more`(`responsive`(기본): 1024 이상 접힘 영역, 미만 `UiSidePanel side="bottom"` / `inline`: 모든 폭에서 접힘 영역 — 관리자 화면 전용, U2)
   - `<DataList :rows :columns="Array<{ key: string; label: string; class?: string }>" :row-to="(row) => RouteLocationRaw" :next-action="(row) => { label: string; to: RouteLocationRaw } | null" :cards="boolean">` slot `cell-<key>`, slot `card`(767px 이하 카드). `cards`(기본 true)가 거짓이면 모든 폭에서 표를 `div.table-scroll`(자기 영역 안 가로 스크롤) 안에 렌더하고 카드를 만들지 않습니다(관리자 화면 전용, U2)
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 it("DataList 행 전체가 열기 동작이고 다음 행동은 하나만 보인다", async () => {
@@ -4769,10 +4771,56 @@ it("환자 상세 회차에서 접수 단계 상담에는 '최종결과' 링크�
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/lists src/components/consultations src/components/patients` / Expected: FAIL
-- [ ] **Step 3: 구현** — `FilterBar`: `form.filter-bar[role=search]` 안 검색 입력 + `[검색]`, `div.filter-chips`(`UiChoiceGroup` 칩, 선택 즉시 `submit`), `[필터 더보기 (N)]`(적용된 추가 조건 수). `DataList`: `>=1024px` 표(`table.data-table`, 각 행 첫 칸 `RouterLink.row-link`가 행 전체를 덮도록 `::after { position:absolute; inset:0 }`, 마지막 칸 `.next-action`), `768~1023px` 같은 표에서 `class: "compact"` 열은 보조 줄로 합침(태블릿 상담 목록 기준: 환자·회차 칸 아래 유형·접수일, 상태 칸 아래 담당 → 4열 ‘환자·회차 / 상태·담당 / 주의 / 다음 행동’, U1), `<768px` `ul.record-cards`(카드 전체 링크, 진한 버튼 없음). `cards=false`면 `ul.record-cards`를 아예 렌더하지 않고, 표에 폭별 숨김 클래스(`desktop-only` 등)를 붙이지 않은 채 `div.table-scroll { overflow-x: auto; }` 안에 둡니다(페이지 전체 가로 스크롤 없음, U2). 테스트 추가(`lists.test.ts`): `cards=false`이면 `ul.record-cards`가 없고 `div.table-scroll > table.data-table`이 있으며 표에 `desktop-only`·`mobile-only` 클래스가 없음. `FilterBar more-layout="inline"`은 `stubMatchMedia(true)`(좁은 화면 조건 참)에서도 `[필터 더보기]`가 `UiSidePanel`(Teleport)을 열지 않고 폼 안의 `details` 접힘 영역을 엶(`bodyFind('[role="dialog"]')`가 null). `ConsultationListPanel`: 위 안내 상자·장문 도움말 삭제(주의 도움말은 ‘필터 더보기’ 안 `field-help`), 상태 칩 6개, 담당자·유형·주의는 더보기로, `rowTo = workSteps.find(step => step.key === defaultStepFor(row.status, row.questionnaireLink?.state ?? null))!.path(row.id)`, `nextAction`은 ‘다음: {단계 라벨}’. 담당자 열은 ‘시술자 김 · 조회 전용’ 한 줄. `PatientListPanel` 같은 구조(검색 + 표/카드, 신규 환자 등록은 위쪽 보조 버튼). `PatientDetailPanel:367` 회차 행: `rowTo` 동일 규칙, ‘최종결과’ 링크는 `status === "FINALIZED"`일 때만.
-- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(필터 메모리 유지·더 보기·검색 결과 없음/데이터 없음 구분 기존 테스트 포함)
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/lists src/components/consultations src/components/patients` / Expected: FAIL
+- [x] **Step 3: 구현** — `FilterBar`: `form.filter-bar[role=search]` 안 검색 입력 + `[검색]`, `div.filter-chips`(`UiChoiceGroup` 칩, 선택 즉시 `submit`), `[필터 더보기 (N)]`(적용된 추가 조건 수). `DataList`: `>=1024px` 표(`table.data-table`, 각 행 첫 칸 `RouterLink.row-link`가 행 전체를 덮도록 `::after { position:absolute; inset:0 }`, 마지막 칸 `.next-action`), `768~1023px` 같은 표에서 `class: "compact"` 열은 보조 줄로 합침(태블릿 상담 목록 기준: 환자·회차 칸 아래 유형·접수일, 상태 칸 아래 담당 → 4열 ‘환자·회차 / 상태·담당 / 주의 / 다음 행동’, U1), `<768px` `ul.record-cards`(카드 전체 링크, 진한 버튼 없음). `cards=false`면 `ul.record-cards`를 아예 렌더하지 않고, 표에 폭별 숨김 클래스(`desktop-only` 등)를 붙이지 않은 채 `div.table-scroll { overflow-x: auto; }` 안에 둡니다(페이지 전체 가로 스크롤 없음, U2). 테스트 추가(`lists.test.ts`): `cards=false`이면 `ul.record-cards`가 없고 `div.table-scroll > table.data-table`이 있으며 표에 `desktop-only`·`mobile-only` 클래스가 없음. `FilterBar more-layout="inline"`은 `stubMatchMedia(true)`(좁은 화면 조건 참)에서도 `[필터 더보기]`가 `UiSidePanel`(Teleport)을 열지 않고 폼 안의 `details` 접힘 영역을 엶(`bodyFind('[role="dialog"]')`가 null). `ConsultationListPanel`: 위 안내 상자·장문 도움말 삭제(주의 도움말은 ‘필터 더보기’ 안 `field-help`), 상태 칩 6개, 담당자·유형·주의는 더보기로, `rowTo = workSteps.find(step => step.key === defaultStepFor(row.status, row.questionnaireLink?.state ?? null))!.path(row.id)`, `nextAction`은 ‘다음: {단계 라벨}’. 담당자 열은 ‘시술자 김 · 조회 전용’ 한 줄. `PatientListPanel` 같은 구조(검색 + 표/카드, 신규 환자 등록은 위쪽 보조 버튼). `PatientDetailPanel:367` 회차 행: `rowTo` 동일 규칙, ‘최종결과’ 링크는 `status === "FINALIZED"`일 때만.
+- [x] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(필터 메모리 유지·더 보기·검색 결과 없음/데이터 없음 구분 기존 테스트 포함)
+- [x] **Step 5: 검토 준비**
+
+### Task 19 실행 기록 — 2026-11-03 Codex
+
+**상태: Task19 구현·로컬 검증 완료 / Claude 검토 대기. DONE 아님.** 사용자 명시 요청에 따라 HEAD `db7e328753dcd96872ec6c9b903d342fbbe78aa8`의 깨끗한 현재 트리에서 직접 구현했다. 하위 에이전트·별도 worktree·커밋/푸시를 만들지 않았다. AGENTS·README·결정·작업·설계 및 Task19를 대조했고 Task20 이후와 M07/M08는 진행하지 않았다.
+
+**구현과 이유**
+
+- `lists/FilterBar.vue`: UiField·UiChoiceGroup·UiSidePanel/기존 modalStack을 재사용한다. 검색/Enter와 칩 선택을 구별하는 `submit('search'|'chip')` 인자를 추가해 아직 제출하지 않은 검색어는 칩/추가 필터 변경으로 보내지 않는다. 기본 인터페이스 외 id·label·error·busy는 기존 검색 ID/검증/요청 중 표시를 보존하기 위한 선택 props다. 추가 조건 수는 성공한 서버 조회의 적용값을 센다. responsive와 inline은 슬롯을 한 번만 렌더하며 폭 변경/언마운트 시 기존 모달 층이 해제된다.
+- `lists/DataList.vue`: 제네릭 행과 지정 props/슬롯을 제공한다. 첫 셀/card의 표시 전용 슬롯 안을 RouterLink로 묶고 `::after`로 행/카드를 덮는다. 다음 행동은 형제 링크·별도 z-index와 44px 높이를 가져 본문 링크와 분리한다. 별도 행 click/key 핸들러를 만들지 않아 링크의 Tab/Enter/새 탭 동작을 따른다. tablet의 compact 열 정보는 각 소비자의 보조 줄로 합치고 카드 전환은 768px 경계다. cards=false는 compact 열도 숨기지 않으며 최소720px 표를 자체 스크롤 영역에 유지하고 카드는 생성하지 않는다. 이 구조의 실제 포인터/배치 증거는 Task23이다.
+- `ConsultationListPanel.vue`: 6개 칩, 담당자·유형·주의를 더보기로 이동, defaultStepFor/workSteps 기반 행·다음 링크, 유형/가린 전화/질문지·담당·권한/주의 정보 보존. 태블릿 주 열4개와 보조 정보, 중립 null 판정 불가. 주의 안내도 더보기로 이동하고 사유를 단정하지 않는다.
+- `PatientListPanel.vue`: 공통 검색/목록, 위쪽 신규 환자 보조 링크, 목록의 연결 안내 상자 제거, 기존 검색·마스킹·회차/담당 정보 보존. `PatientDetailPanel.vue`: 회차 표/카드와 단계 링크, FINALIZED만 최종결과, 원선택/시술자 확인·결론·권한·로컬 상태 필터·환자 편집/충돌/이탈 보호 유지.
+- 양쪽 목록에서 새 검색/조건 시작 시 이전 더 보기 로딩을 초기화하고 같은 요청 세대만 finally에서 로딩을 해제한다. 이전 페이지가 대기 중이어도 새 목록을 이어 읽을 수 있고, 이전 응답이 새 로딩을 풀거나 행을 추가하지 않는다.
+
+**계약 차이와 제안 기본값(사용자 확정 정책 아님)**
+
+1. PatientConsultation에는 questionnaireLink가 없다. `defaultStepFor(status, null)`로 현재 상태만 사용한다. QUESTIONNAIRE 회차는 접수로 열고 제출 여부를 추정하지 않는다. 정확한 제출별 분기는 상담 검색 응답에만 가능하며, 회차에서도 필요하면 별도 계약 작업이 필요하다. 행별 조회/API·공유 계약·SQL 추가는 하지 않았다.
+2. 환자 검색은 기존 계약의 이름/전화번호만 제공한다. 없는 상태/기간 조건은 만들지 않으며 환자 목록 ‘회차 확인’은 환자 상세로 이동한다. DataList 첫 셀/card 슬롯에는 중첩 링크/버튼을 넣지 않는 표시 전용 사용 계약을 기록했다. 관리자 연결은 Task22다.
+3. 승인된 현재 트리/무커밋/무에이전트 인계가 스킬의 worktree·리뷰 에이전트·커밋/완료 도구보다 우선한다. 자체 코드/계약/범위 대조만 수행했으며 별도 Claude 검토를 받은 것으로 기록하지 않는다. 기존 전체검사 로그를 실행 근거로 원장에 기록하고 같은 검사를 기록 도구 때문에 반복하지 않았다.
+
+**RED → GREEN 및 검증**
+
+- 최초 신규/변경 요구 테스트: 13실패/84통과, 3파일 실패. 상태 칩·단계 링크·FINALIZED 제한·목록 안내 제거 실패를 확인했고 lists 모듈 import 실패는 구분한다. `/private/tmp/outfoot-task19-red.log`.
+- 최초 연결 후 2실패/103통과: 기존 회차 순서 테스트가 행 전체 문자열을 ` · `로 분할하던 선택자 문제여서 링크 안 회차 표시를 직접 확인하도록 보완했다. 선택자/제네릭 선택 슬롯 타입과 선택 props 기본값의 타입/린트 문제도 해소했다.
+- 추가 페이지 경합 RED: 2실패/113통과. 대기 중 이전 페이지가 새 조건의 더 보기를 잠그는 문제를 두 목록에서 재현했다. 세대 분리 후 새 페이지 대기 중 과거 응답을 먼저 풀어도 새 로딩/행을 보존하는 것을 확인했다. `/private/tmp/outfoot-task19-race-red.log`.
+- 최종 관련 검사: `npm run test --workspace @outfoot/web -- src/components/lists src/components/consultations src/components/patients src/components/ui` → **9파일158건 통과**. 기존 공통 모달 Tab/Escape/복귀, 필터 패널/inline, 행·다음 링크 독립, cards=false, 상태별 회차/목록, 페이지 실패/재시도, 늦은 응답과 세션 종료를 포함한다. `/private/tmp/outfoot-task19-related.log`.
+- 최초 루트 검사는 API30/50·server-adapters15/32의 임시 HTTP `listen EPERM`으로 exit1, scripts는 `&&` 앞 실패로 미실행이다. 환경 차단이며 기능 RED로 세지 않는다. `/private/tmp/outfoot-task19-root-sandbox.log`.
+- 권한 절차 후 **`npm test` exit0, 전체2,039건**: API50·웹1,195(70파일)·Worker5·api-core368·contracts128·questionnaire-definitions34·server-adapters32·auth-poc5·storage-local3·scripts155·PostgreSQL 도구49·container 도구15. `/private/tmp/outfoot-task19-root-approved.log`. Task18 홈/메뉴 회귀도 포함한다. 관련/초기/과거 건수를 합산하지 않는다.
+- `npm run typecheck`, `npm run lint -- --max-warnings=0`, `npm run build`, `npm run web:build-node` 모두 exit0. `/private/tmp/outfoot-task19-{types,lint,build,build-node}.log`. 기존/Node 번들 비밀값 검사는 각각3/4파일 통과. 두 빌드의 기존 청크500kB 경고는 남긴다. `git diff --check` 통과.
+
+**최종 범위 대조:** 공개 파일731→734개, 변경13파일(추적10·신규3), 삭제0·범위 밖 변경0. README·화면/검수/작업 문서의 이전 본문과 계획 Task19 앞/Task20 이후를 그대로 보존했다. 소스 지문·범위 결과는 `/private/tmp/outfoot-task19-final-scope.json`에 기록했다. 인덱스는 비어 있고 HEAD는 `db7e328` 그대로다.
+
+**미검증·후속 경계**
+
+실제 DB/Auth 업무·Docker·기존 서버·복원 자료/대상·private 설정·볼륨·S3·원격·Deno·브라우저/실기기는 변경/실행하지 않았다. 테스트 소유 임시 HTTP만 승인 후 실행했다. 서버/API·공유 계약·SQL·권한·원본 보존·질문지 문구·패키지/lockfile 변경은 없다. Task18 /home·SVG/title·모바일 신규 접수 첫 초점·동일 신원 me 교체 재조회 억제를 보존하며 제출 시각/관리자 빈 카드 숨김을 확정 정책으로 바꾸거나 연결하지 않는다.
+
+jsdom은 실제 CSS 배치·히트 영역·키보드/화면 낭독기 통과 증거가 아니다. Task23에서 360px 카드·820×1180 4열 표·1024/1440 표·필터, 긴 이름/전화/담당 정보, 행 overlay/다음 링크의 독립 조작, cards=false의 페이지 넘침 없음, 패널 초점/회전/접힘 동작을 확인한다. Task15 P3-3 모달 Tab 후보 공통화와 Task16 실제 SQL/화면/경합의 기존 증거 제한, M07/M08 게이트를 유지한다. 다음은 **현재 미커밋 변경의 Claude 검토**이며 별도 Task20 요청 전 후속 구현을 시작하지 않는다.
+
+#### Task 19 완료·커밋 인계 — 2026-11-05
+
+사용자의 ‘커밋 후 다음 작업 요청 프롬프트’ 지시에 따라 기존 Task19 구현·검증·문서13파일을 한 로컬 커밋으로 보존한다. **Task19 DONE — 목록 공통화·상담/환자 화면 및 로컬 회귀 검증 범위.** 별도 Claude 검토 결과는 전달받지 않았으며 이전 ‘검토 대기’ 기록을 외부 검토 통과로 바꾸지 않는다. 커밋/다음 요청문 작성은 최신 사용자 지시이며 Task20 구현 승인은 이번 실행 범위가 아니다.
+
+커밋 준비 시 공개734파일을 확인했다. 검증 시점 지문과 비교해 Task19 코드/테스트8파일 변경0·기존13파일 밖 변경0·삭제0이다. 앞선 승인 후 전체2,039건(웹70파일1,195건 포함), 전체 타입·린트 경고0·기존/Node 웹 빌드와 번들 검사 통과 로그를 다시 확인했다. 제품 코드가 같으므로 검사를 반복하지 않고 이번 회차는 README·작업 상태·이 실행 기록만 추가한다. 공백 검사와 커밋 대상13파일 대조를 수행한다. 대조 원본은 `/private/tmp/outfoot-task19-commit-before.json`이다.
+
+환자 회차의 `questionnaireLink` 미제공에 따른 `defaultStepFor(status, null)` 기본값, Task18 제출 시각·관리자 빈 카드 숨김 기본값, Task15 P3-3·Task16 증거 제한·Task23 실제 배치/히트 영역/키보드/화면 낭독기 검수와 M07/M08 게이트는 유지한다. 이번에는 테스트 서버·DB/Docker·기존 서버·복원 대상/private 설정/볼륨·원격을 실행/변경하지 않는다. 푸시·별도 worktree·하위 에이전트도 만들지 않는다.
+
+다음 작업 요청문은 **Task20 환자 사전질문지 재배치**다. PublicQuestionnaire·QuestionnairePage 시안·관련 스타일/테스트에서 기존 공통 입력/확인 창을 재사용하고 문항 정의/공유 계약·제출 수명·사진 차단·토큰 보호를 유지하도록 인계한다. 승인된 아래 Task20 계획은 수정하거나 구현하지 않았다.
 
 ---
 

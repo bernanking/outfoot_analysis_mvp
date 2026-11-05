@@ -9,6 +9,7 @@ import { useConsultationListStore } from "../../stores/consultationList";
 import { fakeApiEpoch, fakeStaff, installFakePatientApi } from "../../test/patientApi";
 import { signInForTest, syntheticMe } from "../../test/session";
 import { appRoot, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+import { stubMatchMedia } from "../../test/media";
 
 // 상담 목록·신규 접수·접수 상세·질문지 링크(T06)의 실제 API 연결 동작. 서버는 가짜 API(합성 데이터, 네트워크 흉내)이며
 // 실제 서버 규칙(기관 경계·권한 재확인·회차 잠금·토큰 해시·동시성)은 api-core 테스트와 로컬 통합 검사(npm run consultations:check-local)에서 확인합니다.
@@ -75,7 +76,74 @@ const withSafetyCounts = (api: FakeApi): void => {
 const lastSearch = (api: FakeApi) => api.consultationRequests().filter(item => item.path === "/consultations/search").at(-1)!;
 
 describe("상담 목록(S02): 실제 API 연결", () => {
-  it("lists the organization's consultations with server permissions, link state and intake links, and labels the screen as connected", async () => {
+  it("상태 칩 6개와 더보기 안 추가 필터를 제공하며 미제출 검색어는 칩 선택으로 보내지 않는다", async () => {
+    const { wrapper, api } = await openApp("/consultations");
+    expect(wrapper.findAll('.filter-chips input[type="radio"]').map(input => input.attributes("value"))).toEqual(["ALL", "INTAKE", "QUESTIONNAIRE", "IN_VISIT", "ANALYSIS_REVIEW", "CLOSED"]);
+    await wrapper.get(".filter-more summary").trigger("click");
+    expect(wrapper.find("details #consultation-assignee-filter").exists()).toBe(true);
+    expect(wrapper.find("details #consultation-concern-filter").exists()).toBe(true);
+    expect(wrapper.find("details #consultation-safety-filter").exists()).toBe(true);
+    await wrapper.get("#consultation-search").setValue("아직 제출하지 않은 이름");
+    await wrapper.get('.filter-chips input[value="IN_VISIT"]').setValue(); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ query: "", status: "IN_VISIT" });
+    await wrapper.get("#consultation-assignee-filter").setValue("MINE"); await flushPromises();
+    expect(wrapper.get(".filter-more summary").text()).toBe("필터 더보기 (1)");
+  });
+
+  it("좁은 화면 추가 필터를 공통 아래 패널에서 적용하고 Escape로 호출자로 돌아온다", async () => {
+    stubMatchMedia(true);
+    const { wrapper, api } = await openApp("/consultations");
+    const opener = wrapper.get<HTMLElement>(".filter-more summary"); opener.element.focus();
+    await opener.trigger("click"); await flushPromises();
+    const panel = bodyGet('[role="dialog"]');
+    expect(panel.classes()).toContain("side-panel--bottom");
+    expect(wrapper.find("#consultation-assignee-filter").exists()).toBe(false);
+    await bodyGet("#consultation-assignee-filter").setValue("MINE"); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ assignee: "MINE" });
+    expect(opener.text()).toBe("필터 더보기 (1)");
+    await panel.trigger("keydown", { key: "Escape" }); await flushPromises();
+    expect(bodyFind('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(opener.element);
+  });
+
+  it("상담 데이터 없음과 검색 결과 없음을 구분한다", async () => {
+    const empty = await openApp("/consultations", { patients: [] });
+    expect(empty.wrapper.get(".empty-panel").text()).toContain("접수된 상담이 없습니다");
+    const { wrapper } = await openApp("/consultations");
+    await wrapper.get("#consultation-search").setValue("없는 이름");
+    await wrapper.get('form[role="search"]').trigger("submit"); await flushPromises();
+    expect(wrapper.get(".empty-panel").text()).toContain("조건에 맞는 상담이 없습니다");
+    await button(wrapper, "조건 전체 초기화")!.trigger("click"); await flushPromises();
+    expect(rows(wrapper)).toHaveLength(6);
+  });
+
+  it.each([
+    ["INTAKE", null, "intake"], ["QUESTIONNAIRE", "ACTIVE", "intake"], ["QUESTIONNAIRE", "SUBMITTED", "visit"],
+    ["IN_VISIT", null, "visit"], ["ANALYSIS_REVIEW", null, "analysis"], ["FINALIZED", null, "result"],
+  ] as const)("%s/%s 행은 %s 단계로 열고 null 주의 건수는 사유를 단정하지 않는다", async (status, link, target) => {
+    const { wrapper } = await openApp("/consultations", {}, fake => {
+      const original = fake.fetcher.getMockImplementation()!;
+      fake.fetcher.mockImplementation(async (input, init) => {
+        const response = await original(input, init);
+        if (!String(input).endsWith("/consultations/search")) return response;
+        const payload = await response.json() as { data: ConsultationSearchResponse };
+        const item = payload.data.consultations[0];
+        return new Response(JSON.stringify({ data: { ...payload.data, consultations: [{ ...item, status, questionnaireLink: link ? { state: link, expiresAt: "2026-12-01T00:00:00Z" } : null, safetyFlagCount: null, unreviewedSafetyFlagCount: null }] } }), { status: 200 });
+      });
+    });
+    for (const selector of ["tbody tr", "li.record-card"]) {
+      const first = wrapper.get(selector);
+      expect(first.get("a.row-link").attributes("href")).toBe(`/consultations/${ids.c101}/${target}`);
+      expect(first.get("a.next-action").attributes("href")).toBe(`/consultations/${ids.c101}/${target}`);
+      expect(first.text()).toContain("판정 불가");
+      expect(first.text()).not.toMatch(/원답 없음|지원하지 않는 질문지/);
+    }
+    // 합칠 열/보조 정보의 DOM 계약. 실제 768~1023px 배치 검수는 Task23입니다.
+    expect(wrapper.findAll("thead th:not(.compact)").map(cell => cell.text())).toEqual(["환자·회차", "상태·담당", "주의", "다음 행동"]);
+    expect(wrapper.findAll("tbody tr .list-tablet-detail")).toHaveLength(2);
+  });
+
+  it("lists the organization's consultations with server permissions, link state and step links", async () => {
     const { wrapper, api } = await openApp("/consultations");
     expect(wrapper.text()).not.toContain("실제 서버에 연결되어 있습니다");   // Task 5: 목록 위 개발용 안내 상자 삭제
     expect(wrapper.find(".preview-badge").exists()).toBe(false);   // 실제 연결 화면에는 개발용 배지 없음
@@ -85,18 +153,17 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     expect(first).toContain("합성 환자 가");
     expect(first).toContain("1회 · 환자 미선택 · 010-****-1201");
     expect(first).toContain("미발급");
-    expect(first).toContain("시술자 김수정 가능");
+    expect(first).toContain("시술자 김 · 수정 가능");
     const lees = rows(wrapper).filter((row) => row.text().includes("시술자 이"));
     expect(lees.every((row) => row.text().includes("조회 전용"))).toBe(true);
-    expect(rows(wrapper)[0].findAll("a").map((link) => link.attributes("href"))).toEqual([`/patients/${ids.a1}`, `/consultations/${ids.c101}/questionnaire`, `/consultations/${ids.c101}/intake`]);
-    // 실제 원답·방문 작업으로 연결하고 분석 결과 링크는 아직 두지 않음
-    expect(wrapper.get("#main-content").find('a[href$="/questionnaire"]').exists()).toBe(true);
-    expect(wrapper.get("#main-content").find('a[href$="/result"]').exists()).toBe(false);
+    expect(rows(wrapper)[0].findAll("a").map((link) => link.attributes("href"))).toEqual([`/consultations/${ids.c101}/intake`, `/consultations/${ids.c101}/intake`]);
+    // 단계별 이동: 종결 행은 최종결과로 연결합니다.
+    expect(wrapper.find("#main-content").find('a[href$="/result"]').exists()).toBe(true);
   });
 
   it("filters by status and assignee immediately, searches by name or full phone in the body only, and keeps conditions in memory", async () => {
     const { wrapper, api, router, pinia } = await openApp("/consultations");
-    await wrapper.get("#consultation-status-filter").setValue("CLOSED");
+    await wrapper.get('.filter-chips input[value="CLOSED"]').setValue();
     await flushPromises();
     expect(rows(wrapper)).toHaveLength(3);
     expect(rows(wrapper).map((row) => row.text()).every((text) => text.includes("종결"))).toBe(true);
@@ -166,6 +233,49 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     expect(lastSearch(api).body).toMatchObject({ concernType: "PAIN_INSOLE", safety: "NONE" }); expect(rows(wrapper)).toHaveLength(1); expect(rows(wrapper)[0]!.text()).toContain("2회 · 통증·인솔");
   });
 
+  it("새 조건의 더 보기는 이전 페이지 대기와 독립적이고 늦은 페이지가 새 로딩을 풀지 않는다", async () => {
+    const { wrapper, api } = await openApp("/consultations", { pageSize: 1 });
+    api.holdNext("POST", "/consultations/search");
+    await button(wrapper, "더 보기")!.trigger("click"); await flushPromises();
+    await wrapper.get('.filter-chips input[value="CLOSED"]').setValue(); await flushPromises();
+    expect(button(wrapper, "더 보기")?.attributes("disabled")).toBeUndefined();
+    expect(button(wrapper, "더 보기")).toBeDefined();
+    api.holdNext("POST", "/consultations");
+    await button(wrapper, "더 보기")!.trigger("click"); await flushPromises();
+    api.release("POST", "/consultations/search"); await flushPromises();
+    expect(rows(wrapper)).toHaveLength(1);
+    expect(button(wrapper, "불러오는 중…")?.attributes("disabled")).toBeDefined();
+    api.release("POST", "/consultations"); await flushPromises();
+    expect(rows(wrapper)).toHaveLength(2);
+    expect(lastSearch(api).body).toMatchObject({ status: "CLOSED", cursor: "idx:1" });
+    expect(rows(wrapper).every(row => row.text().includes("종결"))).toBe(true);
+  });
+
+  it("페이지 오류는 현재 목록을 보존하고 같은 필터와 커서로 재시도한다", async () => {
+    const { wrapper, api } = await openApp("/consultations", { pageSize: 1 });
+    const first = rows(wrapper)[0].text();
+    api.failNext("POST", "/consultations/search", { status: 0, network: true });
+    await button(wrapper, "더 보기")!.trigger("click"); await flushPromises();
+    const attempted = lastSearch(api).body;
+    expect(rows(wrapper).map(row => row.text())).toEqual([first]);
+    expect(wrapper.get('[role="alert"]').text()).toContain("서버 응답");
+    await button(wrapper, "더 보기")!.trigger("click"); await flushPromises();
+    expect(lastSearch(api).body).toEqual(attempted);
+    expect(rows(wrapper)).toHaveLength(2);
+  });
+
+  it("세션 종료 뒤 늦은 검색 성공으로 검색어와 필터를 되살리지 않는다", async () => {
+    const { wrapper, api, router, pinia } = await openApp("/consultations");
+    api.holdNext("POST", "/consultations/search");
+    await wrapper.get("#consultation-search").setValue("환자 가");
+    await wrapper.get('form[role="search"]').trigger("submit"); await flushPromises();
+    await router.push("/logout"); await flushPromises();
+    api.release(); await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/login");
+    expect(useConsultationListStore(pinia)).toMatchObject({ query: "", status: "ALL", assignee: "ALL", concernType: "ALL", safety: "ALL" });
+    expect(wrapper.find(".data-list").exists()).toBe(false);
+  });
+
   it("restores filter choices from session memory and clears them when signing out", async () => {
     const { wrapper, api, router, pinia } = await openApp("/consultations", {}, withSafetyCounts);
     await wrapper.get("#consultation-concern-filter").setValue("NAIL"); await flushPromises();
@@ -192,7 +302,7 @@ describe("상담 목록(S02): 실제 API 연결", () => {
 
   it("ignores a late response from an earlier search", async () => {
     const { wrapper, api } = await openApp("/consultations", {}, (fake) => fake.holdNext("POST", "/consultations/search"));
-    await wrapper.get("#consultation-status-filter").setValue("CLOSED");
+    await wrapper.get('.filter-chips input[value="CLOSED"]').setValue();
     await flushPromises();
     const closedCount = rows(wrapper).length;
     api.release("POST", "/consultations/search");

@@ -3,6 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { consultationStatusSchema, type ConsultationStatus, type PatientConsultation, type PatientDetail, type PatientSummary } from "@outfoot/contracts";
 import { safetySummary } from "../consultations/consultationFormat";
+import DataList from "../lists/DataList.vue";
+import { defaultStepFor, workSteps } from "../../app/workSteps";
 import UiBreadcrumb from "../ui/UiBreadcrumb.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
@@ -41,6 +43,15 @@ const visibleConsultations = computed(() => (statusFilter.value === "ALL" ? cons
 const historyCount = computed(() => (statusFilter.value === "ALL"
   ? `전체 ${consultations.value.length}회`
   : `전체 ${consultations.value.length}회 중 ${consultationStatusLabel[statusFilter.value]} ${visibleConsultations.value.length}회`));
+const historyColumns = [
+  { key: "round", label: "회차·접수일" }, { key: "type", label: "상담 유형", class: "compact" },
+  { key: "status", label: "상태·담당" }, { key: "practitioner", label: "담당자", class: "compact" },
+  { key: "decision", label: "결론", class: "compact" }, { key: "safety", label: "주의" },
+];
+// 회차 응답에는 질문지 링크 상태가 없으므로 제출을 추측하지 않고 기존 기본 단계 규칙을 적용합니다.
+const historyStep = (item: PatientConsultation) => workSteps.find((step) => step.key === defaultStepFor(item.status, null))!;
+const historyTo = (item: PatientConsultation) => historyStep(item).path(item.id);
+const historyAction = (item: PatientConsultation) => ({ label: item.status === "FINALIZED" ? "최종결과" : `다음: ${historyStep(item).shortLabel}`, to: historyTo(item) });
 const showNumber = ref(false);
 const pageMessage = ref<Message | null>(null);
 /** 상세 값이 현재 저장값인지. STALE이면 저장 결과를 확인하지 못했거나 새로 고침에 실패해 이미 바뀌었을 수 있습니다. */
@@ -329,7 +340,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
           <h2 id="history-title">상담 회차</h2>
           <span v-if="historyState === 'ready'" id="history-count" class="muted" aria-live="polite">{{ historyCount }}</span>
         </div>
-        <p class="field-help">회차에서 사전답변·방문상담을 열고, 접수 상세에서 담당자·질문지 링크를 관리합니다. 수정 가능 여부는 서버가 판단한 값입니다(담당 시술자·관리자).</p>
+        <p class="field-help">회차를 선택하면 진행 상태에 맞는 상담 단계로 이동합니다.</p>
         <p v-if="isAdmin" class="field-help">삭제된 상담은 이 목록에 나오지 않습니다.</p>
         <UiNotice v-if="historyState === 'loading'" live title="불러오는 중">상담 회차를 불러오고 있습니다.</UiNotice>
         <template v-else-if="historyState === 'error'">
@@ -351,24 +362,30 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
             <p>다른 상태를 고르거나 전체 회차를 확인해 주세요.</p>
             <button class="secondary-button" type="button" @click="statusFilter = 'ALL'">전체 보기</button>
           </div>
-          <div v-else class="table-scroll">
-            <table class="data-table">
-              <thead><tr><th>회차·접수일</th><th>상담 유형</th><th>담당자</th><th>진행 상태</th><th>결론</th><th>주의신호</th><th><span class="sr-only">이동</span></th></tr></thead>
-              <tbody>
-                <tr v-for="item in visibleConsultations" :key="item.id">
-                  <td class="nowrap num">{{ item.sequence }}회 · {{ formatDate(item.createdAt) }}</td>
-                  <td>
-                    {{ concernText(item.concernTypes.patientSelected) || '환자 미선택' }}
-                    <small v-if="item.concernTypes.practitionerConfirmed.length">시술자 확인: {{ concernText(item.concernTypes.practitionerConfirmed) }}</small>
-                  </td>
-                  <td>{{ item.practitioner.displayName }}<small>{{ isMine(item) ? '내 담당 · ' : '' }}{{ item.canEdit ? '수정 가능' : '조회 전용' }}</small></td>
-                  <td><UiStatusBadge :label="consultationStatusLabel[item.status]" :tone="consultationStatusTone[item.status]" /></td>
-                  <td>{{ item.finalDecision ? decisionLabel[item.finalDecision] : '미확정' }}</td>
-                  <td>{{ safetySummary(item) }}</td><td class="nowrap"><RouterLink class="text-link" :to="`/consultations/${item.id}/questionnaire`">상담 작업</RouterLink> · <RouterLink class="text-link" :to="`/consultations/${item.id}/result`">최종결과</RouterLink> · <RouterLink class="text-link" :to="`/consultations/${item.id}/intake`">접수 상세</RouterLink></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <DataList v-else :rows="visibleConsultations" :columns="historyColumns" :row-to="historyTo" :next-action="historyAction" label="상담 회차">
+            <template #cell-round="{ row }">
+              <strong>{{ row.sequence }}회</strong><small class="num">{{ formatDate(row.createdAt) }}</small>
+              <span class="list-tablet-detail">{{ concernText(row.concernTypes.patientSelected) || '환자 미선택' }}<span v-if="row.concernTypes.practitionerConfirmed.length"> · 시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</span></span>
+              <span class="list-tablet-detail">결론 {{ row.finalDecision ? decisionLabel[row.finalDecision] : '미확정' }}</span>
+            </template>
+            <template #cell-type="{ row }">
+              {{ concernText(row.concernTypes.patientSelected) || '환자 미선택' }}
+              <small v-if="row.concernTypes.practitionerConfirmed.length">시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</small>
+            </template>
+            <template #cell-status="{ row }">
+              <UiStatusBadge :label="consultationStatusLabel[row.status]" :tone="consultationStatusTone[row.status]" />
+              <span class="list-tablet-detail">{{ row.practitioner.displayName }} · {{ isMine(row) ? '내 담당 · ' : '' }}{{ row.canEdit ? '수정 가능' : '조회 전용' }}</span>
+            </template>
+            <template #cell-practitioner="{ row }">{{ row.practitioner.displayName }}<small>{{ isMine(row) ? '내 담당 · ' : '' }}{{ row.canEdit ? '수정 가능' : '조회 전용' }}</small></template>
+            <template #cell-decision="{ row }">{{ row.finalDecision ? decisionLabel[row.finalDecision] : '미확정' }}</template>
+            <template #cell-safety="{ row }">{{ safetySummary(row) }}</template>
+            <template #card="{ row }">
+              <div class="record-card-head"><strong>{{ row.sequence }}회 · {{ formatDate(row.createdAt) }}</strong><UiStatusBadge :label="consultationStatusLabel[row.status]" :tone="consultationStatusTone[row.status]" /></div>
+              <p>{{ concernText(row.concernTypes.patientSelected) || '환자 미선택' }}<span v-if="row.concernTypes.practitionerConfirmed.length"> · 시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</span></p>
+              <p class="muted">{{ row.practitioner.displayName }} · {{ isMine(row) ? '내 담당 · ' : '' }}{{ row.canEdit ? '수정 가능' : '조회 전용' }}</p>
+              <p>결론 {{ row.finalDecision ? decisionLabel[row.finalDecision] : '미확정' }} · {{ safetySummary(row) }}</p>
+            </template>
+          </DataList>
         </template>
       </section>
     </template>
