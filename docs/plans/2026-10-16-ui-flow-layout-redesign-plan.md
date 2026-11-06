@@ -5216,7 +5216,7 @@ Claude 직접 검사(사용자 전달): `git diff --check`·미추적7파일 공
 - Consumes: `FilterBar`·`DataList`(Task 19), `UiSidePanel`(Task 7), `UiConfirmDialog`(Task 4), `getAdminAttention`(Task 21), 기존 관리자 서비스
 - Produces: 없음(화면)
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 it("관리자 화면은 중복 탭 없이 화면별 제목과 경로 안내를 갖는다", async () => {
@@ -5310,10 +5310,159 @@ it.each(["/admin/users", "/admin/records/consultations", "/admin/records/audit"]
 });
 ```
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/admin src/pages` / Expected: FAIL
-- [ ] **Step 3: 구현** — `AdminPage.vue`: 경로별 `UiBreadcrumb [관리, 화면]` + `h1`(사용자/상담 기록/감사 기록) + 한 줄 설명(Task 5 문구), `local-tabs` 삭제. **PC 최적화(U2)**: 세 관리 화면의 목록은 모두 `DataList :cards="false"`(카드 전환 없음, 표 영역 안 가로 스크롤)와 `FilterBar more-layout="inline"`(아래 패널 없음)을 씁니다. 오른쪽 패널(`UiSidePanel`)은 기존 규칙대로 화면 폭을 넘지 않습니다. `AdminUsersPanel`: `FilterBar`(검색 + 칩 전체·사용 중·사용 중지·확인 필요) + `DataList`(카드 전환 없음) + 행 클릭 시 `UiSidePanel title="{이름} 계정"` 안에 기존 계정 관리 대화상자 내용(정보 dl, `[로그인 차단 다시 맞추기]`(문구 변경), 역할 변경, 비밀번호 초기화, 사용 중지/다시 사용 — 기존 2단계 확인 유지)과 “담당 진행 상담 N건”(기존 `searchConsultations({ assignee: id, status: "OPEN", limit: 50 })`, 50 이상이면 “50건 이상”). 배지 ‘로그인 차단 동기화 필요’ → ‘로그인 차단 확인 필요’. `[사용자 등록]`만 대표 버튼. `AdminRecordsPanel`: 이중 `fieldset` 삭제, `FilterBar`(검색 + 칩 전체·일반·삭제됨, 더보기: 담당자·상태·유형 칩·기간), 행 = `RouterLink “상담 열기”` + `details[data-test="row-menu"] > summary “⋯”` 안 `button.secondary-button “개정 이력”` · `hr` · `button.danger-button[data-test="delete-open"] “상담 삭제…”`, 삭제는 `UiConfirmDialog`(대상: 환자·회차·상담일, 본문: 영향 문장 + `UiField label="삭제 사유" required` textarea, `confirm-disabled`=사유 공백), 결과 확인 대기 줄은 기존 동작 유지. **결과 불명 대기 유지(재검토 N5)** — 현행 `AdminRecordsPanel.vue:81`의 조건을 그대로 옮깁니다: `:busy="busy"`, `:cancel-disabled="!!requests.pending[selected.id]"`, `:confirm-disabled="!reason.trim() || !fresh || !!requests.pending[selected.id]"`, 사유 `textarea :disabled="busy || !!requests.pending[selected.id]"`, 대기 중이면 본문에 `[같은 요청으로 결과 확인]`(`data-test="delete-recover"`, `remove(selected.id)`, `:disabled="busy"`)·`[닫고 나중에 확인]`(`selected = null`, `:disabled="busy"`), `@cancel="!busy && !requests.pending[selected.id] && (selected = null)"`(현행 `@close`와 같은 조건), `@confirm="remove()"`. `remove()`·`fail()`의 오류 처리(4xx면 `requests.clear`·`selected = null`로 창 닫힘, 네트워크·5xx면 대기 유지)와 `requests.pending` 보관은 바꾸지 않습니다. 감사(2026-10-18 Codex 지적 14 — **기존 `auditSearchSchema`만 사용, 서버·계약 변경 없음**): 빠른 분류 칩은 기존 단일 값 필터의 조합으로만 만듭니다 — `시술자·관리자 업무(기본)` = `actorType: "STAFF"`(U5: 이름만 변경), `로그인 성공` = `action: "LOGIN_SUCCEEDED"`, `로그인 실패` = `action: "LOGIN_FAILED"`, `계정 관리` = `actorType: "STAFF", entityType: "APP_USER"`, `질문지 제출` = `action: "QUESTIONNAIRE_SUBMITTED"`(재검토 F7: 공개 링크 행위자에는 질문지 사진 업로드 기록도 섞이므로 행위로 거름), `전체` = 조건 없음. 현재 페이지 결과를 화면에서 다시 거르지 않습니다. 기간·행위자·결과는 더보기. 위치 표시는 총건수 없이 `“{start}–{end}번째 기록”` + `[이전] [다음]`(다음은 `nextCursor`가 있을 때만, 이전은 화면이 기억한 커서 스택). 상세는 `UiSidePanel`, 수집 범위 설명은 `details data-tech “수집 범위 안내”`. 모든 버튼에 `primary-button|secondary-button|danger-button` 중 하나. `HomePage`: 관리자면 `getAdminAttention()` 카드(`data-test="attention"`, 각 줄은 `RouterLink`로 사용자 화면·상담 목록 필터 이동).
-- [ ] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(계정관리 결과 불명·FAILED 동기화·삭제 재전송 기존 테스트 포함)
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/web -- src/components/admin src/pages` / Expected: FAIL
+- [x] **Step 3: 구현** — `AdminPage.vue`: 경로별 `UiBreadcrumb [관리, 화면]` + `h1`(사용자/상담 기록/감사 기록) + 한 줄 설명(Task 5 문구), `local-tabs` 삭제. **PC 최적화(U2)**: 세 관리 화면의 목록은 모두 `DataList :cards="false"`(카드 전환 없음, 표 영역 안 가로 스크롤)와 `FilterBar more-layout="inline"`(아래 패널 없음)을 씁니다. 오른쪽 패널(`UiSidePanel`)은 기존 규칙대로 화면 폭을 넘지 않습니다. `AdminUsersPanel`: `FilterBar`(검색 + 칩 전체·사용 중·사용 중지·확인 필요) + `DataList`(카드 전환 없음) + 행 클릭 시 `UiSidePanel title="{이름} 계정"` 안에 기존 계정 관리 대화상자 내용(정보 dl, `[로그인 차단 다시 맞추기]`(문구 변경), 역할 변경, 비밀번호 초기화, 사용 중지/다시 사용 — 기존 2단계 확인 유지)과 “담당 진행 상담 N건”(기존 `searchConsultations({ assignee: id, status: "OPEN", limit: 50 })`, 50 이상이면 “50건 이상”). 배지 ‘로그인 차단 동기화 필요’ → ‘로그인 차단 확인 필요’. `[사용자 등록]`만 대표 버튼. `AdminRecordsPanel`: 이중 `fieldset` 삭제, `FilterBar`(검색 + 칩 전체·일반·삭제됨, 더보기: 담당자·상태·유형 칩·기간), 행 = `RouterLink “상담 열기”` + `details[data-test="row-menu"] > summary “⋯”` 안 `button.secondary-button “개정 이력”` · `hr` · `button.danger-button[data-test="delete-open"] “상담 삭제…”`, 삭제는 `UiConfirmDialog`(대상: 환자·회차·상담일, 본문: 영향 문장 + `UiField label="삭제 사유" required` textarea, `confirm-disabled`=사유 공백), 결과 확인 대기 줄은 기존 동작 유지. **결과 불명 대기 유지(재검토 N5)** — 현행 `AdminRecordsPanel.vue:81`의 조건을 그대로 옮깁니다: `:busy="busy"`, `:cancel-disabled="!!requests.pending[selected.id]"`, `:confirm-disabled="!reason.trim() || !fresh || !!requests.pending[selected.id]"`, 사유 `textarea :disabled="busy || !!requests.pending[selected.id]"`, 대기 중이면 본문에 `[같은 요청으로 결과 확인]`(`data-test="delete-recover"`, `remove(selected.id)`, `:disabled="busy"`)·`[닫고 나중에 확인]`(`selected = null`, `:disabled="busy"`), `@cancel="!busy && !requests.pending[selected.id] && (selected = null)"`(현행 `@close`와 같은 조건), `@confirm="remove()"`. `remove()`·`fail()`의 오류 처리(4xx면 `requests.clear`·`selected = null`로 창 닫힘, 네트워크·5xx면 대기 유지)와 `requests.pending` 보관은 바꾸지 않습니다. 감사(2026-10-18 Codex 지적 14 — **기존 `auditSearchSchema`만 사용, 서버·계약 변경 없음**): 빠른 분류 칩은 기존 단일 값 필터의 조합으로만 만듭니다 — `시술자·관리자 업무(기본)` = `actorType: "STAFF"`(U5: 이름만 변경), `로그인 성공` = `action: "LOGIN_SUCCEEDED"`, `로그인 실패` = `action: "LOGIN_FAILED"`, `계정 관리` = `actorType: "STAFF", entityType: "APP_USER"`, `질문지 제출` = `action: "QUESTIONNAIRE_SUBMITTED"`(재검토 F7: 공개 링크 행위자에는 질문지 사진 업로드 기록도 섞이므로 행위로 거름), `전체` = 조건 없음. 현재 페이지 결과를 화면에서 다시 거르지 않습니다. 기간·행위자·결과는 더보기. 위치 표시는 총건수 없이 `“{start}–{end}번째 기록”` + `[이전] [다음]`(다음은 `nextCursor`가 있을 때만, 이전은 화면이 기억한 커서 스택). 상세는 `UiSidePanel`, 수집 범위 설명은 `details data-tech “수집 범위 안내”`. 모든 버튼에 `primary-button|secondary-button|danger-button` 중 하나. `HomePage`: 관리자면 `getAdminAttention()` 카드(`data-test="attention"`, 각 줄은 `RouterLink`로 사용자 화면·상담 목록 필터 이동).
+- [x] **Step 4: 통과 확인** — Run: `npm run test --workspace @outfoot/web` / Expected: PASS(계정관리 결과 불명·FAILED 동기화·삭제 재전송 기존 테스트 포함)
+- [x] **Step 5: 검토 준비**
+
+---
+
+### Task22 실행 기록 — 2026-11-06 Codex
+
+**Task22 구현·로컬 검증 완료 / Claude 검토 대기. DONE 아님.** 사용자 요청의 2-1 → 2-2 → 2-3 → 2-4를 현재 main에서 순차 구현했다. Task22 커밋·푸시는 하지 않았다.
+
+**선행 Task21 종료:** 착수 시 main/19040e1·미커밋16파일(수정9/신규7)을 대조하고 기존 공개741파일 지문이 보완 검증 기준과 같음을 확인했다. `docs/10_API_CONTRACT.md:244`의 엔드포인트 표만 ‘사용 중지 직원(역할 무관)의 진행 상담’으로 정리하고 보완 전 이력을 보존했다. 사용자 전달 Claude ‘재검토 통과’와 완료는 위 Task21 절·README·작업 목록에 기록했다. 이 문서 정리 단계에는 코드 테스트를 반복하지 않았다.
+
+- `69bac1088c5b0d80055495d71bf2832b8f436a3a` — Task21 15파일: README.md, apps/web/src/services/adminAttention.ts·adminAttention.test.ts, docs/10_API_CONTRACT.md·14_ACCEPTANCE_TESTS.md·15_TASKS.md, 이 실행 계획, packages/api-core/src/app.test.ts·modules/workspace/attention.ts·attention.test.ts·routes.ts·routes.test.ts, packages/contracts/src/adminAttention.ts·adminAttention.test.ts·index.ts.
+- `ca59845e464b473f4833a134650937ab470c10ea` — 잔여 계획 `docs/plans/2026-11-05-remaining-work-plan.md` 1파일.
+- 각 커밋은 파일을 명시해 추가하고 포함 목록을 대조했다. 두 번째 커밋 직후 `git status --short` 출력0(깨끗함)을 확인한 뒤에만 Task22를 시작했다. 아래 검사 수치는 Task21의 이전 Codex/Claude 실행과 합산하지 않는다.
+
+**착수 전 확인 1~5와 계획 대비 판단**
+
+1. 실제 테스트는 `appRoot`, `bodyGet`, `bodyButton`과 Teleport 공통 모달 층을 사용한다. 예제의 행 링크는 실제 계정 버튼, 삭제 창은 `role=alertdialog`/공통 `data-test=confirm`으로 바꿨다. 실제 상담/환자 회귀 파일은 `ConsultationsPage.test.ts`·`PatientsPage.test.ts`이며 처음 사용한 개별 Panel 파일 필터는 존재하지 않아 선택되지 않았다. 이후 실제 파일/디렉터리로 검사했다.
+2. DataList의 `rowTo`를 선택 사항으로 하고 `primary` 슬롯을 추가했다. 계정은 실제 button, 기록 첫 칸은 정적 내용, 상담 이동은 별도 실제 링크다. 슬롯 사용 시 행 덮개 링크가 생기지 않아 메뉴/패널 버튼과 겹치지 않는다. 기존 상담·환자 행 링크와 CSS 덮개 규칙은 유지했다. Safari의 실제 덮개 위치는 Task23이다.
+3. FilterBar는 `help`·`chipLegend`를 받되 기존 이름/전화번호 도움말·‘진행 상태’ 기본값을 유지한다. 감사 자유 검색을 숨기는 `showSearch`, 삭제 대기 입력 잠금을 유지하는 `disabled`, 기존 관리자 검색80자 제한을 위한 `maxLength`도 최소 확장했다. 기본값은 기존 소비자의 동작을 유지한다. 관리자 세 목록은 cards=false, more-layout=inline이다.
+4. `listAssignees()`는 사용 중인 시술자만 제공하므로 사용 중지 관리자까지 일반 상담 목록 필터로 표현할 수 없다. 카드 줄은 **`/admin/users?userId=<계정 UUID>`의 계정 패널**로 연결했다. 목록에서 확인한 계정만 열고 닫을 때 대상 query를 지운다. 패널의 ‘담당 진행 상담’에서 처음50건의 수와 상담 링크를 제공한다. 환자 검색 원문은 URL/새 저장소에 넣지 않는다.
+5. 웹 `searchConsultations()`는 `{ data, logDetail }`이 아니라 envelope를 벗긴 응답을 반환한다. 패널은 `{ assignee: id, status: 'OPEN', limit: 50 }`로 조회하고 `nextCursor`가 있을 때만 ‘50건 이상’으로 표시한다. Task21 서버/계약은 변경하지 않았다.
+
+**묶음별 구현**
+
+- 2-1: 경로별 사용자/상담 기록/감사 기록 h1·‘관리’ 경로 안내·한 줄 설명, 중복 local-tabs 제거. 공통 목록/필터 최소 확장. 오른쪽 패널은 기존 `min(420px, 100%)` 규칙을 재사용한다.
+- 2-2: 전체/사용 중/사용 중지/확인 필요 칩과 이름·아이디 검색, 계정 오른쪽 패널, ‘로그인 차단 확인 필요’ 문구. 기존 인라인 2단계 확인·FAILED 재조회·결과 불명 재확인·예약 이어서 하기/취소·본인 제한·임시 비밀번호1회 전달은 유지한다. 별도 `AssignedConsultations.vue`는 담당 상담 조회의 로딩/실패/0건/페이지 한계를 분리하고 패널 변경·닫힘·세션/기관 변경·언마운트 뒤 응답을 폐기한다. 실제 권한은 기존 API가 검사한다.
+- 2-3: 상담 기록 검색·삭제 칩·inline 상세 필터, 상담 열기+행 메뉴, 개정/감사 상세 오른쪽 패널. 삭제는 UiConfirmDialog로 옮겨 사유/대상/영향과 결과 불명 잠금을 유지했다. **remove()/fail() 본문은 착수 코드와 바이트 단위 동일**이고 pending 저장소는 수정하지 않았다. 감사6분류는 단일 값 API 조건만 사용하며 직전 분류 조건을 제거하고 응답 행을 재필터링하지 않는다. 커서 스택·위치·이전/다음과 마지막 제출 조건을 기억하며 새 조회 세대로 늦은 응답을 폐기한다. 뒤 페이지가 비어도 이전은 남긴다. 수집 범위는 기본 접힌 details다.
+- 2-4: `AdminAttentionCard.vue`를 HomePage에 연결했다. ADMIN만 요청/표시하고 작업함과 독립적인 로딩/0건/오류/재시도·atLeast를 표시한다. 사용 중지 담당자를 시술자로 한정하지 않으며 정상 카드 행동은 이동 링크뿐이다. 사용자/역할/기관 변경·언마운트 뒤 응답은 폐기한다.
+- 별도 조회 부품2개로 비동기 수명을 분리했고, AdminHistoryView는 기존 조회 전용 렌더를 그대로 재사용하여 변경하지 않았다. 기존 시안이 같은 계정 패널을 소비하므로 `PreviewPages.test.ts`의 제목·상태 칩·패널 초점 기대만 변경했다(시안 코드 변경 없음). 이는 Task22 결정에 따른 기대 수정이다. Task18 ADMIN 카드 숨김 기대도 이번 연결에 맞춰 수정했다.
+
+**RED → GREEN — 이번 직접 실행** (로그 디렉터리 `/private/tmp/outfoot-task22/`)
+
+| 묶음 | RED | GREEN | 로그 |
+| --- | --- | --- | --- |
+| 2-1 공통·틀 | 5실패/8통과 | 2파일13통과 | red-21.log / green-21.log |
+| 2-2 계정 패널 | 10실패 | 사용자/공통/기존 상담·환자/Node 계정 서비스 7파일163통과 | red-22.log / green-22.log |
+| 2-3 기록 | 9실패/7통과 | 16통과 | red-23.log / green-23.log |
+| 2-3 빈 후속 페이지 추가 회귀 | 1실패/16통과 | 17통과 | red-23-empty-page.log / green-23-empty-page.log |
+| 2-4 홈 카드 | 7실패/23통과 | 30통과 | red-24.log / green-24.log |
+| 시안 소비 테스트 기대 갱신 | 전체 검사에서3실패(이전 제목/select/제목 초점) | 해당10통과 | full-test.log / green-preview-consumer.log |
+
+중간 계정 검사에서 테스트가 `expire()`를 토큰 없이 호출해 로그아웃되지 않은 사례는 실제 `logout()` 흐름으로 고쳤다. 기존 계정 변경 테스트에는 새 담당 상담 조회의 빈 응답 대역을 제공하고, 그 조회의 성공/실패/경계/늦은 응답은 별도 신규 테스트에서 검사했다. 수치들은 서로 겹치는 독립 실행이며 합산하지 않는다.
+
+**최종 직접 검사**
+
+| 명령 | 결과 | 로그 |
+| --- | --- | --- |
+| 사용자 지정 관련 web 검사 | 11파일234건 통과 | related-final.log |
+| npm test (권한 절차 후 최종) | 종료0, **2,170건**. 웹73파일1,282건 포함 | full-test-authorized.log |
+| npm run typecheck | 전체 통과 | typecheck-final.log |
+| npm run lint -- --max-warnings=0 | 경고0 통과 | lint-final.log |
+| npm run build | 기존 웹 빌드·번들 검사 통과 | build.log |
+| npm run web:build-node | Node 웹 빌드·번들 검사 통과 | build-node.log |
+| git diff --check·미추적 파일 공백·변경 범위 대조 | 통과 | whitespace-scope.log |
+
+최초 전체 실행은 임시 HTTP listen EPERM(API30/어댑터15 실패), contracts의 Vitest fork 시작 대기 시간초과9건, 별도 시안 기대3건 실패로 종료1이었다(`full-test.log`). 권한 절차 후 재실행에서는 HTTP/worker 차단이 재현되지 않았고 시안3건만 남았다(`full-test-authorized-before-preview-update.log`). 기대 갱신 후 위 최종 전체 실행이 통과했다. scripts 단계는 최종 성공 실행에서만 실행됐다. 초기 lint1오류/44경고는 사용하지 않는 구조 분해 변수와 변경 Vue 템플릿 서식이었으며 해당 파일만 고친 뒤 전체 경고0을 확인했다. 양쪽 빌드의 기존500kB 청크 경고는 유지한다. 서버/공유 계약을 바꾸지 않았으므로 `functions:check`는 이번에 생략했다.
+
+**범위·증거 제한 / Claude 확인점**
+
+변경은 웹 소스·소비 테스트와 관련 문서뿐이다. 서버·공유 계약·SQL·마이그레이션·권한·접수/역할 변경/재배정/삭제·감사 정책·질문 정의·임상·동의 정책 변경0. 커밋2개는 Task21/계획만 포함하며 Task22는 미커밋이다. 기존 DB/Docker/서버·복원 대상/자료/볼륨/private 설정·원격·유료 호출·실제 환자 자료 조작 없음. 새 의존성/lockfile 변경 없음.
+
+**Task22 변경 파일22개(수정18·신규4):**
+
+| 위치 | 파일 |
+| --- | --- |
+| apps/web/src/components/lists | DataList.vue, FilterBar.vue, lists.test.ts |
+| apps/web/src/components/admin | AdminUsersPanel.vue, AdminUsersPanel.test.ts, AdminUsersPanel.task22.test.ts(신규), AssignedConsultations.vue(신규), AdminRecordsPanel.vue, AdminRecordsPanel.test.ts, AdminAttentionCard.vue(신규) |
+| apps/web/src/pages | AdminPage.vue, AdminPage.test.ts(신규), HomePage.vue, HomePage.test.ts, PreviewPages.test.ts |
+| 문서 | README.md, docs/04_SCREENS.md, docs/07_DESIGN_SYSTEM.md, docs/14_ACCEPTANCE_TESTS.md, docs/15_TASKS.md, docs/plans/2026-10-16-ui-flow-layout-redesign-plan.md, docs/plans/2026-11-05-remaining-work-plan.md |
+
+대역·메모리·jsdom 및 테스트 소유 임시 HTTP 검사이며 실제 DB/Auth 격리·복호화 장애 주입·대규모 성능·실제 PC/모바일 배치·키보드/화면 낭독기 검수 증거가 아니다. 실제 버튼의 네이티브 키보드 의미와 공통 모달의 DOM 초점은 유지하지만 Enter/Space·inert·가림/가로 스크롤의 실기기 확인은 Task23이다. Task19 재시도 검색 기준/회차 머리글/종결 문구/Safari 덮개, Task20 N01/선택/P12, Task21 전용 건수 조회, Task15 P3-3·Task16 증거 제한·Task23·운영 승인·M07/M08·T18A 원문을 보존한다.
+
+Claude는 ① DataList 기본 링크와 primary 버튼/메뉴 경계 ② 계정 보호 흐름과 늦은 담당 상담 응답 ③ 삭제 결과 불명 잠금·4xx/5xx와 pending 동일 요청 ④ 감사 칩 조건 초기화/커서 source·필터 변경·빈 페이지 ⑤ 비활성 ADMIN 계정 패널 이동과 독립 홈 요약 수명을 우선 재검토한다. 다음 단계는 Claude 검토이며 Task23 이후를 자동 시작하지 않는다.
+
+---
+
+### Task22 Claude 검토 결과(2026-11-06)
+
+**사용자 전달 Claude 판정: 보완 필요 — 필수 P2 1건, 선택 P3 2건.** 위 ‘Task22 실행 기록 — 2026-11-06 Codex’는 보완 전 실행 이력이며 당시 수치/설명은 수정하지 않는다. 다음은 보완 전 Claude 직접 검사로, 아래 Codex 실행과 합산하지 않는다.
+
+- `git diff --check`, 신규4파일 공백·파일 끝 검사 통과.
+- 관련 회귀 명령18파일483건 통과, 웹 typecheck와 변경/신규 코드15파일 eslint 통과.
+- 저장소 밖 임시 폴더의 jsdom 재현2건: 삭제 네트워크 실패 뒤 감사 전환/상담 재마운트에서 자동 조회가0회인 현상, 상담2페이지에서 감사 전환·복구409 후 재시도에 상담 조건/커서가 섞이는 현상.
+- P2: load()의 새 pending 시작 조건이 자동 조회까지 막음. P3-1: 칩/삭제 후 재조회에 미제출 검색어·더보기 값이 반영되고 숫자도 입력값 기준. P3-2: 홈의 로그인 차단 확인 링크가 사용자 ‘확인 필요’ 칩을 선택하지 않음.
+
+#### Task22 검토 보완 실행 — 2026-11-06 Codex
+
+**Task22 보완 구현·로컬 검증 완료 / Claude 재검토 대기. DONE 아님.** 시작 시 main/HEAD `ca59845e464b473f4833a134650937ab470c10ea`, 기존22파일(수정18·미추적4), 스테이징0을 확인했다. 이전 검증 지문과 공개745파일이 일치했으며 기존 작업을 보존하고 그 위에서만 보완했다. 사용자 지정 현재 트리·무커밋·무하위 에이전트 경계를 따랐다.
+
+| 항목 | 이번 처리와 판단 |
+| --- | --- |
+| P2 | load() 시작 조건의 pending 검사를 제거하고 busy/권한 검사는 유지했다. 최초 열기·mode/세션 변경 자동 조회는 대기 중에도 실행한다. 별도 auto 인자를 늘리지 않고 사용자 진입점 submit/chooseChip/nextPage/previousPage/retry에서 pending을 검사한다. 기존 FilterBar disabled·페이지 disabled·재시도 숨김·삭제 열기 잠금도 유지한다. |
+| P2 상태 초기화 | mode/세션 watch에서 appliedFilters·appliedBody와 attempt를 현재 화면 기본 조건/첫 페이지로 초기화한다. 감사 기본 요청은 `{ cursor: null, actorType: "STAFF" }`이며 상담 query/deletion/concernTypes와 이전 상담 커서를 재사용하지 않는다. |
+| P3-1 | filters는 입력 중인 값, appliedFilters/appliedBody는 적용한 조건이다. FilterBar submit 출처 search/chip을 받고 search(검색/Enter/필터 적용)만 현재 입력 전체를 적용한다. chip은 마지막 적용 조건에서 분류만 바꾼다. 감사 actorId/result/from/to도 명시 적용 전에는 보내지 않는다. 더보기 숫자와 삭제 성공 후 load()는 적용한 조건을 따른다. |
+| P3-2 | 홈 링크에 `filter=ATTENTION`을 넣고 사용자 화면은 ALL/ACTIVE/INACTIVE/ATTENTION 단일 값만 반영한다. 칩 변경 시 URL도 맞추고 ALL은 filter를 제거한다. 잘못된 값/배열은 무시·제거하며 기존 userId 패널 이동/닫기와 함께 동작한다. 개인정보나 검색 원문을 URL에 추가하지 않는다. |
+
+**보완 전 기록 정정:** 초기 Task22에서 load()에 pending 시작 조건을 추가했지만 실행 기록에는 이 변경을 따로 적지 않았다. 위 ‘결과 불명 잠금을 유지했다’는 기록만으로 자동 조회 차단을 설명할 수 없었다. 이번에 해당 조건을 제거하여 자동 조회와 사용자 조작을 구분했고, 목록과 대기 줄이 함께 보이도록 복구했다. `remove()`·`fail()` 본문은 보완 시작 시점과 동일하며 requests.pending 저장소·동일 대상/키/버전/사유·취소/Esc/입력 잠금·닫고 나중에 확인·4xx 대기 해제/네트워크·5xx 유지 동작은 변경하지 않았다.
+
+#### RED → GREEN
+
+로그 기준 디렉터리: `/private/tmp/outfoot-task22-review-fixes/`. 각 묶음은 중복 테스트를 포함하므로 합산하지 않는다.
+
+| 묶음 | 보완 전 RED | 보완 후 GREEN | 로그 |
+| --- | --- | --- | --- |
+| P2 | AdminRecordsPanel 4실패/17통과 | 21통과 | red-p2.log / green-p2.log |
+| P3-1 | AdminRecordsPanel 4실패/21통과 | 25통과 | red-p3-1.log / green-p3-1.log |
+| P3-2 | 사용자 Task22/홈 2파일9실패/40통과 | 기존 사용자·시안까지 4파일87통과 | red-p3-2.log / green-p3-2.log |
+
+- P2는 실제 대기 생성 뒤 재마운트·감사 전환·세션 ID 변경의 조회1회/행/대기 줄, disabled 폼/칩/필터 적용/다음 클릭과 직접 submit 이벤트의 무조회, 재시도 숨김·삭제 잠금을 확인했다. 삭제 실패 시 기존 fresh=false 때문에 이전 버튼도 숨겨진다. 상담2페이지 → 감사 → 복구409 → 다시 시도는 감사 스키마에 맞는 기본 조건만 보낸다. 기존 취소/Esc/사유 고정·동일 요청 재확인·4xx/5xx 테스트를 함께 유지했다.
+- P3-1은 미제출 이름+칩, 미적용 더보기+칩/숫자, 삭제 성공 재조회, 감사 행위자/결과/기간+칩을 추가했다. 첫 실행은 adminUsers 전체 mock이 clearAccountRequests export를 가려 로그인 fixture 단계에서25건 실패했다(`p3-1-test-setup-error.log`). 이를 기능 RED로 계산하지 않고 partial mock으로 수정한 뒤 P3-1 구현만 되돌려4건의 기능 실패를 확인하고 다시 구현하여 GREEN을 확인했다.
+- P3-2는 홈 링크를 실제 사용자 패널에 연결한 검사1건과 허용4값/잘못된3값/userId 공존8건을 추가했다. 기존 테스트의 정책 기대를 바꾸거나 실패 테스트를 제외하지 않았다.
+
+#### 이번 직접 실행한 검사
+
+| 명령 | 결과 | 로그 |
+| --- | --- | --- |
+| `npm test --workspace @outfoot/web -- src/components/lists src/components/admin src/components/consultations src/components/patients src/pages/AdminPage.test.ts src/pages/HomePage.test.ts src/pages/PreviewPages.test.ts src/services/adminUsersNode.test.ts src/services/adminAttention.test.ts src/app/uiCopy.test.ts src/components/ui` | 18파일500건 통과, 종료0 | related.log |
+| `npm test` | 권한 절차 후 전체2,187건 통과, 종료0. 웹73파일1,299건 포함 | full-test-authorized.log |
+| `npm run typecheck` | 전체 통과, 종료0 | typecheck.log |
+| `npm run lint -- --max-warnings=0` | 전체 경고0, 종료0 | lint-verified.log |
+| `npm run build` | 기존 웹 빌드·번들 비밀값 검사 통과, 종료0 | build-verified.log |
+| `npm run web:build-node` | Node 웹 빌드·번들 비밀값 검사 통과, 종료0 | web-build-node.log |
+| `git diff --check`, 미추적4파일 줄 끝 공백/파일 끝 검사 | 통과 | whitespace.log |
+| 기준 지문·작업 트리·보호 본문/후속 대조 | 기존22파일 보존, 이번 수정13파일, 범위 밖 변경0·추가0·삭제0·스테이징0 | scope.json / verified-files.json |
+
+전체2,187건은 API50 + 웹1,299 + Worker5 + api-core393 + contracts147 + questionnaire34 + adapters32 + Auth PoC5 + storage-local3 + scripts155 + DB 도구49 + container 도구15다. 이번 부분 검사/RED/GREEN과 전체, 이전2,170건/234건, Claude483건을 합산하지 않는다.
+
+첫 전체 실행(`full-test.log`)은 테스트 소유 임시 HTTP listen EPERM으로 API30건·어댑터15건이 실패해 종료1이었고 scripts 단계까지 진행하지 못했다. 환경 차단으로 구분하고 정해진 권한 절차 후 같은 명령을 다시 실행했다. 기존 DB/Docker/업무 서버는 시작·중지·재설정하지 않았다. 최초 lint(`lint.log`)의 Vue 속성 순서 경고4건은 해당 파일 순서를 정리한 뒤 경고0으로 확인했다. 빌드의 기존500kB 청크 경고는 남는다. 서버·공유 계약을 바꾸지 않아 `functions:check`는 생략했다.
+
+#### 변경 범위와 다음 검토
+
+이번에는 기존22파일 중 아래13파일만 추가 수정했다. 미추적4파일도 그대로 보존했으며 새 저장소 파일을 만들지 않았다.
+
+- 웹 소스3: `apps/web/src/components/admin/AdminRecordsPanel.vue`, `AdminUsersPanel.vue`, `AdminAttentionCard.vue`.
+- 테스트3: `apps/web/src/components/admin/AdminRecordsPanel.test.ts`, `AdminUsersPanel.task22.test.ts`, `apps/web/src/pages/HomePage.test.ts`.
+- 문서7: `README.md`, `docs/04_SCREENS.md`, `docs/07_DESIGN_SYSTEM.md`, `docs/14_ACCEPTANCE_TESTS.md`, `docs/15_TASKS.md`, 이 계획의 Task22 보완 절, `docs/plans/2026-11-05-remaining-work-plan.md` 현재 기준.
+
+서버/공유 계약/SQL/권한, 삭제·감사·계정·접수·역할 변경·재배정 정책, 질문 정의·임상·동의 정책은 바꾸지 않았다. 기존 Task19/20/21 후속·Task15 P3-3·Task16 증거 제한·Task23 이후 계획·운영 승인·M07/M08·T18A 원문을 유지한다. 복원 대상/자료/볼륨/private 설정·원격 자원·유료 호출·실제 환자 자료를 조작하지 않았다. 커밋·푸시·별도 worktree·하위 에이전트 생성 없음.
+
+합성 대역·메모리·jsdom 및 테스트 소유 임시 HTTP 검사이며 실제 DB/Auth 격리·복호화 장애 주입·대규모 성능·실제 PC 배치·키보드·화면 낭독기/실기기 검수는 미실행이다. jsdom의 disabled/초점/DOM 기대를 실제 접근성 검수로 해석하지 않는다. 다음은 **Claude 재검토**로, 자동 조회/사용자 잠금 분리·감사 조건/커서 초기화·적용/입력 분리·filter/userId URL 공존을 확인한다. 후속 작업을 자동 시작하지 않는다.
+
+---
+
+### Task22 완료·커밋 인계 — 2026-11-06
+
+**Task22 DONE — 관리자 화면·홈 확인 카드와 로컬 회귀 범위.** 사용자 전달 Claude 재검토는 ‘재검토 통과, 추가 필수 보완 없음, 새 발견 없음’이다. Claude 직접 공백/신규4파일 파일 끝·관련18파일500건·웹 typecheck·변경 코드11파일 eslint 통과와 저장소 밖 P2 재현2건 재실행 결과를 기록한다. 감사 전환 조회0→1회, 재마운트 조회1→2회(행1), 교차 화면 회복 후 재시도는 `{"cursor":null,"actorType":"STAFF"}`였다. remove()/fail() 본문은 HEAD와 같다는 검토 결과다.
+
+이는 사용자 전달 Claude 증거이며 이전 Codex 전체2,187건 등과 합산하지 않는다. 이번 완료 준비는 이전 검증 지문과 main/ca59845·22파일(수정18·신규4) 일치를 확인한 뒤 문서만 갱신한다. 코드 테스트는 반복하지 않고 공백·미추적 파일 끝·명시적 커밋 대상 범위를 대조한다. 로컬 커밋1개 후 깨끗한 작업 트리에서만 별도 승인된 Task23 3단계를 시작하며 푸시하지 않는다.
+
+실제 PC·좁은 폭 배치, Safari 행 덮개, inert, 키보드·화면 낭독기, 실제 DB/Auth는 이 완료 범위에 포함하지 않는다. 기존 후속·Task16 증거 제한·운영 승인·M07/M08·인프라 보존 경계를 유지한다. 아래 검토 대기 표기는 당시 이력이다.
 
 ---
 

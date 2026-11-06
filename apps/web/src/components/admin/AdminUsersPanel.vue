@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { displayNameMaxLength, loginIdSchema, normalizeLoginId, type AdminUser, type AdminUserCredentialResponse, type AuthSyncResult, type StaffRole } from "@outfoot/contracts";
+import DataList from "../lists/DataList.vue";
+import FilterBar from "../lists/FilterBar.vue";
+import UiSidePanel from "../ui/UiSidePanel.vue";
+import AssignedConsultations from "./AssignedConsultations.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
@@ -26,6 +30,7 @@ type Confirming = "deactivate" | "reactivate" | "role" | "reset" | "resume" | "c
 const session = useSessionStore();
 const nodeMode = isNodeWeb();
 const router = useRouter();
+const route = useRoute();
 const users = ref<AdminUser[]>([]);
 const recentLogins = ref<Record<string,string|null>>({});
 const recentLoginError = ref(false);
@@ -69,7 +74,7 @@ const visibleUsers = computed(() => users.value.filter((user) => {
   const matchesFilter = filter.value === "ALL"
     || (filter.value === "INACTIVE" ? user.status === "INACTIVE"
       : filter.value === "ATTENTION" ? needsAttention(user)
-        : user.role === filter.value && user.status !== "INACTIVE");
+        : user.status === "ACTIVE");
   return matchesText && matchesFilter;
 }));
 const selected = computed(() => users.value.find((user) => user.id === selectedId.value) ?? null);
@@ -358,10 +363,38 @@ function cancelProvisioning(user: AdminUser): Promise<void> {
   });
 }
 
-watch([() => session.userId,() => session.isAdmin,() => session.status], () => {
-  credential.value=null;
-  if(!session.isAdmin){loadSequence++;users.value=[];recentLogins.value={};selectedId.value=null;createOpen.value=false;}
+// URL에는 허용한 상태 칩만 쓰며 검색 입력이나 계정 정보는 추가하지 않습니다.
+const userFilters = ['ALL', 'ACTIVE', 'INACTIVE', 'ATTENTION'];
+watch(() => route.query.filter, (value) => {
+  filter.value = typeof value === 'string' && userFilters.includes(value) ? value : 'ALL';
+  if (value !== undefined && value !== filter.value) {
+    const query = { ...route.query }; delete query.filter;
+    void router.replace({ query });
+  }
+}, { immediate: true });
+function chooseUserFilter(value: string): void {
+  if (!userFilters.includes(value)) return;
+  filter.value = value;
+  const query = { ...route.query };
+  if (value === 'ALL') delete query.filter;
+  else query.filter = value;
+  void router.replace({ query });
+}
+
+// 계정 패널 링크는 목록에서 확인한 계정만 열며, 조회에 기관·역할 근거를 보내지 않습니다.
+watch([() => route.query.userId, () => loadState.value], () => {
+  const id = route.query.userId;
+  if (typeof id === "string" && loadState.value === "ready" && users.value.some(user => user.id === id)) selectedId.value = id;
 });
+function closeAccount(): void {
+  selectedId.value = null;
+  if (route.query.userId) { const query = { ...route.query }; delete query.userId; void router.replace({ query }); }
+}
+watch([() => session.userId, () => session.role, () => session.status, () => session.me?.organization.id], () => {
+  loadSequence++; credential.value = null; users.value = []; recentLogins.value = {}; selectedId.value = null; createOpen.value = false;
+  pageMessage.value = null; listNotice.value = null;
+  if (session.status === "authenticated" && session.isAdmin) void load();
+}, { flush: "sync" });
 onMounted(load);
 onUnmounted(() => {
   disposed = true;
@@ -380,10 +413,10 @@ onUnmounted(() => {
     </div>
     <UiNotice v-if="listNotice" :title="listNotice.title" :tone="listNotice.tone" live>{{ listNotice.body }}</UiNotice>
     <UiNotice v-if="pageMessage" :title="pageMessage.title" :tone="pageMessage.tone" live>{{ pageMessage.body }}</UiNotice>
-    <div class="filter-bar">
-      <label>이름·로그인 아이디<input v-model="query" type="search"></label>
-      <label>역할·상태<select v-model="filter"><option value="ALL">전체</option><option value="PRACTITIONER">시술자</option><option value="ADMIN">관리자</option><option value="INACTIVE">사용 중지</option><option value="ATTENTION">확인 필요(생성 미완료·차단 동기화)</option></select></label>
-    </div>
+    <FilterBar
+      v-model:query="query" :chip="filter" more-layout="inline" label="이름·로그인 아이디" help="이름이나 로그인 아이디의 일부로 찾습니다." chip-legend="사용 상태" :chips="[{ value: 'ALL', label: '전체' }, { value: 'ACTIVE', label: '사용 중' }, { value: 'INACTIVE', label: '사용 중지' }, { value: 'ATTENTION', label: '확인 필요' }]"
+      @update:chip="chooseUserFilter"
+    />
     <p v-if="loadState === 'loading'" class="empty-panel" role="status">사용자 목록을 불러오는 중입니다.</p>
     <UiNotice v-else-if="loadState === 'error'" title="사용자 목록을 불러오지 못했습니다" tone="danger" live>
       <p>{{ loadError }}</p>
@@ -391,29 +424,23 @@ onUnmounted(() => {
     </UiNotice>
     <div v-else-if="users.length === 0" class="empty-panel"><strong>등록된 사용자가 없습니다</strong></div>
     <div v-else-if="visibleUsers.length === 0" class="empty-panel"><strong>조건에 맞는 사용자가 없습니다</strong></div>
-    <div v-else class="table-scroll">
-      <table class="data-table" :aria-busy="refreshing">
-        <thead><tr><th>이름</th><th>로그인 아이디</th><th>역할</th><th>상태</th><th>등록일</th><th>최근 로그인</th><th><span class="sr-only">행동</span></th></tr></thead>
-        <tbody>
-          <tr v-for="user in visibleUsers" :key="user.id">
-            <td>{{ user.displayName }}<small v-if="isSelf(user)">본인</small></td>
-            <td>{{ user.loginId }}</td>
-            <td>{{ roleLabel(user.role) }}</td>
-            <td>
-              <span class="badge-row">
-                <UiStatusBadge :label="statusLabel[user.status]" :tone="statusTone[user.status]" />
-                <UiStatusBadge v-if="uncertainIds.has(user.id)" label="상태 확인 필요" tone="warning" />
-                <UiStatusBadge v-if="user.authSyncRequired" label="로그인 차단 동기화 필요" tone="warning" />
-                <UiStatusBadge v-if="user.passwordChangeRequired && user.status !== 'PENDING'" label="임시 비밀번호" tone="info" />
-              </span>
-            </td>
-            <td class="nowrap">{{ formatDate(user.createdAt) }}</td>
-            <td>{{ recentLoginError ? "조회 실패" : recentLogins[user.id] ? formatDateTime(recentLogins[user.id]!) : "미확인" }}</td>
-            <td class="nowrap"><button class="text-button" type="button" :aria-label="`${user.displayName} 계정 관리`" @click="selectedId = user.id">계정 관리</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+    <DataList
+      v-else :rows="visibleUsers" :cards="false" label="사용자 목록" :aria-busy="refreshing"
+      :columns="[{ key: 'name', label: '이름' }, { key: 'loginId', label: '로그인 아이디' }, { key: 'role', label: '역할' }, { key: 'status', label: '상태' }, { key: 'created', label: '등록일' }, { key: 'login', label: '최근 로그인' }]"
+    >
+      <template #primary="{ row: user }"><button class="text-button" type="button" :aria-label="`${user.displayName} 계정 관리`" @click="selectedId = user.id">{{ user.displayName }}</button><small v-if="isSelf(user)">본인</small></template>
+      <template #cell-role="{ row }">{{ roleLabel(row.role) }}</template>
+      <template #cell-status="{ row: user }">
+        <span class="badge-row">
+          <UiStatusBadge :label="statusLabel[user.status]" :tone="statusTone[user.status]" />
+          <UiStatusBadge v-if="uncertainIds.has(user.id)" label="상태 확인 필요" tone="warning" />
+          <UiStatusBadge v-if="user.authSyncRequired" label="로그인 차단 확인 필요" tone="warning" />
+          <UiStatusBadge v-if="user.passwordChangeRequired && user.status !== 'PENDING'" label="임시 비밀번호" tone="info" />
+        </span>
+      </template>
+      <template #cell-created="{ row }">{{ formatDate(row.createdAt) }}</template>
+      <template #cell-login="{ row }">{{ recentLoginError ? "조회 실패" : recentLogins[row.id] ? formatDateTime(recentLogins[row.id]!) : "미확인" }}</template>
+    </DataList>
 
     <UiDialog v-if="createOpen" title="사용자 등록" @close="createOpen = false">
       <form class="form-stack" novalidate @submit.prevent="submitCreate">
@@ -439,7 +466,7 @@ onUnmounted(() => {
       </form>
     </UiDialog>
 
-    <UiDialog v-if="selected" :title="`${selected.displayName} 계정 관리`" @close="selectedId = null">
+    <UiSidePanel v-if="selected" :open="true" :title="`${selected.displayName} 계정`" @update:open="closeAccount">
       <dl class="detail-grid dialog-target">
         <div><dt>이름</dt><dd>{{ selected.displayName }}</dd></div>
         <div><dt>로그인 아이디</dt><dd>{{ selected.loginId }}</dd></div>
@@ -466,7 +493,7 @@ onUnmounted(() => {
       </template>
       <template v-else>
         <section v-if="selected.authSyncRequired" class="dialog-section">
-          <h3>로그인 차단 동기화 필요</h3>
+          <h3>로그인 차단 확인 필요</h3>
           <p class="muted">업무 상태({{ statusLabel[selected.status] }})를 인증 서버 로그인 차단에 아직 맞추지 못했습니다. 업무 기능 사용 여부는 이미 업무 상태를 따릅니다.</p>
           <button class="secondary-button" type="button" :disabled="busy" @click="retryAuthSync(selected)">로그인 차단 다시 맞추기</button>
         </section>
@@ -504,8 +531,8 @@ onUnmounted(() => {
           </div>
         </section>
       </template>
-      <div class="action-bar"><button class="secondary-button" type="button" :disabled="busy" @click="selectedId = null">닫기</button></div>
-    </UiDialog>
+      <AssignedConsultations :user-id="selected.id" />
+    </UiSidePanel>
 
     <TemporaryPasswordDialog v-if="credential?.temporaryPassword" :login-id="credential.user.loginId" :display-name="credential.user.displayName" :password="credential.temporaryPassword" :reason="credential.reason" @close="closeCredential" />
   </section>

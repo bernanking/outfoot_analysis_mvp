@@ -24,6 +24,13 @@ function openFilter(moreLayout: "responsive" | "inline" = "responsive") {
 }
 
 describe("목록 공통 필터", () => {
+  it("관리 화면은 검색 도움말·분류 제목을 지정하고 감사 화면은 자유 검색을 숨긴다", async () => {
+    const wrapper = mount(FilterBar, { props: { query: "", label: "이름·로그인 아이디", help: "이름이나 아이디로 찾습니다.", chipLegend: "사용 상태", chips: [{ value: "ALL", label: "전체" }], moreLayout: "inline" } }); mounted.push(wrapper);
+    expect(wrapper.text()).toContain("이름이나 아이디로 찾습니다."); expect(wrapper.text()).toContain("사용 상태");
+    expect(wrapper.text()).not.toContain("전화번호는 전체");
+    await wrapper.setProps({ showSearch: false }); expect(wrapper.find('input[type="search"]').exists()).toBe(false);
+    await wrapper.setProps({ disabled: true }); expect(wrapper.get('fieldset').attributes('disabled')).toBeDefined();
+  });
   it("검색은 제출할 때 보내고 상태 칩은 선택 즉시 현재 값으로 한 번 제출한다", async () => {
     stubMatchMedia(false);
     const { wrapper, submit } = openFilter();
@@ -105,6 +112,16 @@ async function openList(cards = true) {
   return { wrapper, router };
 }
 describe("목록 공통 행과 카드", () => {
+  it("선택적 첫 칸은 실제 버튼 또는 정적 내용이며 행 메뉴와 독립적이고 이동을 만들지 않는다", async () => {
+    const action = vi.fn(), menu = vi.fn();
+    const Host = defineComponent({ components: { DataList }, setup: () => ({ action, menu, rows: [{ id: "1", name: "합성 계정" }, { id: "2", name: "합성 삭제 기록" }], columns: [{ key: "name", label: "대상" }, { key: "actions", label: "행동" }] }),
+      template: `<DataList :rows="rows" :columns="columns" :cards="false"><template #primary="{ row }"><button v-if="row.id==='1'" type="button" @click="action(row.id)">{{ row.name }}</button><span v-else>{{ row.name }}</span></template><template #cell-actions="{ row }"><button @click="menu(row.id)">메뉴</button></template></DataList>` });
+    const wrapper = mount(Host); mounted.push(wrapper);
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2); expect(wrapper.find('a, tr[tabindex], tr[role="button"], .row-link').exists()).toBe(false);
+    await wrapper.get('tbody tr button').trigger('click'); expect(action).toHaveBeenCalledExactlyOnceWith("1");
+    await wrapper.findAll('tbody tr')[1].get('button').trigger('click'); expect(menu).toHaveBeenCalledExactlyOnceWith("2");
+    expect(wrapper.findAll('tbody tr')[1].text()).toContain("합성 삭제 기록");
+  });
   it.each(["tbody tr", "li.record-card"])("%s의 본문 링크와 다음 행동을 독립된 링크로 연다", async selector => {
     const { wrapper, router } = await openList();
     const row = wrapper.findAll(selector)[0];

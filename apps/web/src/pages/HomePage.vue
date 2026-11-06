@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import type { ConsultationListItem, WorkQueueKey, WorkQueueSummary, WorkQueueSummaryRequest } from "@outfoot/contracts";
+import AdminAttentionCard from "../components/admin/AdminAttentionCard.vue";
 import UiChoiceGroup from "../components/ui/UiChoiceGroup.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import { consultationTypeText, safetyBadge } from "../components/consultations/consultationFormat";
@@ -139,7 +140,7 @@ onUnmounted(() => { disposed = true; summarySequence += 1; listSequence += 1; })
       </form>
       <RouterLink class="primary-link" to="/consultations/new">+ 신규 접수</RouterLink>
     </div>
-    <div class="home-columns">
+    <div class="home-columns" :class="{ 'home-columns--admin': session.isAdmin }">
       <section class="surface-card home-queue" aria-labelledby="home-queue-title">
         <div class="home-queue-heading"><h2 id="home-queue-title">작업함</h2><UiChoiceGroup :model-value="scope" :options="scopeOptions" legend="조회 범위" @update:model-value="changeScope" /></div>
         <p class="home-capture-hint">촬영 화면에서 바로 사진을 찍거나 이미지를 올릴 수 있습니다</p>
@@ -171,6 +172,7 @@ onUnmounted(() => { disposed = true; summarySequence += 1; listSequence += 1; })
           </div>
         </template>
       </section>
+      <AdminAttentionCard v-if="session.isAdmin" />
     </div>
   </div>
 </template>
@@ -200,6 +202,9 @@ onUnmounted(() => { disposed = true; summarySequence += 1; listSequence += 1; })
 .queue-detail { font-size: var(--text-sm); }
 .queue-next { color: var(--color-brand); font-weight: 600; }
 .home-capture-hint, .queue-capture { display: none; }
+@media (min-width: 1200px) {
+  .home-columns--admin { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+}
 @media (768px <= width < 1024px) {
   .queue-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .queue-row { grid-template-columns: minmax(0, 1fr) auto; }

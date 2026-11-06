@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, DOMWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import AdminPage from "../../pages/AdminPage.vue";
 import { createAppRouter, installSessionRedirect } from "../../router";
@@ -8,6 +8,8 @@ import { useSessionStore } from "../../stores/session";
 import { installFakeAdminApi, seedAdminUsers } from "../../test/adminApi";
 import { signInForTest, syntheticMe } from "../../test/session";
 import { appRoot, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+
+vi.mock("../../services/consultations", () => ({ searchConsultations: vi.fn(async () => ({ mode: "ALL", consultations: [], nextCursor: null })) }));
 
 // 사용자 관리 화면(T03 후속)의 실제 API 연결 동작. 서버는 가짜 관리자 API(합성 데이터, 네트워크 흉내)이며
 // 실제 서버 규칙·Supabase Auth 동작은 api-core 테스트와 로컬 통합 검사(npm run auth:check-admin-local)에서 따로 확인합니다.
@@ -58,8 +60,8 @@ describe("사용자 목록: 실제 API 연결", () => {
     expect(rowFor(wrapper, "관리자 박").text()).toContain("본인");
     const choi = rowFor(wrapper, "시술자 최");
     expect(choi.text()).toContain("사용 중지");
-    expect(choi.text()).toContain("로그인 차단 동기화 필요");
-    await wrapper.get("select").setValue("ATTENTION");
+    expect(choi.text()).toContain("로그인 차단 확인 필요");
+    await wrapper.get('input[value="ATTENTION"]').setValue();
     expect(wrapper.findAll("tbody tr")).toHaveLength(1);
     await router.push("/admin/records/audit");
     await flushPromises();
@@ -205,14 +207,14 @@ describe("계정 상태·역할·비밀번호", () => {
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
     expect(dialog.text()).toContain("로그인 차단이 적용됐는지 확인하지 못했습니다");
-    expect(rowFor(wrapper, "시술자 김").text()).toContain("로그인 차단 동기화 필요");
+    expect(rowFor(wrapper, "시술자 김").text()).toContain("로그인 차단 확인 필요");
     api.state.authSync = "APPLIED";
     await button(wrapper, "로그인 차단 다시 맞추기").trigger("click");
     await flushPromises();
     const patches = api.adminRequests().filter((request) => request.method === "PATCH");
     expect(patches.at(-1)?.body).toEqual({ version: 3, status: "INACTIVE" });
     expect(dialog.text()).toContain("로그인 차단 상태를 다시 맞췄습니다");
-    expect(rowFor(wrapper, "시술자 김").text()).not.toContain("로그인 차단 동기화 필요");
+    expect(rowFor(wrapper, "시술자 김").text()).not.toContain("로그인 차단 확인 필요");
   });
 
   // 결함 2·3(T03 후속 검토): 안내는 요청값이 아니라 응답의 현재 상태와 동기화 결과를 기준으로 합니다.
@@ -375,7 +377,7 @@ describe("authSync=FAILED 뒤 안내는 재조회한 현재 상태 기준", () =
     expect(notice).toContain("차단 해제가 적용됐는지는 확인하지 못했습니다");
     expect(notice).not.toContain("업무 기능 사용은 이미 막혔습니다");
     expect(rowFor(wrapper, "시술자 김").text()).not.toContain("사용 중지");
-    expect(rowFor(wrapper, "시술자 김").text()).toContain("로그인 차단 동기화 필요");
+    expect(rowFor(wrapper, "시술자 김").text()).toContain("로그인 차단 확인 필요");
   });
 
   it("reactivation FAILED with a stale ACTIVE answer, but the re-read shows another admin deactivated", async () => {
@@ -480,7 +482,7 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     api.release();
     await flushPromises();
     const dialog = bodyGet('[role="dialog"]');
-    expect(dialog.text()).toContain("시술자 이 계정 관리");
+    expect(dialog.text()).toContain("시술자 이 계정");
     expect(dialog.find(".notice").exists()).toBe(false);
     expect(dialog.text()).not.toContain("업무 기능 사용은 이미 막혔습니다");
     const page = pageNotices(wrapper).join("\n");
@@ -514,14 +516,14 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     await button(wrapper, "사용 중지 확정").trigger("click");
     await flushPromises();
     await closeWithEscape();
-    await wrapper.findAll("nav.local-tabs a").find((link) => link.text() === "상담 기록")!.trigger("click");
+    await router.push("/admin/records/consultations");
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/admin/records/consultations");
     api.state.hold = null;
     api.release();
     await flushPromises();
     expect(wrapper.text()).not.toContain("업무 기능 사용은 이미 막혔습니다");
-    await wrapper.findAll("nav.local-tabs a").find((link) => link.text() === "사용자 관리")!.trigger("click");
+    await router.push("/admin/users");
     await flushPromises();
     expect(wrapper.text()).not.toContain("업무 기능 사용은 이미 막혔습니다");
     expect(pageNotices(wrapper)).toEqual([]);
@@ -558,7 +560,7 @@ describe("안내 대상 연결·대상 누락·조회 복구", () => {
     api.state.hold = null;
     api.release();
     await flushPromises();
-    expect(bodyGet('[role="dialog"]').text()).toContain("시술자 이 계정 관리");
+    expect(bodyGet('[role="dialog"]').text()).toContain("시술자 이 계정");
     expect(bodyGet('[role="dialog"]').find(".notice").exists()).toBe(false);
     expect(pageNotices(wrapper).join("\n")).toContain("시술자 김(practitioner.kim) 계정을 목록에서 확인하지 못했습니다");
   });

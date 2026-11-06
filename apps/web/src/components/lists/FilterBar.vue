@@ -9,7 +9,8 @@ const props = withDefaults(defineProps<{
   query: string; chip?: string; chips?: Array<{ value: string; label: string }>;
   moreCount?: number; moreLayout?: "responsive" | "inline";
   id?: string; label?: string; error?: string; busy?: boolean;
-}>(), { chips: () => [], chip: undefined, id: undefined, error: undefined, moreCount: 0, moreLayout: "responsive", label: "이름 또는 전화번호" });
+  help?: string; chipLegend?: string; showSearch?: boolean; disabled?: boolean; maxLength?: number;
+}>(), { chips: () => [], chip: undefined, id: undefined, error: undefined, moreCount: 0, moreLayout: "responsive", label: "이름 또는 전화번호", help: "이름은 일부만, 전화번호는 전체 번호로 찾습니다(뒤 네 자리 검색 없음).", chipLegend: "진행 상태", showSearch: true, disabled: false, maxLength: 60 });
 const emit = defineEmits<{ "update:query": [value: string]; "update:chip": [value: string]; submit: [source: "search" | "chip"] }>();
 const slots = useSlots();
 const generated = useId();
@@ -37,19 +38,22 @@ watch(panelMode, () => {
 
 <template>
   <form class="filter-bar list-filter" role="search" @submit.prevent="emit('submit', 'search')">
-    <div class="list-filter-search">
-      <UiField :id="inputId" :label="label" :error="error" :help="error ? undefined : '이름은 일부만, 전화번호는 전체 번호로 찾습니다(뒤 네 자리 검색 없음).'">
-        <template #default="field"><input :id="field.id" :value="query" type="search" maxlength="60" autocomplete="off" :aria-invalid="field.invalid" :aria-describedby="field.describedBy" @input="emit('update:query', ($event.target as HTMLInputElement).value)"></template>
-      </UiField>
-      <button class="secondary-button" type="submit" :disabled="busy">검색</button>
-    </div>
-    <div v-if="chips.length" class="filter-chips">
-      <UiChoiceGroup :id="`${inputId}-status`" :model-value="chip" :options="chips" legend="진행 상태" @update:model-value="choose" />
-    </div>
-    <details v-if="slots.more" ref="details" class="filter-more">
-      <summary :aria-haspopup="panelMode ? 'dialog' : undefined" :aria-expanded="panelMode ? moreOpen : undefined" :aria-controls="`${inputId}-more`" @click="openMore">필터 더보기 ({{ moreCount }})</summary>
-      <div v-if="!panelMode" :id="`${inputId}-more`" class="filter-more-fields"><slot name="more" /></div>
-    </details>
+    <fieldset class="list-filter-fields" :disabled="disabled">
+      <legend class="sr-only">목록 조건</legend>
+      <div v-if="showSearch" class="list-filter-search">
+        <UiField :id="inputId" :label="label" :error="error" :help="error ? undefined : help">
+          <template #default="field"><input :id="field.id" :value="query" type="search" :maxlength="maxLength" autocomplete="off" :aria-invalid="field.invalid" :aria-describedby="field.describedBy" @input="emit('update:query', ($event.target as HTMLInputElement).value)"></template>
+        </UiField>
+        <button class="secondary-button" type="submit" :disabled="busy">검색</button>
+      </div>
+      <div v-if="chips.length" class="filter-chips">
+        <UiChoiceGroup :id="`${inputId}-status`" :model-value="chip" :options="chips" :legend="chipLegend" @update:model-value="choose" />
+      </div>
+      <details v-if="slots.more" ref="details" class="filter-more">
+        <summary :aria-haspopup="panelMode ? 'dialog' : undefined" :aria-expanded="panelMode ? moreOpen : undefined" :aria-controls="`${inputId}-more`" @click="openMore">필터 더보기 ({{ moreCount }})</summary>
+        <div v-if="!panelMode" :id="`${inputId}-more`" class="filter-more-fields"><slot name="more" /></div>
+      </details>
+    </fieldset>
   </form>
   <UiSidePanel v-if="slots.more && panelMode" :id="`${inputId}-more`" v-model:open="moreOpen" title="필터 더보기" side="bottom">
     <div class="filter-more-fields"><slot name="more" /></div>
@@ -58,6 +62,7 @@ watch(panelMode, () => {
 
 <style scoped>
 .filter-bar.list-filter { display: flex; flex-direction: column; gap: 16px; }
+.list-filter-fields { display: flex; flex-direction: column; gap: 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
 .list-filter-search { display: flex; align-items: flex-start; gap: 12px; }
 .list-filter-search > .ui-field { flex: 1; min-width: 0; }
 .list-filter-search > button { margin-top: 27px; flex-shrink: 0; }

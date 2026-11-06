@@ -2,13 +2,14 @@
 import { RouterLink, type RouteLocationRaw } from "vue-router";
 withDefaults(defineProps<{
   rows: T[]; columns: Array<{ key: string; label: string; class?: string }>;
-  rowTo: (row: T) => RouteLocationRaw;
+  rowTo?: (row: T) => RouteLocationRaw;
   nextAction?: (row: T) => { label: string; to: RouteLocationRaw } | null;
   cards?: boolean; label?: string;
-}>(), { cards: true, label: "목록", nextAction: undefined });
+}>(), { cards: true, label: "목록", nextAction: undefined, rowTo: undefined });
 defineSlots<{
   [name: `cell-${string}`]: ((props: { row: T }) => unknown) | undefined;
   card?(props: { row: T }): unknown;
+  primary?(props: { row: T }): unknown;
 }>();
 const value = (row: T, key: string) => String((row as Record<string, unknown>)[key] ?? "");
 </script>
@@ -21,7 +22,8 @@ const value = (row: T, key: string) => String((row as Record<string, unknown>)[k
         <tbody>
           <tr v-for="row in rows" :key="row.id">
             <td v-for="(column, index) in columns" :key="column.key" :class="[column.class, { 'primary-cell': index === 0 }]">
-              <RouterLink v-if="index === 0" class="row-link" :to="rowTo(row)"><slot :name="`cell-${column.key}`" :row="row">{{ value(row, column.key) }}</slot></RouterLink>
+              <slot v-if="index === 0 && $slots.primary" name="primary" :row="row" />
+              <RouterLink v-else-if="index === 0 && rowTo" class="row-link" :to="rowTo(row)"><slot :name="`cell-${column.key}`" :row="row">{{ value(row, column.key) }}</slot></RouterLink>
               <slot v-else :name="`cell-${column.key}`" :row="row">{{ value(row, column.key) }}</slot>
             </td>
             <td v-if="nextAction" class="next-cell"><RouterLink v-if="nextAction(row)" class="next-action text-link" :to="nextAction(row)!.to">{{ nextAction(row)!.label }}</RouterLink></td>
@@ -31,7 +33,9 @@ const value = (row: T, key: string) => String((row as Record<string, unknown>)[k
     </div>
     <ul v-if="cards" class="record-cards mobile-only" :aria-label="label">
       <li v-for="row in rows" :key="row.id" class="record-card">
-        <RouterLink class="row-link" :to="rowTo(row)"><slot name="card" :row="row"><slot :name="`cell-${columns[0]?.key}`" :row="row">{{ value(row, columns[0]?.key ?? '') }}</slot></slot></RouterLink>
+        <slot v-if="$slots.primary" name="primary" :row="row" />
+        <RouterLink v-else-if="rowTo" class="row-link" :to="rowTo(row)"><slot name="card" :row="row"><slot :name="`cell-${columns[0]?.key}`" :row="row">{{ value(row, columns[0]?.key ?? '') }}</slot></slot></RouterLink>
+        <slot v-else name="card" :row="row">{{ value(row, columns[0]?.key ?? '') }}</slot>
         <RouterLink v-if="nextAction?.(row)" class="next-action text-link" :to="nextAction(row)!.to">{{ nextAction(row)!.label }}</RouterLink>
       </li>
     </ul>

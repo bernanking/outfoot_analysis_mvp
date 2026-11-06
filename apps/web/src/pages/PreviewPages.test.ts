@@ -42,7 +42,7 @@ describe("T04A preview review fixes", () => {
     const { wrapper, router } = await open(AdminPage, "/admin/users", "ADMIN");
     await wrapper.get('input[type="search"]').setValue("시술자 김");
     await wrapper.get("button.text-button").trigger("click");
-    expect(bodyGet('[role="dialog"]').text()).toContain("시술자 김 계정 관리");
+    expect(bodyGet('[role="dialog"]').text()).toContain("시술자 김 계정");
     await router.push("/preview/admin/records/consultations");
     await flushPromises();
     expect(bodyFind('[role="dialog"]')).toBeNull();
@@ -59,7 +59,10 @@ describe("T04A preview review fixes", () => {
 
   it("applies administrator user filters and preview record filters", async () => {
     const { wrapper, router } = await open(AdminPage, "/admin/users", "ADMIN");
-    await wrapper.get("select").setValue("ADMIN");
+    // Task22: 같은 실제 계정 부품을 소비하는 시안도 역할 select 대신 사용 상태 칩을 사용합니다.
+    await wrapper.get('input[value="ACTIVE"]').setValue();
+    expect(wrapper.findAll("tbody tr")).toHaveLength(3);
+    await wrapper.get('input[type="search"]').setValue("관리자 박");
     expect(wrapper.findAll("tbody tr")).toHaveLength(1);
     expect(wrapper.text()).toContain("관리자 박");
     await router.push("/preview/admin/records/consultations");
@@ -161,7 +164,7 @@ describe("T04B registration, intake, and admin flows", () => {
     expect(admin.wrapper.text()).toContain("삭제된 상담 · 조회 전용");
   });
 
-  it("focuses the dialog title, closes on Escape, and returns focus to the row action", async () => {
+  it("focuses the account side panel, closes on Escape, and returns focus to the row action", async () => {
     const { wrapper } = await open(AdminPage, "/admin/users", "ADMIN");
     const trigger = wrapper.get<HTMLButtonElement>('button[aria-label="시술자 이 계정 관리"]');
     trigger.element.focus();
@@ -169,7 +172,8 @@ describe("T04B registration, intake, and admin flows", () => {
     await flushPromises();
     const dialog = bodyGet('[role="dialog"]');
     expect(dialog.attributes("aria-modal")).toBe("true");
-    expect(document.activeElement?.textContent).toBe("시술자 이 계정 관리");
+    expect(dialog.attributes("aria-label")).toBe("시술자 이 계정");
+    expect(document.activeElement).toBe(dialog.element);
     expect(dialog.text()).toContain("practitioner.lee");
     expect(dialog.text()).toContain("계정 사용 중지");
     expect(dialog.text()).toContain("비밀번호 초기화");

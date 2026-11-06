@@ -3,16 +3,20 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import PrimeVue from "primevue/config";
-import type { ConsultationListItem, ConsultationSearchResponse, StaffRole, WorkQueueSummary } from "@outfoot/contracts";
+import type { AdminAttention, ConsultationListItem, ConsultationSearchResponse, StaffRole, WorkQueueSummary } from "@outfoot/contracts";
 import { createAppRouter } from "../router";
 import { signInForTest } from "../test/session";
 import { useSessionStore } from "../stores/session";
 import { usePatientListStore } from "../stores/patientList";
+import { getAdminAttention } from "../services/adminAttention";
 import { getWorkQueueSummary } from "../services/workQueue";
 import { searchConsultations } from "../services/consultations";
 import { searchPatients } from "../services/patients";
+import AdminUsersPanel from "../components/admin/AdminUsersPanel.vue";
+import { installFakeAdminApi } from "../test/adminApi";
 import PatientListPanel from "../components/patients/PatientListPanel.vue";
 
+vi.mock("../services/adminAttention", () => ({ getAdminAttention: vi.fn() }));
 vi.mock("../services/workQueue", () => ({ getWorkQueueSummary: vi.fn() }));
 vi.mock("../services/consultations", async importOriginal => ({ ...await importOriginal<object>(), searchConsultations: vi.fn() }));
 vi.mock("../services/patients", async importOriginal => ({ ...await importOriginal<object>(), searchPatients: vi.fn() }));
@@ -32,6 +36,7 @@ const page = (items = [row()], nextCursor: string | null = null): ConsultationSe
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (error: Error) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const mounted: Array<ReturnType<typeof mount>> = [];
 beforeEach(() => {
+  vi.mocked(getAdminAttention).mockReset().mockResolvedValue({ authSyncRequired: 0, inactiveAssignees: [] });
   vi.mocked(getWorkQueueSummary).mockReset().mockImplementation(async scope => summary(scope));
   vi.mocked(searchConsultations).mockReset().mockResolvedValue(page());
   vi.mocked(searchPatients).mockReset().mockResolvedValue({ mode: "NAME", patients: [], nextCursor: null });
@@ -64,8 +69,9 @@ describe("홈 작업함", () => {
     expect(wrapper.text()).not.toContain("제출 시각");
     expect(wrapper.text()).not.toContain("2026-01-01");
     expect(wrapper.text()).not.toContain("2026-01-02");
-    expect(wrapper.find('[aria-label="관리 확인 필요"]').exists()).toBe(false);
-    expect(wrapper.text()).not.toContain("관리 확인 필요");
+    // Task22 결정: 관리자 카드 연결. 시술자는 요청도 표시도 하지 않습니다.
+    expect(wrapper.find('[data-test="attention"]').exists()).toBe(role === "ADMIN");
+    expect(getAdminAttention).toHaveBeenCalledTimes(role === "ADMIN" ? 1 : 0);
   });
 
   it.each([
@@ -243,4 +249,48 @@ describe("홈 작업함", () => {
     old.resolve(summary()); await flushPromises();
     expect(searchConsultations).toHaveBeenCalledTimes(calls);
   });
+});
+
+
+describe("관리 확인 필요", () => {
+ const attention: AdminAttention = { authSyncRequired: 2, inactiveAssignees: [{ userId: '00000000-0000-4000-8000-000000000014', displayName: '사용 중지 관리자', openConsultations: 50, atLeast: true }, { userId: '00000000-0000-4000-8000-000000000015', displayName: '사용 중지 담당자', openConsultations: 50, atLeast: false }] };
+ it("shows loading independently of the work queue, then an explicit zero state", async () => {
+  const late=deferred<AdminAttention>(); vi.mocked(getAdminAttention).mockReturnValueOnce(late.promise);
+  const { wrapper }=await openHome('ADMIN'); expect(wrapper.get('[data-test="attention"]').text()).toContain('불러오는 중'); expect(wrapper.find('[data-test="queue-row"]').exists()).toBe(true);
+  late.resolve({authSyncRequired:0,inactiveAssignees:[]});await flushPromises();expect(wrapper.get('[data-test="attention"]').text()).toContain('확인이 필요한 항목이 없습니다');
+ });
+ it("shows role-neutral counts and links inactive assignees to their account panels", async () => {
+  vi.mocked(getAdminAttention).mockResolvedValue(attention); const { wrapper,router }=await openHome('ADMIN'); const card=wrapper.get('[data-test="attention"]');
+  expect(card.text()).toContain('로그인 차단 확인 필요 2건'); expect(card.text()).toContain('사용 중지 관리자'); expect(card.text()).toContain('50건 이상'); expect(card.text()).toContain('사용 중지 담당자'); expect(card.text()).not.toContain('시술자');
+  expect(card.findAll('button')).toHaveLength(0); const links=card.findAll('a');expect(links.map(a=>a.text())).toContain('사용 중지 담당자 · 50건');
+  await links.find(a=>a.text().includes('사용 중지 관리자'))!.trigger('click'); await flushPromises(); expect(router.currentRoute.value.path).toBe('/admin/users'); expect(router.currentRoute.value.query).toEqual({userId:attention.inactiveAssignees[0].userId});
+ });
+ it("retries a summary error without resetting a successful work queue or displaying zero", async () => {
+  vi.mocked(getAdminAttention).mockRejectedValueOnce(new Error('synthetic')); const { wrapper }=await openHome('ADMIN');
+  expect(wrapper.get('[data-test="attention"]').text()).toContain('불러오지 못했습니다'); expect(wrapper.get('[data-test="attention"]').text()).not.toContain('확인이 필요한 항목이 없습니다'); expect(wrapper.find('[data-test="queue-row"]').exists()).toBe(true);
+  const calls=vi.mocked(getWorkQueueSummary).mock.calls.length; await wrapper.get('[data-test="attention-retry"]').trigger('click'); await flushPromises(); expect(wrapper.get('[data-test="attention"]').text()).toContain('확인이 필요한 항목이 없습니다');expect(getWorkQueueSummary).toHaveBeenCalledTimes(calls);
+ });
+ it("still displays a successful summary when the work queue fails", async () => {
+  vi.mocked(getWorkQueueSummary).mockRejectedValueOnce(new Error('synthetic')); vi.mocked(getAdminAttention).mockResolvedValue(attention); const { wrapper }=await openHome('ADMIN');expect(wrapper.text()).toContain('작업함을 불러오지 못했습니다');expect(wrapper.get('[data-test="attention"]').text()).toContain('50건 이상');
+ });
+ it.each(['role','user','organization','logout','unmount'] as const)("discards a late summary after %s", async changed => {
+  const late=deferred<AdminAttention>(); vi.mocked(getAdminAttention).mockReturnValueOnce(late.promise); const { wrapper,pinia }=await openHome('ADMIN'); const session=useSessionStore(pinia),me=session.me!;
+  if(changed==='role')session.me={...me,user:{...me.user,role:'PRACTITIONER'}};
+  if(changed==='user')session.me={...me,user:{...me.user,id:'00000000-0000-4000-8000-000000000099'}};
+  if(changed==='organization')session.me={...me,organization:{...me.organization,id:'00000000-0000-4000-8000-000000000099'}};
+  if(changed==='logout')await session.logout();
+  if(changed==='unmount'){wrapper.unmount();mounted.splice(mounted.indexOf(wrapper),1);}
+  await flushPromises(); late.resolve(attention);await flushPromises(); expect(wrapper.text()).not.toContain('사용 중지 관리자');
+  if(changed==='role'||changed==='logout')expect(wrapper.find('[data-test="attention"]').exists()).toBe(false);
+  if(changed==='user'||changed==='organization')expect(wrapper.get('[data-test="attention"]').text()).toContain('확인이 필요한 항목이 없습니다');
+ });
+});
+
+
+it('P3-2: the auth-block attention link opens users with the attention chip applied', async () => {
+ vi.mocked(getAdminAttention).mockResolvedValue({authSyncRequired:1,inactiveAssignees:[]});const {wrapper,router,pinia}=await openHome('ADMIN');installFakeAdminApi();
+ const link=wrapper.get('[data-test="attention"] a');await link.trigger('click');await flushPromises();
+ expect(router.currentRoute.value.path).toBe('/admin/users');expect(router.currentRoute.value.query).toEqual({filter:'ATTENTION'});
+ const users=mount(AdminUsersPanel,{global:{plugins:[pinia,router]}});mounted.push(users);await flushPromises();
+ expect(users.get<HTMLInputElement>('input[value="ATTENTION"]').element.checked).toBe(true);expect(users.findAll('tbody tr')).toHaveLength(1);expect(users.get('tbody tr').text()).toContain('로그인 차단 확인 필요');
 });
