@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { workQueueKeySchema } from "./workQueue.ts";
 export * from "./workQueue.ts";
+export * from "./adminAttention.ts";
 export * from './nodeAuth.ts';
 
 export const concernTypeSchema = z.enum(["NAIL", "PAIN_INSOLE"]);

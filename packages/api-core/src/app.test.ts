@@ -224,7 +224,7 @@ describe("route access (verify_jwt = false)", () => {
 
   it("limits every /admin route to staff with the current ADMIN role", () => {
     expect(adminRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
-      "DELETE /admin/users/:userId/provisioning", "GET /admin/users", "PATCH /admin/users/:userId", "POST /admin/users",
+      "DELETE /admin/users/:userId/provisioning", "GET /admin/users", "GET /admin/attention", "PATCH /admin/users/:userId", "POST /admin/users",
       "POST /admin/users/:userId/password-reset", "POST /admin/users/:userId/provisioning",
       "GET /admin/recent-logins", "POST /admin/records/audit/search", "POST /admin/records/consultations/search", "POST /admin/records/consultations/:id/history",
     ].sort());
@@ -280,7 +280,8 @@ describe("route access (verify_jwt = false)", () => {
       const response = await handler(jsonRequest(route, bearer()));
       expect(response.status).toBe(500);
       expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("CONFIG_INVALID");
-      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: route.name.startsWith("adminRecords.") ? "기록관리 설정 없음" : "계정관리 설정 없음" });
+      const detail = route.name === "admin.attention" ? "admin_attention:not_configured" : route.name.startsWith("adminRecords.") ? "기록관리 설정 없음" : "계정관리 설정 없음";
+      expect(logs.at(-1)).toMatchObject({ route: route.name, detail });
     }
     expect((await handler(jsonRequest(adminRoutes[0], {}))).status).toBe(401);
   });

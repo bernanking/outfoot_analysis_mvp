@@ -120,6 +120,37 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 - 중복 제출·재시도: 생성은 로그인 아이디 전역 유일로 한 건만 만들어집니다. 응답을 받지 못한 생성을 같은 아이디로 다시 보내면 409이며(중복 계정 없음), 임시 비밀번호는 전달되지 않았으므로 목록에서 확인한 뒤 비밀번호 초기화로 새로 발급합니다. 상태·역할 변경은 같은 요청을 다시 보내도 안전합니다(같은 값이면 변경 없음). 비밀번호 초기화는 `version`으로 한 번만 성공합니다. 별도 `Idempotency-Key`는 쓰지 않습니다(임시 비밀번호를 재전송용으로 보관하지 않기 위해).
 - 웹 연결: `apps/web/src/services/adminUsers.ts` → `/admin/users` 화면(`components/admin/AdminUsersPanel.vue`). 상담 기록·감사 기록 화면은 아직 합성 예시입니다(T16). 화면은 각 요청의 결과 안내를 요청 대상 계정에 연결합니다(그 계정 창이 열려 있을 때만 창에, 아니면 대상 이름과 함께 페이지에). `FAILED` 뒤 다시 읽은 `GET /admin/users`에 대상이 없으면 조회 실패와 구분해 페이지에 안내하고, 목록 조회 오류 안내는 다음 조회 성공 때 지웁니다.
 
+### 관리 확인 필요 요약 · UI Task21 (2026-11-05)
+
+`GET /api/v1/admin/attention`은 본문 없는 관리자 전용 조회다(아래 경로 표는 `/api/v1` 생략). 공유 계약은 `adminAttentionSchema`·`AdminAttention`, 웹 함수는 `getAdminAttention()`이다. 기존 `requestData`의 플랫폼별 인증·오류 처리와 응답 검증을 재사용한다. 관리자 화면과 홈 카드 연결은 Task22이며 Task18의 카드 숨김을 유지한다.
+
+- 공통 직원 인증에서 현재 업무 사용자·기관의 활성 상태와 현재 역할을 확인하고 경로의 `roles: ["ADMIN"]`으로 제한한다. 미인증은 `401 AUTH_INVALID`, 시술자는 `403 FORBIDDEN`, 사용 중지·생성 미완료 직원/비활성 기관은 `403 ACCOUNT_DISABLED`다. 요약 함수도 ADMIN 여부를 검사한다. 요청자가 기관/직원 범위를 지정하는 입력은 없으며 URL 쿼리는 조회 조건으로 사용하지 않는다.
+- `accountAdmin.list(principal)`의 `{ users }`에서 `authSyncRequired === true`인 계정을 역할·상태와 관계없이 센다. 그중 `INACTIVE` 직원(역할 무관)을 `consultations.search(principal, { assignee: user.id, status: "OPEN", limit: 50 })`로 조회하고 `{ data, logDetail }`의 `data`를 사용한다. ACTIVE/PENDING은 조회하지 않는다. 두 기존 조회는 인증 주체의 기관으로 범위를 제한한다. 별도 SQL 집계·마이그레이션·상태 변경·인증 동기화·재배정은 없다.
+- 2026-11-05 사용자 A안에 따라 진행 상담을 맡은 뒤 ADMIN으로 역할이 바뀌고 사용 중지된 직원도 알림에 포함한다. 이는 조회 대상 확대이며 P37의 접수 시 관리자 담당 불가·기존 역할 변경 정책·재배정 동작은 바꾸지 않는다.
+- 성공은 `200 { data: AdminAttention }`, `Cache-Control: no-store`다. data와 각 직원 객체는 strict이며 userId는 UUID, displayName은 비어 있지 않은 문자열, authSyncRequired는 음수가 아닌 정수, openConsultations는 **1~50 정수**, atLeast는 boolean이다. 로그인 ID·인증 ID·환자 정보·상담 상세·내부 로그는 요약에 포함하지 않는다.
+
+```json
+{
+  "data": {
+    "authSyncRequired": 1,
+    "inactiveAssignees": [
+      {
+        "userId": "00000000-0000-4000-8000-000000000011",
+        "displayName": "합성 시술자",
+        "openConsultations": 50,
+        "atLeast": true
+      }
+    ]
+  }
+}
+```
+
+`openConsultations`는 첫 페이지 길이(1~50)이며 0건인 직원은 제외한다. `atLeast`는 `nextCursor !== null`이다. 정확히50건인 마지막 페이지는 `false`, 다음 페이지가 있는50건은 `true`로 구분한다. 후자는 전체 정확한 건수를 뜻하지 않으며 화면 연결 시 “50건 이상”처럼 하한으로 표시해야 한다. 빈 계정 목록은 `{ authSyncRequired: 0, inactiveAssignees: [] }`다. 서버가 0/51 등 계약 밖 건수를 포함한 요약을 만들면 최종 스키마 parse가 실패해 공통 처리의 `500 INTERNAL_ERROR`가 된다. 정상적인 검색0건은 항목을 제외하므로 이 오류에 해당하지 않는다. 웹은 계약 밖 응답을 `INVALID_RESPONSE`로 거부한다.
+
+계정 조회1회와 해당 사용 중지 직원별 조회1회를 목록 순서대로 순차 수행한다. 직원 수에 비례해 지연될 수 있고, 여러 조회를 묶는 트랜잭션/동일 시점 보장은 없어 중간 상태 변경은 다음 조회에서 다시 확인해야 한다. 기존 공통 인증을 재사용하되 각 읽기 함수가 현재 역할·활성 상태를 새로 인증하는 것으로 해석하지 않는다. 서비스 미구성은 `500 CONFIG_INVALID`; 하위 조회의 기존 오류는 전파하며 예상 밖 예외는 공통 처리의 `500 INTERNAL_ERROR`다. 장애를 0건/부분 성공으로 바꾸지 않고 후속 직원 조회도 중단한다. 실제 DB/Auth 통합은 이번 대역 기반 로컬 검사와 별개다.
+
+기존 상담 검색은 첫 페이지의 상세 DTO까지 구성한다. 건수만 필요해도 사용 중지 직원1명당 최대50건의 환자 전화번호를, 암호화된 값이 있는 경우 복호화하고 마스킹한다. 이 전화번호 값(원문·마스킹 결과)은 요약 응답과 요약 경로 로그에 포함하지 않는다. 기존 `PatientPhoneUnreadable`은 검색에서 `UNREADABLE`로 분류되어 건수에 포함되지만, 이 분류 밖의 복호화 예외는 검색 실패로 전파되어 요약 전체가 오류가 된다. 전용 건수 조회로 바꿀지는 Task22 또는 성능 검토의 후속 판단 사항이며 이번에는 새 SQL/집계 함수·복호화 정책을 추가하거나 변경하지 않는다.
+
 ### 환자 (T05 구현, 구현 제안 P31~P34)
 
 공용 계약: `packages/contracts`의 `patientPaths`·`patientSearchRequestSchema`·`patientSearchResponseSchema`·`patientCreateRequestSchema`·`patientUpdateRequestSchema`·`patientResponseSchema`·`patientMutationResponseSchema`·`patientConsultationsResponseSchema`와 전화번호 규칙(`normalizePatientPhone`·`formatPatientPhone`·`maskPatientPhone`). 서버 규칙: `packages/api-core/src/modules/patients`.
@@ -210,6 +241,7 @@ ADMIN/PRACTITIONER 모두 기존 인증의 **현재 활성 사용자·활성 기
 | (Supabase Auth) 로그인·로그아웃·토큰 갱신 | 아이디를 내부 인증 이메일로 바꿔 Supabase Auth에 직접 요청(P20·O13). 업무 API 경로 아님 | 공개/로그인 |
 | GET `/me` | 현재 업무 사용자(이름·역할·기관·상태·비밀번호 변경 필요 여부) | 직원(구현됨, T03 1단계) |
 | GET `/health` | 서버 골격 상태. 인증·DB는 설정 여부(`CONFIGURED`·`NOT_CONNECTED`)만, 실연결 점검 아님 | 공개(구현됨) |
+| GET `/admin/attention` | 인증 동기화 확인 계정 수·사용 중지 직원(역할 무관)의 진행 상담 첫 페이지 요약(조회만, UI Task21) | 현재 활성 관리자·현재 기관만 |
 | POST `/patients/search`, POST `/patients` | 검색(본문, T05에서 `GET /patients` 초안 대체)·등록 | 직원(구현됨, T05) |
 | GET·PATCH `/patients/:id` | 상세·수정 | 직원(구현됨, T05) |
 | GET·POST `/patients/:id/consultations` | 회차 조회(구현됨, T05)·생성(구현됨, T06) | 직원(생성 담당자 지정은 관리자) |

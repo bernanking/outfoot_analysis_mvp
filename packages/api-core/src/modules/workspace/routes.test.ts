@@ -60,3 +60,58 @@ describe("단계 진행 요약 경로", () => {
     expect((await handler({ footprintJobService: service })(request())).status).toBe(404);
   });
 });
+
+describe("관리 확인 필요 요약 경로", () => {
+  const admin: StaffPrincipal = { ...principal, role: "ADMIN" };
+  const request = (method = "GET", query = "") => new Request(`http://localhost/api/v1/admin/attention${query}`, { method });
+  function services() {
+    const list = vi.fn(async () => ({ users: [{ id, displayName: "합성 시술자", loginId: "SYNTHETIC_PRIVATE_LOGIN", status: "INACTIVE", role: "PRACTITIONER", authSyncRequired: true }] }));
+    const search = vi.fn(async () => ({ data: { consultations: [{ patient: "SYNTHETIC_PRIVATE_PATIENT" }], nextCursor: null }, logDetail: "SYNTHETIC_PRIVATE_DETAIL" }));
+    const deps: Partial<ApiDeps> = { accountAdmin: { list } as never, consultationService: { search } as never, staffAuthenticator: { authenticate: async () => ({ ok: true, principal: admin }) } };
+    return { list, search, deps };
+  }
+  it("ADMIN 인증 주체만 전달하고 URL의 기관/담당 조건을 사용하지 않으며 DTO만 반환한다", async () => {
+    const { list, search, deps } = services(); const logs: ApiLogEntry[] = [];
+    const response = await handler({ ...deps, log: entry => logs.push(entry) })(request("GET", "?organizationId=foreign&assignee=other"));
+    expect(response.status).toBe(200); expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ data: { authSyncRequired: 1, inactiveAssignees: [{ userId: id, displayName: "합성 시술자", openConsultations: 1, atLeast: false }] } });
+    expect(list).toHaveBeenCalledExactlyOnceWith(admin);
+    expect(search).toHaveBeenCalledExactlyOnceWith(admin, { assignee: id, status: "OPEN", limit: 50 });
+    expect(logs[0]).toMatchObject({ route: "admin.attention", status: 200 });
+    expect(JSON.stringify(logs)).not.toMatch(/SYNTHETIC_PRIVATE|foreign|assignee|합성 시술자/);
+  });
+  it.each(["POST", "PATCH", "DELETE"])("%s 변경 메서드는 서비스 조회 전에 거부한다", async method => {
+    const { list, search, deps } = services();
+    expect((await handler(deps)(request(method))).status).toBe(405);
+    expect(list).not.toHaveBeenCalled(); expect(search).not.toHaveBeenCalled();
+  });
+  it("상담 조회가 계약 범위를 넘는 51건을 반환하면 최종 검증에서 500으로 거부한다", async () => {
+    const { search, deps } = services();
+    search.mockResolvedValueOnce({ data: { consultations: Array.from({ length: 51 }, () => ({ patient: "SYNTHETIC_PRIVATE_PATIENT" })), nextCursor: null }, logDetail: "SYNTHETIC_PRIVATE_DETAIL" });
+    const logs: ApiLogEntry[] = []; const response = await handler({ ...deps, log: entry => logs.push(entry) })(request());
+    expect(response.status).toBe(500);
+    const body = await response.json(); expect(body.error.code).toBe("INTERNAL_ERROR"); expect(body.data).toBeUndefined();
+    expect(JSON.stringify({ body, logs })).not.toMatch(/SYNTHETIC_PRIVATE|openConsultations/);
+  });
+  it("미인증과 시술자를 서비스 호출 전에 거부한다", async () => {
+    const { list, search, deps } = services();
+    const anonymous = { authenticate: async () => ({ ok: false as const, code: "AUTH_INVALID" as const, reason: "MISSING_TOKEN" as const }) };
+    expect((await handler({ ...deps, staffAuthenticator: anonymous })(request())).status).toBe(401);
+    expect((await handler({ ...deps, staffAuthenticator: { authenticate: async () => ({ ok: true, principal }) } })(request())).status).toBe(403);
+    expect(list).not.toHaveBeenCalled(); expect(search).not.toHaveBeenCalled();
+  });
+  it.each(["accountAdmin", "consultationService"] as const)("%s 미구성은 CONFIG_INVALID이며 내부 정보만 안전하게 분류한다", async name => {
+    const { list, search, deps } = services(); delete deps[name]; const logs: ApiLogEntry[] = [];
+    const response = await handler({ ...deps, log: entry => logs.push(entry) })(request());
+    expect(response.status).toBe(500); expect((await response.json()).error.code).toBe("CONFIG_INVALID");
+    expect(logs[0]?.detail).toBe("admin_attention:not_configured");
+    expect(list).not.toHaveBeenCalled(); expect(search).not.toHaveBeenCalled();
+  });
+  it.each(["list", "search"] as const)("%s 장애는 오류이고 부분 성공·빈 목록·원문 노출이 아니다", async source => {
+    const env = services(); env[source].mockRejectedValueOnce(new Error("SYNTHETIC_PRIVATE_FAILURE"));
+    const logs: ApiLogEntry[] = []; const response = await handler({ ...env.deps, log: entry => logs.push(entry) })(request());
+    expect(response.status).toBe(500); const body = await response.json();
+    expect(body.error.code).toBe("INTERNAL_ERROR"); expect(body.data).toBeUndefined();
+    expect(JSON.stringify({ body, logs })).not.toContain("SYNTHETIC_PRIVATE_FAILURE");
+  });
+});

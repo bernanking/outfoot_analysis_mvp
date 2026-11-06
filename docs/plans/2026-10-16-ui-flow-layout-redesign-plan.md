@@ -4989,10 +4989,11 @@ Task20 P3-3/4·C01 발화·기존 P12 누락·선택 P3-5, Task19 사후 전달 
 - Create: `packages/contracts/src/adminAttention.ts`, `adminAttention.test.ts`
 - Create: `packages/api-core/src/modules/workspace/attention.ts`, `attention.test.ts`
 - Modify: `packages/api-core/src/modules/workspace/routes.ts`, `app.test.ts`
-- Create: `apps/web/src/services/adminAttention.ts`
+- Create: `apps/web/src/services/adminAttention.ts`, `adminAttention.test.ts`
+- Modify: `packages/contracts/src/index.ts`, `packages/api-core/src/modules/workspace/routes.test.ts`
 
 **Interfaces:**
-- Consumes: `services.accountAdmin.list(principal)`(기존 관리자 계정 목록, 관리자 권한 검사 포함), `services.consultations.search(principal, { assignee: <id>, status: "OPEN", limit: 50 })`
+- Consumes: `services.accountAdmin.list(principal)`(기존 계정 목록; 공통 인증과 ADMIN 경로 제한을 재사용하고 요약 함수도 역할 확인), `services.consultations.search(principal, { assignee: <id>, status: "OPEN", limit: 50 })`
 - Produces:
 
 ```ts
@@ -5000,14 +5001,16 @@ Task20 P3-3/4·C01 발화·기존 P12 누락·선택 P3-5, Task19 사후 전달 
 import { z } from "zod";
 export const adminAttentionSchema = z.strictObject({
   authSyncRequired: z.int().nonnegative(),
-  inactiveAssignees: z.array(z.strictObject({ userId: z.uuid(), displayName: z.string().min(1), openConsultations: z.int().nonnegative(), atLeast: z.boolean() })),
+  inactiveAssignees: z.array(z.strictObject({ userId: z.uuid(), displayName: z.string().min(1), openConsultations: z.int().min(1).max(50), atLeast: z.boolean() })),
 });
 export type AdminAttention = z.infer<typeof adminAttentionSchema>;
 ```
 
+  2026-11-05 사용자 A안: INACTIVE 직원은 역할과 관계없이 조회하며 응답의 openConsultations는 1~50 정수다. ACTIVE/PENDING·진행0건은 제외한다. 접수·역할 변경 정책은 유지한다.
+
   `atLeast: true`는 50건 이상(“50건 이상”으로 표시). 자동 재배정·변경 없음(조회만).
 
-- [ ] **Step 1: 실패 테스트**
+- [x] **Step 1: 실패 테스트**
 
 ```ts
 it("관리자만 들어오고, 사용 중지 계정별 진행 상담 수와 로그인 차단 확인 필요 수를 기존 서비스로 센다", async () => {
@@ -5028,31 +5031,177 @@ it("경로는 ADMIN 역할로 제한되고 시술자는 403", async () => {
 
   `accountAdmin.list` 응답 필드명은 착수 시 `packages/api-core/src/modules/admin/accounts.ts`의 실제 목록 응답(`adminUserListResponseSchema`)과 대조해 테스트 입력을 맞춘다.
 
-- [ ] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/api-core -- src/modules/workspace/attention.test.ts` / Expected: FAIL
-- [ ] **Step 3: 구현**
+- [x] **Step 2: 실패 확인** — Run: `npm run test --workspace @outfoot/api-core -- src/modules/workspace/attention.test.ts` / Expected: FAIL
+- [x] **Step 3: 구현**
 
 ```ts
-// attention.ts
-import type { AdminAttention } from "@outfoot/contracts";
-import { RouteError } from "../../errors.ts";
+// attention.ts — 아래 실행 기록의 실제 타입/권한 대조 결과 반영
+import { adminAttentionSchema, type AdminAttention } from "@outfoot/contracts";
 import type { RouteServices } from "../../app.ts";
+import { RouteError } from "../../errors.ts";
 import type { StaffPrincipal } from "../../ports.ts";
+
+/** 현재 기관의 기존 조회를 조합합니다. 여러 조회를 하나의 시점으로 고정하지는 않습니다. */
 export async function summarizeAdminAttention(principal: StaffPrincipal, services: RouteServices): Promise<AdminAttention> {
-  if (!services.accountAdmin || !services.consultations) throw new RouteError(500, "CONFIG_INVALID", { detail: "admin_attention:not_configured" });
-  const { users } = await services.accountAdmin.list(principal);
-  const inactive = users.filter((user) => user.status === "INACTIVE" && user.role === "PRACTITIONER");
-  const inactiveAssignees = await Promise.all(inactive.map(async (user) => {
-    const { data } = await services.consultations!.search(principal, { assignee: user.id, status: "OPEN", limit: 50 });
-    return { userId: user.id, displayName: user.displayName, openConsultations: data.consultations.length, atLeast: data.nextCursor !== null };
-  }));
-  return { authSyncRequired: users.filter((user) => user.authSyncRequired).length, inactiveAssignees: inactiveAssignees.filter((item) => item.openConsultations > 0) };
+  if (principal.role !== "ADMIN") throw new RouteError(403, "FORBIDDEN", { detail: "admin_attention:not_admin" });
+  const { accountAdmin, consultations } = services;
+  if (!accountAdmin || !consultations) throw new RouteError(500, "CONFIG_INVALID", { detail: "admin_attention:not_configured" });
+
+  const { users } = await accountAdmin.list(principal);
+  const inactiveAssignees: AdminAttention["inactiveAssignees"] = [];
+  // 직원 수만큼의 동시 조회가 몰리지 않도록 순차 실행합니다. 실패는 그대로 전파합니다.
+  for (const user of users) {
+    if (user.status !== "INACTIVE") continue;
+    const { data } = await consultations.search(principal, { assignee: user.id, status: "OPEN", limit: 50 });
+    if (data.consultations.length > 0) {
+      inactiveAssignees.push({
+        userId: user.id, displayName: user.displayName,
+        openConsultations: data.consultations.length, atLeast: data.nextCursor !== null,
+      });
+    }
+  }
+  return adminAttentionSchema.parse({ authSyncRequired: users.filter(user => user.authSyncRequired).length, inactiveAssignees });
 }
 ```
 
   (`search`의 반환 형태 `{ data, logDetail }`는 기존 `consultations.search` 경로 처리기와 같음 — 착수 시 대조.) `workspaceRoutes`에 `{ name: "admin.attention", method: "GET", path: "/admin/attention", access: "staff", roles: ["ADMIN"], handle: async ({ principal, services }) => ({ status: 200, body: { data: await summarizeAdminAttention(principal, services) } }) }`. 웹: `export const getAdminAttention = () => requestData("/admin/attention", adminAttentionSchema);`
 
-- [ ] **Step 4: 통과 확인** — Run: `npm run typecheck && npm run test --workspace @outfoot/api-core` / Expected: PASS
-- [ ] **Step 5: 검토 준비**
+- [x] **Step 4: 통과 확인** — Run: `npm run typecheck && npm run test --workspace @outfoot/api-core` / Expected: PASS
+- [x] **Step 5: 검토 준비**
+
+---
+
+### Task 21 실행 기록 — 2026-11-05 Codex
+
+아래는 선택 P3 보완 전 구현·검증 이력이다. 현재 역할 무관 조회·1~50 계약과 상태는 뒤의 ‘Task21 Claude 검토 결과’ 및 보완 기록을 따른다.
+
+**상태: Task21 구현·로컬 검증 완료 / Claude 검토 대기. DONE 아님.** 착수 기준은 `main`·HEAD `19040e148b55df0200b30e6126f73a99e44e8593`·미커밋 변경0이며 공개734파일의 지문을 보관했다. AGENTS/README/결정/작업 목록·UI 설계/Task21 계획과 실제 계정 목록·상담 검색·workspace·웹 요청 서비스를 대조했다. Task20의 기존 완료/검토 제한 기록은 보존했고 이번 검증으로 대체하지 않았다.
+
+**구현과 계획 대비 판단**
+
+- 공유 `adminAttentionSchema`/타입과 barrel export, 요약 함수, ADMIN workspace 경로, 웹 `getAdminAttention()`을 추가했다. 기존 `workspaceRoutes`가 이미 app에 등록되어 있어 app 구현 변경은 필요 없고 경로 allowlist·공통 인증 회귀만 확장했다.
+- 실제 `accountAdmin.list`는 `{ users }`, `consultations.search`는 `{ data, logDetail }`다. 계획의 ‘계정 목록 함수에 관리자 권한 검사 포함’ 표현은 실제 코드와 달랐다. 공통 직원 인증이 현재 사용자·기관 활성/역할을 검사하고 기존 조회 함수들이 `principal.organizationId`로 범위를 제한한다. 새 경로 ADMIN 제한과 요약 함수의 역할 확인을 적용했으며 기존 조회/권한 정책을 수정하지 않았다.
+- 모든 계정의 `authSyncRequired`를 세고 `INACTIVE`·`PRACTITIONER`만 OPEN/담당/limit50으로 조회한다. 0건 직원은 제외하고 페이지 길이와 `nextCursor !== null`만 사용한다. 정확히50건·cursor 없음은 `atLeast=false`, cursor 있으면 `true`다. 계정/상담 원문·logDetail·추가 필드는 응답에 넣지 않는다.
+- 초안의 직원별 `Promise.all` 대신 순차 조회를 사용해 직원 수만큼 요청이 동시에 몰리지 않게 했다. 계정 순서 보존·실패 즉시 전파·후속 조회 중단을 검사했다. 이는 구현 기본값이며 정책 확정이 아니다. 계정1회+사용 중지 시술자 N회의 조회 지연과 서로 다른 조회 시점은 남는다. 새로운 집계 SQL/트랜잭션/마이그레이션·자동 변경은 없다.
+- 웹은 실제 requestData와 strict 응답 스키마를 사용한다. 기존 인증/오류 처리·응답 검증을 재사용하며 Task18 관리자 카드 숨김을 유지했다. 화면 연결은 Task22다.
+
+**RED → GREEN — 이번 실행**
+
+| 실행 | 결과 | 로그(`/private/tmp/outfoot-task21/`, Git 미포함) |
+| --- | --- | --- |
+| 계약 테스트 선실행 | 17실패: 미구현 schema export의 parse/safeParse 없음 | `red-contracts.log` |
+| core 요약·경로·app 선실행 | 경로/app10실패·42통과(404/경로 allowlist); 요약1파일은 모듈 미구현 import 실패 | `red-core.log` |
+| 웹 서비스 선실행 | 새 모듈 미구현 import 실패1파일, 테스트 본문 미실행 | `red-web.log` |
+| 구현 후 계약 | 1파일17건 통과 | `green-contracts.log` |
+| 구현 후 core 요약·경로·app | 3파일64건 통과 | `green-core.log` |
+| 구현 후 웹 서비스 | 1파일12건 통과 | `green-web.log` |
+
+RED의 import/export 미구현 실패와 동작 단언 실패를 구분한다. 구현 전에 새 테스트를 작성했고 구현 후 첫 관련 실행에서 모두 통과했다. 관련 합계는 **5파일93건**이며 전체 실행과 중복 합산하지 않는다.
+
+**직접 실행한 검사**
+
+| 명령 | 결과 | 로그 |
+| --- | --- | --- |
+| `npm test --workspace @outfoot/contracts -- src/adminAttention.test.ts` | RED 후17건 GREEN | 위 계약 로그 |
+| `npm test --workspace @outfoot/api-core -- src/modules/workspace/attention.test.ts src/modules/workspace/routes.test.ts src/app.test.ts` | RED 후64건 GREEN | 위 core 로그 |
+| `npm test --workspace @outfoot/web -- src/services/adminAttention.test.ts` | RED 후12건 GREEN | 위 웹 로그 |
+| `npm test` 첫 실행 | 종료1. 임시 HTTP listen EPERM: API30/어댑터15 실패. scripts 미실행. 환경 차단으로 구분 | `test.log` |
+| `npm test` 권한 절차 후 재실행 | 종료0, **2,124건** 통과 | `test-approved.log` |
+| `npm run typecheck` | 종료0, 전체 workspace·DB/container 도구 타입 검사 | `typecheck.log` |
+| `npm run lint -- --max-warnings=0` | 종료0, 경고0 | `lint.log` |
+| `npm run build` | 종료0, 기존 웹/번들 비밀값 검사 통과 | `build.log` |
+| `npm run web:build-node` | 종료0, Node 웹/번들 비밀값 검사 통과 | `build-node.log` |
+| `npm run functions:check` 첫 실행 | 종료1. npm registry DNS ENOTFOUND로 Deno 검사 시작 전 차단 | `functions.log` |
+| `npm run functions:check` 권한 절차 후 재실행 | 종료0, 공유 서버의 Deno2.1.4 타입 검사 통과 | `functions-approved.log` |
+| `git diff --check` | 종료0 | 최종 작업 트리 검사 |
+
+전체2,124건 = API50·웹1,242(71파일)·Worker5·api-core389·contracts145·questionnaire-definitions34·server-adapters32·auth-poc5·storage-local3·scripts155·PostgreSQL 도구49·container 도구15. 명시적으로 추가한 테스트50건과 새 웹 소스 파일을 포함하는 기존 문구 검사1건이 반영됐다. 이전Task20 전체2,073건·부분93건·초기 실패 실행과 합산하지 않는다. Node API build는 전체 npm test의 기존 선행 단계에서 통과했다. 양쪽 웹 빌드의 기존500kB 청크 경고는 유지한다.
+
+**변경 파일과 범위**
+
+- 계약3: `packages/contracts/src/adminAttention.ts`, `adminAttention.test.ts`, `index.ts`.
+- core5: `packages/api-core/src/modules/workspace/attention.ts`, `attention.test.ts`, `routes.ts`, `routes.test.ts`, `packages/api-core/src/app.test.ts`.
+- 웹 서비스2: `apps/web/src/services/adminAttention.ts`, `adminAttention.test.ts`.
+- 문서5: `README.md`, `docs/10_API_CONTRACT.md`, `docs/14_ACCEPTANCE_TESTS.md`, `docs/15_TASKS.md`, 이 계획의 Task21 절.
+- 합계15파일(신규6·기존9). UI 컴포넌트·질문 정의·기존 API 계약/권한·임상/동의 정책·SQL·의존성/lockfile은 변경하지 않았다. 커밋/푸시·worktree·하위 에이전트 생성, 기존 DB/Docker/서버·복원 대상/자료/볼륨/private 설정 조작, Task22 이후·M07/M08 착수 없음.
+- 최종 공개 파일 지문은734→740파일이며 변경9·추가6·범위 밖 변경0·삭제0·스테이징0, HEAD/브랜치 동일을 확인했다. 계획의 Task21 앞부분(Task19/20 포함)과 Task22 이후 원문은 기준 HEAD와 동일하다. 기록은 `/private/tmp/outfoot-task21/scope.json`·`verified-files.json`에 두고 Git에는 포함하지 않는다.
+
+**검토 핵심과 미검증 범위**
+
+1. Claude 검토 시 공통 인증의 현재 사용자/기관 상태 및 ADMIN 경로 제한·함수 역할 확인, 실제 기존 조회에 전달되는 기관 범위를 확인한다. 인증 대역/메모리 저장소를 실제 DB/Auth 검증으로 해석하지 않는다.
+2. 전체 계정의 authSyncRequired 집계, INACTIVE PRACTITIONER/OPEN/limit50 조건, 마지막50건과 cursor 있는50건의 의미, strict DTO 허용 필드를 확인한다.
+3. 누락된 서비스/하위 실패가 0건 또는 부분 성공으로 바뀌지 않는지, 읽기 외 호출이 없는지, 두 웹 인증 방식/오류·잘못된 응답 처리를 확인한다.
+4. 직원 수에 따른 순차 조회 지연, 여러 조회 사이의 변경, 기존 검색의 상세 DTO 구성 비용을 기록한다. 실제 DB/Auth/S3·원격·대규모 성능·브라우저/실기기·접근성 검수는 미실행이다.
+5. Task22 화면 연결은 미착수이며 Task18 숨김과 Task19/20 후속·Task15 P3-3·Task16 증거 제한·Task23 실제 기기/접근성·운영 승인 조건을 유지한다. Claude 검토 통과를 주장하거나 DONE으로 바꾸지 않으며 후속 작업을 자동 시작하지 않는다.
+
+---
+
+### Task21 Claude 검토 결과(2026-11-05)
+
+사용자가 전달한 Claude 판정은 **검토 통과(P1/P2 없음)**이며 아래3건은 모두 선택 P3였다. 기존 요구의 ‘INACTIVE PRACTITIONER만’에 대한 실패 판정으로 바꾸지 않는다. 이후 사용자가 **P3-1 A안(역할 무관)**과 P3-2/3 보완을 요청했다. 아래 Claude 검사는 보완 전 결과이고 Codex의 이번 실행과 합산하지 않는다.
+
+| Claude 직접 실행 결과(사용자 전달) | 보완 전 결과 |
+| --- | --- |
+| `git diff --check`·신규6파일 줄 끝 공백 | 통과 |
+| contracts 관련·api-core 관련3파일·web 관련 | 각각17·64·12건 통과 |
+| api-core 전체·contracts 전체 | 각각389·145건 통과 |
+| contracts·api-core·web typecheck | 통과 |
+| 변경 코드 파일 eslint | 통과 |
+
+| 선택 항목 | 이번 처리 |
+| --- | --- |
+| P3-1 | 사용자 A안: INACTIVE 직원은 역할과 관계없이 기존 OPEN/담당/limit50 검색. ACTIVE/PENDING·진행0건 제외, 계정 순서·순차 조회·실패 전파와 후속 조회 중단 유지. 응답 필드/권한·P37 관리자 신규 담당 불가·역할 변경·재배정 정책은 그대로 |
+| P3-2 | openConsultations를 `z.int().min(1).max(50)`으로 제한. 계약0/51 거부·웹 INVALID_RESPONSE·서버51건 대역 응답의 최종 parse 실패500을 검사. 정상0건 검색은 직원 항목을 제외하므로 오류가 아님 |
+| P3-3 | 기존 상세 DTO 비용을 아래와 API 계약에 구체화. 전용 건수 조회는 Task22/성능 검토의 판단 항목으로 기록하며 새 SQL·집계 함수·기존 복호화 동작 변경 없음 |
+
+**P3-3 상세 비용/오류:** 계정1회+INACTIVE 직원 N회의 검색을 순차 수행한다. 건수만 필요해도 직원1명당 첫 페이지 최대50건의 상담 DTO를 만들며, 암호화된 전화번호가 있으면 복호화·마스킹한다. 전화번호 원문·마스킹 값과 검색의 logDetail은 이 요약 응답/로그에 포함하지 않는다. `PatientPhoneUnreadable`은 기존 검색의 `UNREADABLE` 분류로 처리되어 상담 건수는 유지하지만, 그 밖의 복호화 예외는 전파되어 요약 전체가 오류가 된다. 전용 건수 조회 전환은 실제 필요/성능 근거를 보고 후속에서 판단한다.
+
+#### 선택 P3 보완 실행 기록 — Codex
+
+착수 시 `main`·HEAD `19040e1`·기존 Task21 15파일의 지문이 이전 검증과 같음을 확인했다. 사용자 기준과의 차이는 앞선 요청으로 추가한 `docs/plans/2026-11-05-remaining-work-plan.md` 1파일뿐이며, 현재 미커밋은16파일이다. 기존 미추적6파일을 삭제/재생성하지 않고 직접 보완했다. 공개741파일의 보완 전 지문을 `/private/tmp/outfoot-task21-p3/before.json`에 보관했다.
+
+**RED → GREEN:** 새 테스트와 결정에 따른 기존 기대를 먼저 적용해 계약2실패/17통과, core7실패/61통과, 웹2실패/12통과 = **11실패/90통과**를 확인했다. 모두 동작 단언 실패이며 import/환경 실패가 아니다. 제품 수정은 요약의 역할 필터 제거와 공유 스키마 범위 제한2곳이다. 이후 계약19·core68·웹14 = **5파일101건 통과**. 로그는 같은 임시 디렉터리의 `red-contracts.log`·`red-core.log`·`red-web.log`와 `green-contracts.log`·`green-core.log`·`green-web.log`다.
+
+**결정 변경에 따른 기대 수정:** 기존 종합 집계의 ADMIN 제외를 포함으로 바꿨다. 순서/순차 실행·실패 중단 fixture에 INACTIVE ADMIN을 섞었고, 실제 AccountAdmin/ConsultationService를 사용하는 메모리 저장소에도 같은 기관의 사용 중지 관리자 담당 상담을 추가해 기관/OPEN/담당/저장소51행 조건과 읽기 전용을 확인했다. 이4개의 기존 테스트 강화와 신규8건(계약2·core4·웹2)을 구분한다. 신규 ACTIVE/PENDING 미조회1건은 보완 전부터 통과한 보호 검사다. 메모리 저장소·인증 대역을 실제 DB/Auth 격리 증거로 해석하지 않는다.
+
+**이번 직접 실행한 검증** — 로그 기준 디렉터리 `/private/tmp/outfoot-task21-p3/`:
+
+| 명령 | 결과 | 로그 |
+| --- | --- | --- |
+| `npm test --workspace @outfoot/contracts -- src/adminAttention.test.ts` | RED2실패/17통과 → GREEN19건 | `red-contracts.log`, `green-contracts.log` |
+| `npm test --workspace @outfoot/api-core -- src/modules/workspace/attention.test.ts src/modules/workspace/routes.test.ts src/app.test.ts` | RED7실패/61통과 → GREEN68건 | `red-core.log`, `green-core.log` |
+| `npm test --workspace @outfoot/web -- src/services/adminAttention.test.ts` | RED2실패/12통과 → GREEN14건 | `red-web.log`, `green-web.log` |
+| `npm test` 첫 실행 | 종료1. 임시 HTTP listen EPERM으로 API30/어댑터15 실패, scripts 미실행 | `test.log` |
+| `npm test` 권한 절차 후 재실행 | 종료0, **2,132건** 통과 | `test-approved.log` |
+| `npm run typecheck` | 종료0, 전체 workspace·DB/container 도구 | `typecheck.log` |
+| `npm run lint -- --max-warnings=0` | 종료0, 경고0 | `lint.log` |
+| `npm run build` | 종료0, 기존 웹/번들 검사 | `build.log` |
+| `npm run web:build-node` | 종료0, Node 웹/번들 검사 | `build-node.log` |
+| `npm run functions:check` 첫 실행 | 종료1. npm DNS ENOTFOUND로 검사 시작 전 차단 | `functions.log` |
+| `npm run functions:check` 권한 절차 후 재실행 | 종료0, Deno2.1.4 검사 | `functions-approved.log` |
+| `git diff --check`·미추적7파일 공백 검사 | 공백 오류 없음(기존 신규6+별도 계획1). no-index 비교의 차이 종료1과 공백 오류 출력을 구분 | 최종 검사 |
+
+전체2,132건 = API50·웹1,244(71파일)·Worker5·api-core393·contracts147·questionnaire-definitions34·server-adapters32·auth-poc5·storage-local3·scripts155·PostgreSQL 도구49·container 도구15. 이전2,124건·93건·이번 부분101건·Claude 검사와 합산하지 않는다. Node API build는 전체 test의 선행 단계로 통과했다. 기존 양쪽 웹500kB 청크 경고는 유지한다. P3-3은 기존 코드 대조/문서 보강이며 이번 복호화 장애 주입 검사를 뜻하지 않는다.
+
+**이번 수정 파일12개**(보완 전16파일 위에서 수정, 새 파일/삭제 없음):
+
+- 제품2: `packages/api-core/src/modules/workspace/attention.ts`, `packages/contracts/src/adminAttention.ts`.
+- 테스트4: `packages/api-core/src/modules/workspace/attention.test.ts`, `routes.test.ts`, `packages/contracts/src/adminAttention.test.ts`, `apps/web/src/services/adminAttention.test.ts`.
+- 문서6: `README.md`, `docs/10_API_CONTRACT.md`, `docs/14_ACCEPTANCE_TESTS.md`, `docs/15_TASKS.md`, 이 계획의 Task21 절, `docs/plans/2026-11-05-remaining-work-plan.md`의 현재 상태/Task21 대상 설명. 잔여 계획의 Task22 이후 실행 범위는 바꾸지 않았다.
+
+공개741파일 기준 범위 밖 변경0·생성0·삭제0·스테이징0·main/HEAD19040e1 유지를 확인했다. 원 계획의 Task21 앞부분(Task19/20 포함)·Task22 이후와 T18A 원문은 기준 HEAD와 동일하다. 공통 인증/접수/역할 변경/재배정·질문 정의·SQL/마이그레이션·임상/동의 정책·Task18 카드 숨김을 보존했다. 커밋/푸시·worktree·하위 에이전트·기존 DB/Docker/서버·복원 대상/자료/볼륨/private 설정 조작 없음.
+
+**최종 상태: Task21 보완 구현·로컬 검증 완료 / Claude 재검토 대기. DONE 아님.** 실제 DB/Auth/S3 업무·대규모 성능·브라우저/실기기·접근성·원격은 미검증이다. 기존 Task19/20 후속·Task15 P3-3·Task16 증거 제한·Task23·운영 승인 조건과 M07/M08를 유지한다. 다음은 선택 P3 보완의 Claude 재검토이며 Task22 구현을 자동 시작하지 않는다.
+
+---
+
+### Task21 완료·커밋 인계 — 2026-11-06
+
+**Task21 DONE — 관리자 확인 요약 API·계약·웹 서비스와 로컬 회귀 범위.** 사용자가 전달한 Claude 재검토 판정은 ‘재검토 통과, 추가 필수 보완 없음’이다. 선택 P3는 API 엔드포인트 표1줄의 과거 ‘사용 중지 시술자’ 표현이며, 현재 A안에 맞춰 ‘사용 중지 직원(역할 무관)’으로 수정했다. 보완 전 이력 문구는 바꾸지 않았다.
+
+Claude 직접 검사(사용자 전달): `git diff --check`·미추적7파일 공백, 관련contracts19/core68/web14, api-core전체393/contracts전체147, contracts/core/web typecheck, 변경 코드6파일 eslint가 통과했다. 앞선 Codex 전체2,132건·관련101건과 구분하며 이번 완료 준비에서 코드 검사를 반복하지 않는다. 현재 main/HEAD19040e1·미커밋16파일(수정9/미추적7)·공개741파일 지문 동일을 확인했고 문서 수정만 추가했다.
+
+사용자가 로컬 커밋2개를 승인했다. 첫 커밋은 기존 Task21의15파일(소스/테스트/문서), 둘째는 `docs/plans/2026-11-05-remaining-work-plan.md` 1파일이다. 명시한 파일만 스테이징하고 공백·포함 범위·커밋 후 깨끗한 트리를 확인한 뒤 Task22를 시작한다. 푸시하지 않는다. 실제 DB/Auth 격리·복호화 장애 주입·대규모 성능·Task22 화면 연결은 Task21 완료 범위에 포함하지 않는다. 기존 후속·실기기/접근성·운영 승인·인프라 보존 경계를 유지한다.
 
 ---
 

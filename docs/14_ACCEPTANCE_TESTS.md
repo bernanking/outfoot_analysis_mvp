@@ -1,5 +1,30 @@
 # 검수 기준과 테스트 시나리오
 
+## UI Task21 선택 P3 보완 검증 · 2026-11-05
+
+**Task21 보완 구현·로컬 검증 완료 / Claude 재검토 대기(DONE 아님).** 사용자 전달 보완 전 Claude ‘검토 통과(P1/P2 없음)’와 직접 검사 결과는 [별도 기록](plans/2026-10-16-ui-flow-layout-redesign-plan.md#task21-claude-검토-결과2026-11-05)에 보존한다. 아래는 이번 Codex 직접 실행 결과다.
+
+RED **11실패/90통과**(계약2/17·core7/61·웹2/12) → GREEN **5파일101건**(계약19·core68·웹14). 기존 ADMIN 제외 기대를 사용자 A안에 따라 포함으로 바꾸고, 기존4개 테스트의 종합 집계·순차/순서·실패 중단·실제 서비스 조합에 INACTIVE ADMIN 사례를 반영했다. 신규8건 중 ACTIVE/PENDING 미조회1건은 보완 전부터 통과했다. INACTIVE ADMIN의 진행2건 포함·0건 조회 후 제외, ACTIVE ADMIN/PENDING 양쪽 역할 미조회, 기존 기관/OPEN/저장소51행/읽기 전용을 확인했다. 계약은1/50 허용·0/51 거부, 웹은0/51 INVALID_RESPONSE, 서버는51건 대역 결과의 최종 parse 실패500과 정보 비노출을 검사했다.
+
+이번 권한 절차 후 전체 `npm test` **2,132건**: API50·웹1,244(71파일)·Worker5·api-core393·contracts147·questionnaire-definitions34·server-adapters32·auth-poc5·storage-local3·scripts155·PostgreSQL 도구49·container 도구15. 전체 typecheck·lint 경고0·기존/Node 웹 빌드와 번들·Deno2.1.4·`git diff --check` 및 미추적 파일 공백 검사 통과. 이전2,124/93건·Claude 검사·부분101건과 합산하지 않는다. 첫 전체 실행의 임시 HTTP listen EPERM(API30/어댑터15 실패, scripts 미실행)과 첫 Deno의 npm DNS ENOTFOUND는 제품 실패와 구분하며 각각 권한 절차 후 같은 명령을 재실행해 종료0을 확인했다. 기존 청크500kB 경고 유지. 로그: `/private/tmp/outfoot-task21-p3/`.
+
+P3-3은 기존 복호화·마스킹/PatientPhoneUnreadable 처리와 검색 호출 코드를 대조한 문서 보강이며 새 복호화 장애 주입 검사를 했다는 뜻이 아니다. 메모리 저장소·인증 대역은 실제 DB/Auth 격리 증거가 아니다. 실제 업무 DB/Auth/S3·대규모 성능·브라우저/실기기·접근성·원격은 미검증이며 기존 업무 정책·Task19/20 후속·Task15 P3-3·Task16 제한·Task23·M07/M08를 유지한다. 아래는 보완 전 이력이다.
+
+## UI Task21 관리 확인 필요 요약 검증 · 2026-11-05
+
+**Task21 구현·로컬 검증 완료 / Claude 검토 대기(DONE 아님).** 먼저 계약17건의 미제공 export 실패, 경로/app10건의 404/경로 등록 누락 실패(42건 통과), 새 core/web 모듈 미구현으로 각1파일 import 실패를 확인했다. 구현 후 관련 **5파일93건** 통과. 기존 공통 인증기를 사용하는 app 회귀에 새 경로가 포함되어 미인증·위조 토큰·PRACTITIONER·INACTIVE/PENDING 직원·비활성 기관을 처리기 실행 전에 거부하는지 확인했다. 토큰 검증·직원 디렉터리는 대역이다.
+
+| 확인 항목 | 이번 증거와 한계 |
+| --- | --- |
+| 요약/페이지 | 빈 목록, 역할·상태와 관계없는 authSyncRequired 집계, ACTIVE/PENDING·ADMIN 제외, INACTIVE PRACTITIONER의 진행0건 제외, 49건·마지막50건·다음 페이지 있는50건, 계정 순서 유지 |
+| 기관/읽기 전용 | 실제 기존 AccountAdmin/ConsultationService + 메모리 저장소로 요청자 기관·담당·OPEN·저장소51행 요청을 확인. 다른 기관 fixture 제외·변경 함수 호출0·저장소 자료 불변. 실제 SQL 실행/DB 격리 검증은 아님 |
+| 실패/정보 제한 | 서비스 미구성500 CONFIG_INVALID, 목록/후속 검색 실패 전파·부분 성공 금지, POST/PATCH/DELETE405, 쿼리의 외부 기관 무시, strict 루트/직원 객체와 허용 필드만 반환, 응답/로그 원문 비노출 |
+| 웹 서비스 | 실제 requestData + 인증/fetch 대역으로 Supabase Bearer/Node 같은 출처 세션 방식, GET·본문 없음, 정상·서버 오류·네트워크 오류·잘못된 응답·세션 없음 처리 확인 |
+
+권한 절차 후 이번 루트 `npm test` **2,124건** 통과: API50·웹1,242(71파일)·Worker5·api-core389·contracts145·questionnaire-definitions34·server-adapters32·auth-poc5·storage-local3·scripts155·PostgreSQL 도구49·container 도구15. 새 명시 테스트50건 외에 웹 소스 파일 추가로 기존 문구 검사1건도 늘었다. 관련93건·이전2,073건·실패/부분 실행은 합산하지 않는다. 전체 typecheck·lint 경고0·기존/Node 웹 빌드와 번들 검사·`functions:check`(Deno2.1.4)·`git diff --check` 통과. 기존 청크500kB 경고는 유지한다.
+
+첫 전체 실행은 임시 HTTP listen EPERM으로 API30/어댑터15건 실패했고 scripts 단계는 실행되지 않았다. 첫 Deno 검사는 npm registry DNS ENOTFOUND로 차단되었다. 각각 권한 절차 후 같은 명령을 재실행해 종료0을 확인했다. 기존 DB/Auth/S3 업무·Docker/기존 서버·브라우저/실기기·접근성·원격은 실행하지 않았다. 요약은 계정 조회와 직원별 순차 상담 조회여서 단일 시점/정확한 전체 건수/대규모 직원 성능을 보장하지 않는다. Task22 UI 연결, Task19/20 후속·Task15 P3-3·Task16 증거 제한·Task23·M07/M08를 유지한다. [명령·로그·검토 포인트](plans/2026-10-16-ui-flow-layout-redesign-plan.md#task-21-실행-기록--2026-11-05-codex).
+
 **2026-11-05 후속 상태:** 사용자 커밋·인계 지시에 따라 Task20은 UI·로컬 회귀 범위 DONE이다. 별도 Claude 재검토는 미실행이며 아래 검증 회차의 ‘재검토 대기’는 당시 상태다. 기존 검증 결과·Task23 미검증 범위는 유지한다. [완료 기록](plans/2026-10-16-ui-flow-layout-redesign-plan.md#task-20-완료커밋-인계--2026-11-05).
 
 ## UI Task20 Claude 검토 보완 검증 · 2026-11-05
