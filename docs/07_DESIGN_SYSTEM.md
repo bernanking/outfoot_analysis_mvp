@@ -1,5 +1,15 @@
 # UI 디자인 시스템
 
+## Task23 3단계 공통 부품 보완 · 2026-11-06
+
+**Task23 3단계 보완 구현·로컬 검증 완료 / Claude 재검토 대기. Task23 전체 DONE 아님.** UiDialog·UiSidePanel·UiConfirmDialog는 modalStack의 modalTabStops를 사용한다. 닫힌 details의 첫 summary와 그 안의 조작 요소만 후보로 남기며, 모든 조상을 검사해 바깥이 닫힌 중첩 details의 내부 summary도 제외한다. disabled/hidden/inert·음수 tabindex는 후보가 아니다. 실제 CSS 가시성/Tab 순서는 4단계 검수다. 최상위 층·취소 제한·busy·초점 복귀 계약은 유지한다.
+
+UiChoiceGroup·UiScoreSelect·UiToeSelect에 선택 속성 showOptional(기본 false)과 help(기본 없음)를 추가했다. showOptional=true일 때만 선택 문항의 legend에 ‘선택’을 붙이고 required=true는 계속 ‘필수’다. help는 legend 다음, 입력 앞에 표시하며 기존 error와 함께 묶음의 aria-describedby에 연결한다. 점수의 scale 연결도 보존한다. 실제/시안 질문지만 선택 표시를 요청하며 기존 방문/관리/필터 소비자의 기본 표시는 유지한다.
+
+공개 질문지 P12처럼 보조 칸만 있는 질문은 카드 안 fieldset.choice-fieldset/legend로 묶는다. legend 다음/입력 앞의 원문 도움말과 각 입력 참조를 유지하며, 하위 칸에 required가 하나라도 있으면 묶음의 ‘선택’ 표시는 붙이지 않는다. 다른 질문의 직계 form-stack은 `.question-card > .form-stack { gap: var(--space-3); }`로 카드의 기존12px 간격을 유지한다(공통 form-stack 기본값16px은 불변). P12 fieldset과 시안의 기존 구조에는 이 선택자가 적용되지 않는다. 이는 정적 CSS/DOM 계약이며 브라우저 실측은 미실행이다. 공통 입력 속성/정의 계약은 이번 보완에서 바꾸지 않는다.
+
+MediaSlotCard의 선택 속성 photoNumber는 반복 사진 카드의 행동 이름에만 현재 목록 순번을 추가한다. 미지정 기존 단일 카드/빈 촬영 카드의 이름은 그대로다. ②의 목록도 같은 규칙을 사용한다. 실제 발화/조작 영역과 모바일 줄바꿈은 4단계 대상이다.
+
 ## 관리자 목록·패널 · UI Task22 (2026-11-06)
 
 관리자 사용자·상담 기록·감사 기록은 모든 폭에서 DataList `cards=false`, FilterBar `more-layout="inline"`을 사용한다. 표는 기존 table-scroll 안에서 가로 스크롤하며 오른쪽 UiSidePanel은 기존 `min(420px, 100%)` 규칙을 재사용한다. 실제 PC 배치/좁은 폭 넘침/키보드·화면 낭독기는 Task23에서 확인한다.

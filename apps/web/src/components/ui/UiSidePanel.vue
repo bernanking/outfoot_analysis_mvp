@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
-import { closeModal, isTopModal, modalHost, modalLayerAttrs, openModal, restoreFocus } from "../../app/modalStack";
+import { closeModal, isTopModal, modalHost, modalLayerAttrs, modalTabStops, openModal, restoreFocus } from "../../app/modalStack";
 defineOptions({ inheritAttrs: false });   // Teleport 루트에는 속성이 상속되지 않으므로 패널(section)에 붙입니다
 const props = withDefaults(defineProps<{ open: boolean; title: string; side?: "right" | "bottom" }>(), { side: "right" });
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
@@ -20,7 +20,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (!isTop.value) return;
   if (event.key === "Escape") { event.preventDefault(); emit("update:open", false); return; }
   if (event.key !== "Tab") return;
-  const items = [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? [])];
+  const items = modalTabStops(panel.value);
   if (!items.length) { event.preventDefault(); return; }
   const first = items[0], last = items[items.length - 1];
   if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.value)) { event.preventDefault(); last.focus(); }

@@ -45,7 +45,7 @@ const historyCount = computed(() => (statusFilter.value === "ALL"
   : `전체 ${consultations.value.length}회 중 ${consultationStatusLabel[statusFilter.value]} ${visibleConsultations.value.length}회`));
 const historyColumns = [
   { key: "round", label: "회차·접수일" }, { key: "type", label: "상담 유형", class: "compact" },
-  { key: "status", label: "상태·담당" }, { key: "practitioner", label: "담당자", class: "compact" },
+  { key: "status", label: "상태" }, { key: "practitioner", label: "담당자", class: "compact" },
   { key: "decision", label: "결론", class: "compact" }, { key: "safety", label: "주의" },
 ];
 // 회차 응답에는 질문지 링크 상태가 없으므로 제출을 추측하지 않고 기존 기본 단계 규칙을 적용합니다.
@@ -374,7 +374,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
             </template>
             <template #cell-status="{ row }">
               <UiStatusBadge :label="consultationStatusLabel[row.status]" :tone="consultationStatusTone[row.status]" />
-              <span class="list-tablet-detail">{{ row.practitioner.displayName }} · {{ isMine(row) ? '내 담당 · ' : '' }}{{ row.canEdit ? '수정 가능' : '조회 전용' }}</span>
+              <span class="list-tablet-detail">담당 {{ row.practitioner.displayName }}{{ isMine(row) ? '(내 담당)' : '' }} · {{ row.canEdit ? '수정 가능' : '조회 전용' }}</span>
             </template>
             <template #cell-practitioner="{ row }">{{ row.practitioner.displayName }}<small>{{ isMine(row) ? '내 담당 · ' : '' }}{{ row.canEdit ? '수정 가능' : '조회 전용' }}</small></template>
             <template #cell-decision="{ row }">{{ row.finalDecision ? decisionLabel[row.finalDecision] : '미확정' }}</template>

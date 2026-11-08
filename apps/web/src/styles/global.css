@@ -379,6 +379,7 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
 .questionnaire-actions > :first-child:not(:only-child) { margin-right: auto; }
 .questionnaire-actions button { min-width: 96px; }
 .question-card { gap: var(--space-3); }
+.question-card > .form-stack { gap: var(--space-3); }
 .question-card .muted { margin: 0; font-size: var(--text-md); }
 .question-card .choice-fieldset > legend, .question-card .stacked-label { font-size: var(--text-lg); font-weight: 600; }
 .question-card .choice-grid > .checkbox-row { min-height: 48px; font-size: var(--text-lg); }

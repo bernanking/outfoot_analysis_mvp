@@ -18,6 +18,16 @@ import { openModalCount } from "../../app/modalStack";
 vi.mock("../../services/media", () => ({ listMedia: vi.fn(), requestMediaUpload: vi.fn(), completeMediaUpload: vi.fn(), prepareMediaUpload: vi.fn(), putMediaFile: vi.fn(), transferMediaFile: vi.fn(), removeMedia: vi.fn(), assessMedia: vi.fn(), saveMediaSlot: vi.fn(), fetchMediaBlob: vi.fn() }));
 const api = vi.mocked(media);
 const mounted: VueWrapper[] = [];
+it.each([false, true])("같은 쪽·종류 사진의 행동 이름을 구분한다(제출 목록=%s); 쓰기 호출 없음", async (submitted) => {
+  const assets = [1, 2].map(index => syntheticMediaAsset({ id: `00000000-0000-4000-8000-0000000000f${index}`, mediaType: "NAIL_PHOTO", laterality: "LEFT", toeNumber: 1, source: submitted ? "QUESTIONNAIRE" : "STAFF" }));
+  api.listMedia.mockResolvedValue(syntheticMediaList(assets));
+  const { wrapper } = await open({ readonlyIds: submitted ? assets.map(asset => asset.id) : undefined, allowSubmittedAssessment: submitted });
+  for (const action of ["사진 보기", "원본 다운로드", "품질 확인 기록 저장"]) {
+    const names = wrapper.findAll('[data-media-id] button').filter(button => button.text() === action).map(button => button.attributes("aria-label") ?? button.text());
+    expect(names).toHaveLength(2); expect(new Set(names).size).toBe(2);
+  }
+  expect(api.assessMedia).not.toHaveBeenCalled(); expect(api.removeMedia).not.toHaveBeenCalled(); expect(api.requestMediaUpload).not.toHaveBeenCalled(); expect(api.putMediaFile).not.toHaveBeenCalled();
+});
 const access = { kind: "staff" as const, consultationId: syntheticMediaConsultationId };
 // 지금 조작할 수 있는 층의 버튼: 모달이 열려 있으면 최상위 모달 층(bodyButton과 같은 기준, R1·R7), 아니면 화면.
 const button = (wrapper: VueWrapper, label: string) => (topModalLayer() ? [...topModalLayer()!.querySelectorAll("button")].map((item) => new DOMWrapper(item)) : wrapper.findAll("button")).find((item) => item.text() === label)!;

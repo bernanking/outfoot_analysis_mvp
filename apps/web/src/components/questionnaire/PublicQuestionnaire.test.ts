@@ -374,6 +374,62 @@ describe("Task20 공개 질문지 재배치", () => {
     for (let i = 0; i < 20 && wrapper.get("h1").text() !== heading; i++) await click(wrapper, "다음");
     expect(wrapper.get("h1").text()).toBe(heading);
   }
+  it("P12 입력을 legend로 이름 붙이고 원문 도움말을 세 입력에 연결한다", async () => {
+    const { wrapper } = await content("PAIN_INSOLE");
+    for (let i = 0; i < 20 && !wrapper.find('[data-question-id="P12"]').exists(); i++) await click(wrapper, "다음");
+    const card = wrapper.get('[data-question-id="P12"]');
+    const group = card.get("fieldset.choice-fieldset");
+    expect(group.get("legend").text()).toBe("신발 사이즈·알고 있는 발길이 선택");
+    expect(card.find("h2, h3, h4, h5, h6").exists()).toBe(false);
+    expect(group.get("#answer-P12-help").text()).toBe("알고 있을 때만 적어 주세요. 실제 측정한 값으로 쓰지 않습니다.");
+    expect(group.findAll("input")).toHaveLength(3);
+    for (const input of card.findAll("input")) expect(input.attributes("aria-describedby")).toContain("answer-P12-help");
+    expect(group.get("legend").element.compareDocumentPosition(group.get("#answer-P12-help").element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.get("#answer-P12-help").element.compareDocumentPosition(card.get("input").element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it.each(["NAIL", "PAIN_INSOLE", "BOTH"] as const)("%s 전 단계의 빈/응답 상태에 중복 ID·끊긴 접근성 참조·문항 제목이 없다", async type => {
+    const { wrapper, api } = await content(type);
+    const seen = new Set<string>();
+    const audit = () => {
+      const ids = wrapper.findAll("[id]").map(element => element.attributes("id"));
+      expect(ids.length).toBe(new Set(ids).size);
+      for (const element of wrapper.findAll("[aria-describedby], [aria-labelledby]")) {
+        for (const attribute of ["aria-describedby", "aria-labelledby"]) {
+          for (const id of (element.attributes(attribute) ?? "").split(/\s+/).filter(Boolean)) expect(ids, `${attribute}: ${id}`).toContain(id);
+        }
+      }
+      expect(wrapper.find(".question-card :is(h2, h3, h4, h5, h6)").exists()).toBe(false);
+    };
+    for (let guard = 0; guard < 20; guard++) {
+      seen.add(wrapper.get("h1").text());
+      audit(); await fillStep(wrapper); audit();
+      if (!button(wrapper, "다음")) break;
+      await click(wrapper, "다음");
+    }
+    expect(seen.has("답변 확인")).toBe(true);
+    expect(submits(api)).toHaveLength(0);
+  });
+  it("선택 문항의 묶음도 선택 표시를 제공하고 필수와 혼동하지 않는다", async () => {
+    const { wrapper } = await content("BOTH"); const seen = new Set<string>();
+    for (let i = 0; i < 20 && button(wrapper, "다음"); i++) {
+      for (const id of ["C09", "C12", "N11", "N12", "P11"]) {
+        const field = wrapper.find(`[data-field-id="${id}"]`);
+        if (!field.exists()) continue;
+        seen.add(id); expect(field.get("legend").text()).toContain("선택"); expect(field.get("legend").text()).not.toContain("필수");
+      }
+      await click(wrapper, "다음");
+    }
+    expect([...seen].sort()).toEqual(["C09", "C12", "N11", "N12", "P11"]);
+  });
+  it("N01 원문 도움말을 선택지 앞에 두고 묶음과 대표 선택 상자에 연결한다", async () => {
+    const { wrapper } = await content(); await goTo(wrapper, "발톱 상태");
+    const group = wrapper.get("#answer-N01"), help = wrapper.get("#answer-N01-help");
+    expect(group.attributes("aria-describedby")).toContain("answer-N01-help");
+    expect(help.text()).toBe(currentQuestionnaire.questions.find(question => question.id === "N01")!.help);
+    expect(help.element.compareDocumentPosition(group.get("input").element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await group.get('input[value="L1"]').setValue(true);
+    expect(wrapper.get("#answer-N01_REP").attributes("aria-describedby")).toContain("answer-N01-help");
+  });
   it("안내에 새로고침 안내를 한 번 두고 첫 이전 버튼과 본문 live를 제거한다", async () => {
     installFakePublicQuestionnaireApi(); const wrapper = await open();
     expect(wrapper.text().split("새로고침하면 처음부터 다시 작성해야 합니다.")).toHaveLength(2);

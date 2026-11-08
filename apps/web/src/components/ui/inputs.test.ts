@@ -5,6 +5,25 @@ import UiChoiceGroup from "./UiChoiceGroup.vue";
 import UiScoreSelect from "./UiScoreSelect.vue";
 import UiToeSelect from "./UiToeSelect.vue";
 import UiField from "./UiField.vue";
+import { defineComponent } from "vue";
+
+it.each(["UiChoiceGroup", "UiScoreSelect", "UiToeSelect"])("%s는 기본 표시를 유지하고 요청한 선택 표시·도움말만 추가한다", async (name) => {
+  const Host = defineComponent({
+    components: { UiChoiceGroup, UiScoreSelect, UiToeSelect },
+    props: { showOptional: Boolean, required: Boolean, help: { type: String, default: undefined }, error: { type: String, default: undefined } },
+    template: `<${name} id="test-group" legend="합성 문항" :model-value="${name === "UiToeSelect" ? "[]" : "undefined"}" ${name === "UiChoiceGroup" ? ':options="[{value: \'one\', label: \'하나\'}]"' : ""} :show-optional="showOptional" :required="required" :help="help" :error="error" />`,
+  });
+  const wrapper = mount(Host);
+  expect(wrapper.get("legend").text()).toBe("합성 문항");
+  await wrapper.setProps({ showOptional: true, help: "원문 도움말", error: "합성 오류" });
+  expect(wrapper.get("legend").text()).toContain("선택");
+  expect(wrapper.get("fieldset").attributes("aria-describedby")).toContain("test-group-help");
+  expect(wrapper.get("fieldset").attributes("aria-describedby")).toContain("test-group-error");
+  expect(wrapper.get("#test-group-help").element.compareDocumentPosition(wrapper.get("input").element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await wrapper.setProps({ required: true });
+  expect(wrapper.get("legend").text()).toContain("필수"); expect(wrapper.get("legend").text()).not.toContain("선택");
+  wrapper.unmount();
+});
 
 describe("공통 입력 부품", () => {
   it("UiField는 라벨·도움말·오류를 입력과 연결한다", () => {

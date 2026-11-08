@@ -139,7 +139,7 @@ describe("상담 목록(S02): 실제 API 연결", () => {
       expect(first.text()).not.toMatch(/원답 없음|지원하지 않는 질문지/);
     }
     // 합칠 열/보조 정보의 DOM 계약. 실제 768~1023px 배치 검수는 Task23입니다.
-    expect(wrapper.findAll("thead th:not(.compact)").map(cell => cell.text())).toEqual(["환자·회차", "상태·담당", "주의", "다음 행동"]);
+    expect(wrapper.findAll("thead th:not(.compact)").map(cell => cell.text())).toEqual(["환자·회차", "상태", "주의", "다음 행동"]);
     expect(wrapper.findAll("tbody tr .list-tablet-detail")).toHaveLength(2);
   });
 
@@ -154,11 +154,14 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     expect(first).toContain("1회 · 환자 미선택 · 010-****-1201");
     expect(first).toContain("미발급");
     expect(first).toContain("시술자 김 · 수정 가능");
+    expect(rows(wrapper)[0].get("td:nth-child(3) .list-tablet-detail").text()).toBe("담당 시술자 김 · 수정 가능");
     const lees = rows(wrapper).filter((row) => row.text().includes("시술자 이"));
     expect(lees.every((row) => row.text().includes("조회 전용"))).toBe(true);
+    expect(lees.every(row => row.get("td:nth-child(3) .list-tablet-detail").text() === "담당 시술자 이 · 조회 전용")).toBe(true);
     expect(rows(wrapper)[0].findAll("a").map((link) => link.attributes("href"))).toEqual([`/consultations/${ids.c101}/intake`, `/consultations/${ids.c101}/intake`]);
     // 단계별 이동: 종결 행은 최종결과로 연결합니다.
     expect(wrapper.find("#main-content").find('a[href$="/result"]').exists()).toBe(true);
+    expect(wrapper.get('tbody a.next-action[href$="/result"]').text()).toBe("최종결과");
   });
 
   it("filters by status and assignee immediately, searches by name or full phone in the body only, and keeps conditions in memory", async () => {
@@ -286,6 +289,18 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     await router.push("/logout"); await flushPromises(); expect(useConsultationListStore(pinia)).toMatchObject({ concernType: "ALL", safety: "ALL", query: "", status: "ALL", assignee: "ALL" });
   });
 
+  it("재시도는 실패한 조건을 재사용하고 미제출 검색어는 보내지 않는다", async () => {
+    const { wrapper, api } = await openApp("/consultations");
+    await wrapper.get("#consultation-search").setValue("환자 가");
+    api.failNext("POST", "/consultations/search", { status: 0, network: true });
+    await wrapper.get('form[role="search"]').trigger("submit"); await flushPromises();
+    const attempted = lastSearch(api).body;
+    await wrapper.get("#consultation-search").setValue("입력 중인 다른 이름");
+    await button(wrapper, "다시 시도")!.trigger("click"); await flushPromises();
+    expect(lastSearch(api).body).toEqual(attempted);
+    expect(rows(wrapper).length).toBeGreaterThan(0);
+    expect(wrapper.get<HTMLInputElement>("#consultation-search").element.value).toBe("입력 중인 다른 이름");
+  });
   it("keeps the list and explains when only the last four digits are searched, and retries a failed load", async () => {
     const { wrapper, api } = await openApp("/consultations", {}, (fake) => fake.failNext("POST", "/consultations/search", { status: 0, network: true }));
     expect(wrapper.text()).toContain("목록을 가져오지 못했습니다");

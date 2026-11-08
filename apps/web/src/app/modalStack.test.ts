@@ -1,3 +1,4 @@
+/* eslint-disable vue/one-component-per-file -- 모달 소비 흐름별 테스트 호스트입니다. */
 // apps/web/src/app/modalStack.test.ts — JSDOM은 inert의 실제 포커스·포인터 차단을 구현하지 않으므로
 // DOM 구조(층 위치·inert 속성과 조상)·Esc 전파·초점 복귀 호출만 검사합니다. 실제 차단은 Task 23 브라우저 확인.
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
@@ -5,10 +6,32 @@ import { afterEach, describe, expect, it } from "vitest";
 import { defineComponent, ref } from "vue";
 import UiConfirmDialog from "../components/ui/UiConfirmDialog.vue";
 import UiDialog from "../components/ui/UiDialog.vue";
+import UiSidePanel from "../components/ui/UiSidePanel.vue";
 import { appRoot, bodyFind, bodyGet, topModalLayer } from "../test/dom";
 import { closeModal, openModalCount, restoreFocus } from "./modalStack";
 
 const mounted: VueWrapper[] = [];
+it.each(["dialog", "side", "confirm"])("%s Tab 경계는 닫힌 details 본문을 빼고 보이는 summary만 남긴다", async (kind) => {
+  const slot = '<button id="slot-first">첫 행동</button><details id="outer"><summary id="outer-summary">더보기</summary><input id="hidden-input"><details id="inner"><summary id="inner-summary">안쪽 더보기</summary><input id="deep-input"></details></details>';
+  const Host = defineComponent({
+    components: { UiDialog, UiSidePanel, UiConfirmDialog },
+    template: kind === "dialog" ? `<UiDialog title="합성 대화상자">${slot}</UiDialog>`
+      : kind === "side" ? `<UiSidePanel open title="합성 패널">${slot}</UiSidePanel>`
+        : `<UiConfirmDialog title="합성 확인" confirm-label="확인" :target="[]" cancel-disabled confirm-disabled>${slot}</UiConfirmDialog>`,
+  });
+  const wrapper = mount(Host, { attachTo: appRoot() }); mounted.push(wrapper); await flushPromises();
+  const panel = bodyGet('[role="dialog"], [role="alertdialog"]');
+  const first = panel.element.querySelector<HTMLButtonElement>("button:not([disabled])")!;
+  for (const target of ["outer-summary", "inner-summary", "deep-input"]) {
+    first.focus();
+    await panel.trigger("keydown", { key: "Tab", shiftKey: true });
+    expect(document.activeElement?.id).toBe(target);
+    await panel.trigger("keydown", { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    if (target === "outer-summary") (bodyGet("#outer").element as HTMLDetailsElement).open = true;
+    if (target === "inner-summary") (bodyGet("#inner").element as HTMLDetailsElement).open = true;
+  }
+});
 afterEach(() => { mounted.splice(0).forEach((wrapper) => wrapper.unmount()); document.body.innerHTML = ""; });
 // 실제 화면처럼 대화상자 안의 버튼이 확인 창을 엽니다(계정 관리 → 위험 행동 확인과 같은 중첩).
 const Nested = defineComponent({

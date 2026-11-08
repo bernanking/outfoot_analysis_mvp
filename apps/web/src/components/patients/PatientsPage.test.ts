@@ -301,6 +301,8 @@ describe("환자 상세·수정·회차", () => {
   ] as const)("회차 %s는 %s 단계로 열고 FINALIZED만 최종결과를 표시한다", async (status, target, action) => {
     const { wrapper } = await openApp(a1, {}, fake => { fake.state.patients[0].consultations[0].status = status; });
     const history = wrapper.get("#consultation-history");
+    expect(history.findAll("thead th").map(cell => cell.text())).toContain("상태");
+    expect(history.findAll("thead th").map(cell => cell.text())).not.toContain("상태·담당");
     for (const selector of ["tbody tr", "li.record-card"]) {
       const row = history.get(selector);
       expect(row.get("a.row-link").attributes("href")).toBe(`/consultations/00000000-0000-4000-8000-000000000101/${target}`);
@@ -325,9 +327,11 @@ describe("환자 상세·수정·회차", () => {
     expect(history.map((row) => row.get("a.row-link strong").text())).toEqual(["3회", "2회", "1회"]);
     expect(history[0].text()).toContain("시술자 확인: 발톱 + 통증·인솔");
     expect(history[0].text()).toContain("내 담당 · 수정 가능");
+    expect(history[0].get("td:nth-child(3) .list-tablet-detail").text()).toBe("담당 시술자 김(내 담당) · 수정 가능");
     expect(history[1].text()).toContain("의료기관 우선");
     expect(history[1].text()).not.toContain("내 담당");
     expect(history[1].text()).toContain("조회 전용");
+    expect(history[1].get("td:nth-child(3) .list-tablet-detail").text()).toBe("담당 시술자 이 · 조회 전용");
     expect(history.map(row => row.get("a.row-link").attributes("href"))).toEqual([
       "/consultations/00000000-0000-4000-8000-000000000104/analysis", "/consultations/00000000-0000-4000-8000-000000000304/result", "/consultations/00000000-0000-4000-8000-000000000404/result",
     ]);

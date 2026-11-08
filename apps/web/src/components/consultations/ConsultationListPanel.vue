@@ -49,12 +49,13 @@ const statusOptions: Array<{ value: ConsultationStatusFilter; label: string }> =
 ];
 const columns = [
   { key: "patient", label: "환자·회차" }, { key: "date", label: "접수일", class: "compact num" },
-  { key: "status", label: "상태·담당" }, { key: "link", label: "질문지", class: "compact" },
+  { key: "status", label: "상태" }, { key: "link", label: "질문지", class: "compact" },
   { key: "practitioner", label: "담당자", class: "compact" }, { key: "safety", label: "주의" },
 ];
 const stepFor = (item: ConsultationListItem) => workSteps.find((step) => step.key === defaultStepFor(item.status, item.questionnaireLink?.state ?? null))!;
 const rowTo = (item: ConsultationListItem) => stepFor(item).path(item.id);
-const nextAction = (item: ConsultationListItem) => ({ label: `다음: ${stepFor(item).shortLabel}`, to: rowTo(item) });
+const nextAction = (item: ConsultationListItem) => ({ label: item.status === "FINALIZED" ? "최종결과" : `다음: ${stepFor(item).shortLabel}`, to: rowTo(item) });
+let attempted: Filters = { ...applied.value };
 function setStatus(value: string): void {
   const option = statusOptions.find((item) => item.value === value);
   if (option) status.value = option.value;
@@ -62,6 +63,7 @@ function setStatus(value: string): void {
 
 /** 조건으로 목록을 처음부터 다시 받습니다. 늦게 도착한 이전 요청의 결과는 버립니다. */
 async function run(next: Filters): Promise<void> {
+  attempted = { ...next };
   const current = ++sequence;
   loadingMore.value = false;
   state.value = "loading";
@@ -162,7 +164,7 @@ onMounted(() => {
       <UiNotice v-if="state === 'loading'" live title="불러오는 중">상담 목록을 불러오고 있습니다.</UiNotice>
       <template v-else-if="state === 'error'">
         <UiNotice live title="목록을 가져오지 못했습니다" tone="danger">{{ errorText }}</UiNotice>
-        <button class="secondary-button" type="button" @click="submit">다시 시도</button>
+        <button class="secondary-button" type="button" @click="run(attempted)">다시 시도</button>
       </template>
       <div v-else-if="items.length === 0 && !filtered" class="empty-panel"><strong>접수된 상담이 없습니다</strong><p>첫 상담을 접수하면 이곳에 표시됩니다.</p><RouterLink class="secondary-link" to="/consultations/new">신규 상담 접수</RouterLink></div>
       <div v-else-if="items.length === 0" class="empty-panel"><strong>조건에 맞는 상담이 없습니다</strong><p>검색어나 조건을 바꾸거나 초기화해 주세요.</p><button class="secondary-button" type="button" @click="resetAll">조건 전체 초기화</button></div>
@@ -175,7 +177,7 @@ onMounted(() => {
           <template #cell-date="{ row }">{{ formatDate(row.createdAt) }}</template>
           <template #cell-status="{ row }">
             <UiStatusBadge :label="consultationStatusLabel[row.status]" :tone="consultationStatusTone[row.status]" />
-            <span class="list-tablet-detail">{{ practitionerText(row.practitioner) }} · {{ row.canEdit ? '수정 가능' : '조회 전용' }}</span>
+            <span class="list-tablet-detail">담당 {{ practitionerText(row.practitioner) }} · {{ row.canEdit ? '수정 가능' : '조회 전용' }}</span>
           </template>
           <template #cell-link="{ row }"><UiStatusBadge :label="linkBadge(row.questionnaireLink).label" :tone="linkBadge(row.questionnaireLink).tone" /></template>
           <template #cell-practitioner="{ row }">{{ practitionerText(row.practitioner) }} · {{ row.canEdit ? '수정 가능' : '조회 전용' }}</template>

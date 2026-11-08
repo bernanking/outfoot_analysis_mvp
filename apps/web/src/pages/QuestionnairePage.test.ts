@@ -24,6 +24,24 @@ async function next(wrapper: ReturnType<typeof mount>) {
   await flushPromises();
 }
 
+it("시안도 선택 문항 표시와 N01 도움말 연결을 실제 질문지와 맞춘다", async () => {
+  const wrapper = await open(); await chooseType(wrapper, "BOTH");
+  const seen = new Set<string>();
+  for (let i = 0; i < 20 && wrapper.findAll("button").some(button => button.text() === "다음"); i++) {
+    for (const id of ["C09", "C12", "N11", "N12", "P11"]) {
+      const field = wrapper.find(`[data-field-id="${id}"]`);
+      if (field.exists()) { seen.add(id); expect(field.get("legend").text()).toContain("선택"); }
+    }
+    if (wrapper.find("#answer-N01").exists()) {
+      const group = wrapper.get("#answer-N01");
+      expect(group.attributes("aria-describedby") ?? "").toContain("answer-N01-help");
+      expect(wrapper.get("#answer-N01-help").element.compareDocumentPosition(group.get("input").element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    await next(wrapper);
+  }
+  expect([...seen].sort()).toEqual(["C09", "C12", "N11", "N12", "P11"]);
+});
+
 async function chooseType(wrapper: ReturnType<typeof mount>, type: string) {
   await next(wrapper);
   await wrapper.get(`[data-question-id="C01"] input[value="${type}"]`).setValue(true);

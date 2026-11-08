@@ -107,7 +107,7 @@ function setType(value: string | string[] | undefined): void { if (typeof value 
 const isToes = (field: QuestionnaireField) => field.id === "N01" && field.kind === "multiple" && !field.optionsFrom && options(field).length === 10 && options(field).every(option => /^[LR][1-5]$/.test(option.value));
 const inputAttrs = (field: QuestionnaireField) => ({
   id: `answer-${field.id}`, "aria-invalid": Boolean(fieldErrors.value[field.id]),
-  "aria-describedby": [!field.supplementary && questionOf(field.question)?.help ? `answer-${field.id}-help` : "", fieldErrors.value[field.id] ? `answer-${field.id}-error` : ""].filter(Boolean).join(" ") || undefined,
+  "aria-describedby": [questionOf(field.question)?.help ? `answer-${field.question}-help` : "", fieldErrors.value[field.id] ? `answer-${field.id}-error` : ""].filter(Boolean).join(" ") || undefined,
 });
 
 async function focusStep(): Promise<void> {
@@ -348,27 +348,33 @@ const closedText = {
         </div>
         <UiNotice v-if="current.title === '안전 확인'" title="방문 시 함께 확인합니다">해당하는 것이 없으면 '없음'을 골라 주세요.</UiNotice>
         <div v-for="question in stepQuestions" :key="question.id" class="surface-card form-stack question-card" :data-question-id="question.id">
-          <template v-for="field in fieldsOf(question.id).filter(visible)" :key="field.id">
-            <UiScoreSelect v-if="field.kind === 'score'" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as number | undefined)" :legend="field.supplementary ? field.label : question.label" :required="field.required" :error="fieldErrors[field.id]" :disabled="locked" min-label="불편 없음" max-label="가장 심함" clearable @update:model-value="setValue(field.id, $event)" />
-            <UiToeSelect v-else-if="isToes(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string[] | undefined) ?? []" :legend="question.label" :required="field.required" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
-            <UiChoiceGroup v-else-if="field.kind === 'multiple' || asRadio(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string | string[] | undefined)" :options="options(field)" :multiple="field.kind === 'multiple'" :legend="field.supplementary ? field.label : question.label" :required="field.required" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
-            <label v-else-if="field.kind === 'toggle'" class="checkbox-row" :data-field-id="field.id">
-              <input v-bind="inputAttrs(field)" type="checkbox" :checked="answers[field.id] === true" :disabled="locked" @change="setToggle(field, ($event.target as HTMLInputElement).checked)"> {{ field.label }}
-              <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
-            </label>
-            <label v-else class="stacked-label" :data-field-id="field.id">
-              <span class="label-row">{{ field.supplementary ? field.label : question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !field.required }">{{ field.required ? '필수' : '선택' }}</span></span>
-              <select v-if="field.kind === 'single'" v-bind="inputAttrs(field)" :value="answers[field.id] ?? ''" :disabled="locked || (field.optionsFrom !== undefined && options(field).length === 0)" @change="setValue(field.id, ($event.target as HTMLSelectElement).value || undefined)">
-                <option value="">{{ field.optionsFrom && options(field).length === 0 ? '먼저 위 질문에 답해 주세요' : '선택하세요' }}</option>
-                <option v-for="option in options(field)" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
-              <input v-else-if="field.kind === 'integer'" v-bind="inputAttrs(field)" type="number" inputmode="numeric" :min="field.min" :max="field.max" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, numberValue($event))">
-              <input v-else-if="field.maxLength !== undefined && field.maxLength <= 40" v-bind="inputAttrs(field)" type="text" :maxlength="field.maxLength" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLInputElement).value)">
-              <textarea v-else v-bind="inputAttrs(field)" :maxlength="field.maxLength" :value="(answers[field.id] as string | undefined) ?? ''" :required="field.required" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLTextAreaElement).value)" />
-              <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
-            </label>
-            <p v-if="field.kind !== 'score' && !field.supplementary && question.help" :id="`answer-${field.id}-help`" class="field-help">{{ question.help }}</p>
-          </template>
+          <component :is="fieldsOf(question.id).every(field => field.supplementary) ? 'fieldset' : 'div'" :class="fieldsOf(question.id).every(field => field.supplementary) ? 'choice-fieldset' : 'form-stack'">
+            <template v-if="fieldsOf(question.id).every(field => field.supplementary)">
+              <legend>{{ question.label }} <span v-if="!fieldsOf(question.id).some(field => field.required)" class="required-mark required-mark--optional">선택</span></legend>
+              <p v-if="question.help" :id="`answer-${question.id}-help`" class="field-help">{{ question.help }}</p>
+            </template>
+            <template v-for="field in fieldsOf(question.id).filter(visible)" :key="field.id">
+              <UiScoreSelect v-if="field.kind === 'score'" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as number | undefined)" :legend="field.supplementary ? field.label : question.label" :required="field.required" show-optional :error="fieldErrors[field.id]" :disabled="locked" min-label="불편 없음" max-label="가장 심함" clearable @update:model-value="setValue(field.id, $event)" />
+              <UiToeSelect v-else-if="isToes(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string[] | undefined) ?? []" :legend="question.label" :required="field.required" show-optional :help="field.supplementary ? undefined : question.help" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
+              <UiChoiceGroup v-else-if="field.kind === 'multiple' || asRadio(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string | string[] | undefined)" :options="options(field)" :multiple="field.kind === 'multiple'" :legend="field.supplementary ? field.label : question.label" :required="field.required" show-optional :help="field.supplementary ? undefined : question.help" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
+              <label v-else-if="field.kind === 'toggle'" class="checkbox-row" :data-field-id="field.id">
+                <input v-bind="inputAttrs(field)" type="checkbox" :checked="answers[field.id] === true" :disabled="locked" @change="setToggle(field, ($event.target as HTMLInputElement).checked)"> {{ field.label }}
+                <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
+              </label>
+              <label v-else class="stacked-label" :data-field-id="field.id">
+                <span class="label-row">{{ field.supplementary ? field.label : question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !field.required }">{{ field.required ? '필수' : '선택' }}</span></span>
+                <select v-if="field.kind === 'single'" v-bind="inputAttrs(field)" :value="answers[field.id] ?? ''" :disabled="locked || (field.optionsFrom !== undefined && options(field).length === 0)" @change="setValue(field.id, ($event.target as HTMLSelectElement).value || undefined)">
+                  <option value="">{{ field.optionsFrom && options(field).length === 0 ? '먼저 위 질문에 답해 주세요' : '선택하세요' }}</option>
+                  <option v-for="option in options(field)" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+                <input v-else-if="field.kind === 'integer'" v-bind="inputAttrs(field)" type="number" inputmode="numeric" :min="field.min" :max="field.max" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, numberValue($event))">
+                <input v-else-if="field.maxLength !== undefined && field.maxLength <= 40" v-bind="inputAttrs(field)" type="text" :maxlength="field.maxLength" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLInputElement).value)">
+                <textarea v-else v-bind="inputAttrs(field)" :maxlength="field.maxLength" :value="(answers[field.id] as string | undefined) ?? ''" :required="field.required" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLTextAreaElement).value)" />
+                <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
+              </label>
+              <p v-if="field.kind !== 'score' && !isToes(field) && field.kind !== 'multiple' && !asRadio(field) && !field.supplementary && question.help" :id="`answer-${field.id}-help`" class="field-help">{{ question.help }}</p>
+            </template>
+          </component>
         </div>
       </section>
 

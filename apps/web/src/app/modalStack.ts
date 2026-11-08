@@ -52,6 +52,21 @@ export async function restoreFocus(closed: ClosedModal | null): Promise<void> {
 }
 export const isTopModal = (id: symbol): boolean => stack.value.at(-1)?.id === id;
 export const openModalCount = (): number => stack.value.length;
+/** 세 모달의 공통 Tab 후보. 닫힌 details는 첫 summary(그 안의 조작 요소 포함)만 보입니다.
+ * 중첩 details는 모든 조상을 확인하므로 바깥이 닫혔다면 안쪽 summary도 제외합니다.
+ * 실제 CSS 배치와 브라우저의 Tab 이동은 Task23 4단계에서 별도 검수합니다. */
+export function modalTabStops(panel: HTMLElement | null): HTMLElement[] {
+  const selector = "a[href], button, input, select, textarea, summary, [tabindex]";
+  return [...(panel?.querySelectorAll<HTMLElement>(selector) ?? [])].filter(element => {
+    if (element.matches(":disabled, input[type='hidden']") || element.closest("[hidden], [inert]")) return false;
+    if (element.hasAttribute("tabindex") && element.tabIndex < 0) return false;
+    if (element.tagName === "SUMMARY" && (element.parentElement?.tagName !== "DETAILS" || element.parentElement.querySelector(":scope > summary") !== element)) return false;
+    for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (ancestor instanceof HTMLDetailsElement && !ancestor.open && !ancestor.querySelector(":scope > summary")?.contains(element)) return false;
+    }
+    return true;
+  });
+}
 /** 재검토 N1: 표시 순서는 DOM 위치가 아니라 이 순서(깊이)로 정합니다. 열린 순서의 깊이(0부터), 닫혀 있으면 -1. */
 export const MODAL_BASE_Z_INDEX = 50;
 export const modalDepth = (id: symbol): number => stack.value.findIndex((entry) => entry.id === id);

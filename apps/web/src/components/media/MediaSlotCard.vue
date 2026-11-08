@@ -8,10 +8,10 @@ import UiField from "../ui/UiField.vue";
 import UiEmptyState from "../ui/UiEmptyState.vue";
 const props = withDefaults(defineProps<{
   kind: MediaType; laterality?: MediaLaterality; asset?: MediaAsset; footprintSlot?: MediaSlot;
-  need?: "REQUIRED" | "OPTIONAL" | "UNDECIDED"; canEdit: boolean; busy?: boolean; touch?: boolean; viewing?: boolean; targetLabel?: string;
+  need?: "REQUIRED" | "OPTIONAL" | "UNDECIDED"; canEdit: boolean; busy?: boolean; touch?: boolean; viewing?: boolean; targetLabel?: string; photoNumber?: number;
   assessment?: { version: number; quality: MediaQuality; reason: string };
   slotDraft?: { version: number; state: "NOT_PROVIDED" | "CAPTURE_UNAVAILABLE"; reason: string };
-}>(), { laterality: "UNSPECIFIED", asset: undefined, footprintSlot: undefined, need: "OPTIONAL", assessment: undefined, slotDraft: undefined, targetLabel: undefined });
+}>(), { laterality: "UNSPECIFIED", asset: undefined, footprintSlot: undefined, need: "OPTIONAL", assessment: undefined, slotDraft: undefined, targetLabel: undefined, photoNumber: undefined });
 const emit = defineEmits<{
   pick: [file: File, selection: MediaSelection]; view: [asset: MediaAsset]; download: [asset: MediaAsset];
   remove: [asset: MediaAsset]; complete: [asset: MediaAsset]; assess: [asset: MediaAsset]; saveSlot: [];
@@ -23,7 +23,7 @@ watch(side, value => { if (value === "UNSPECIFIED") toe.value = null; });
 const captureInput = ref<HTMLInputElement>(); const uploadInput = ref<HTMLInputElement>(); const replaceInput = ref<HTMLInputElement>();
 const sideLabel = (value: MediaLaterality) => ({ LEFT: "왼쪽", RIGHT: "오른쪽", UNSPECIFIED: "좌우 미지정" })[value];
 const title = computed(() => props.kind === "FOOTPRINT" ? `${sideLabel(props.laterality)} 발도장` : props.kind === "NAIL_PHOTO" ? "발톱 사진" : "전체 발 사진");
-const actionLabel = (action: string) => `${title.value}${props.asset && props.kind !== "FOOTPRINT" ? ` · ${sideLabel(props.asset.laterality)}${props.asset.toeNumber ? ` ${props.asset.toeNumber}번 발가락` : ""}` : ""} ${action}`;
+const actionLabel = (action: string) => `${title.value}${props.asset && props.kind !== "FOOTPRINT" ? ` · ${sideLabel(props.asset.laterality)}${props.asset.toeNumber ? ` ${props.asset.toeNumber}번 발가락` : ""}` : ""}${props.photoNumber ? ` · 사진 ${props.photoNumber}` : ""} ${action}`;
 const qualityLabel = (value: MediaQuality) => ({ NEEDS_REVIEW: "품질 확인 필요", USABLE: "사용 가능", UNUSABLE: "사용 불가" })[value];
 const qualityOptions = ["NEEDS_REVIEW", "USABLE", "UNUSABLE"].map(value => ({ value, label: qualityLabel(value as MediaQuality) }));
 const slotOptions = [{ value: "NOT_PROVIDED", label: "미제공" }, { value: "CAPTURE_UNAVAILABLE", label: "촬영 불가" }];

@@ -5586,6 +5586,142 @@ Step 2(조회만)와 섞지 않는 별도 회차이며, 이 Task에서 실제 �
 
 ---
 
+### Task23 3단계 실행 기록 — 2026-11-06 Codex
+
+**Task23 3단계 구현·로컬 검증 완료 / Claude 검토 대기. Task23 전체 DONE 아님.** 이번 요청의 잔여 계획3단계만 수행했으며 4단계 브라우저 조회·5단계 실기기 업로드는 미실행이다. 앞선 Task22 사용자 전달 Claude 재검토와 이번 Codex 검사를 구분한다.
+
+**선행 Task22 마무리:** main/ca59845·22파일(수정18·미추적4)을 확인하고 이전 검증의 공개745파일 지문이 모두 같음을 확인했다. README·작업 목록·화면 명세·Task22 절·잔여 계획 현재 기준의5문서만 완료로 갱신했다. 코드 테스트는 반복하지 않고 공백·미추적4파일 파일 끝·명시적 스테이징22파일을 검사했다. 로컬 커밋 `4ae1bcd6a0944e02f38e1a2152b22589cdd73003` 뒤 git status 출력0을 확인한 다음에만 아래 구현을 시작했다. 푸시 없음.
+
+| Task22 커밋 포함22파일 | 목록 |
+| --- | --- |
+| admin7 | AdminRecordsPanel.vue/test.ts, AdminUsersPanel.vue/test.ts/Task22 전용 AdminUsersPanel.task22.test.ts, AdminAttentionCard.vue, AssignedConsultations.vue |
+| lists3 | DataList.vue, FilterBar.vue, lists.test.ts |
+| pages5 | AdminPage.vue/test.ts, HomePage.vue/test.ts, PreviewPages.test.ts |
+| 문서7 | README.md, docs/04_SCREENS.md, 07_DESIGN_SYSTEM.md, 14_ACCEPTANCE_TESTS.md, 15_TASKS.md, 이 실행 계획, 2026-11-05-remaining-work-plan.md |
+
+소스/테스트15개+문서7개=22개다. 전체 경로와 완료 준비 기록은 `.local/ui-task23/stage3/task22-commit.txt`, `task22-close-check.log`에 보관했다.
+
+#### 착수 분류·처리와 판단
+
+| 요청 항목 | 분류 | 이번 처리/근거 |
+| --- | --- | --- |
+| 1 Task15 P3-3 | 재현된 필수 결함 + 4단계 확인 | 3모달이 닫힌 details의 깊은 입력을 Tab 경계로 선택하는 실패를 재현. modalTabStops로 통일해 첫 summary는 남기고 닫힌 모든 조상 안의 숨은 본문/내부 summary는 제외. 최상위 층·busy·취소 제한·초점 복귀 기존 검사 유지. 실제 키보드/inert는 미검증 |
+| 2 Task19 | 재시도는 재현된 필수 결함, 문구는 선택 개선, Safari는 4단계 미재현 위험 | 마지막 시도 조건을 복사해 재시도하고 미제출 검색어를 보내지 않음. 회차 머리글은 ‘상태’/‘담당자’, 두 목록 종결 행동은 ‘최종결과’로 통일. 경로/필터 정책은 유지. DataList tr position:relative·row-link::after inset:0/z-index0·다음 행동 z-index1 정적 대조만 했으며 CSS 변경 없음 |
+| 3 Task20 | P12는 재현된 필수 결함, 선택/도움말은 선택 개선, N01 문구는 정책 결정, C01/제출 가시성은 4단계 | 보조 칸만 있는 묶음의 기존 제목/도움말을 표시하고 입력에 연결. showOptional/help 추가 속성으로 기본 소비 화면 보존. 실제/시안 질문지 선택 표시, N01 등 묶음 도움말을 선택지 앞/aria-describedby로 연결. 점수 눈금 설명 유지. 질문 정의/문구는 불변 |
+| 4 Task13 | 선택 개선(사진 행동 이름 중복 재현) + 4단계 발화 확인 | 같은 종류/쪽/발가락/시각 두 사진의 행동 이름이 같음을 DOM으로 재현. ④ 반복 카드/② 제출 목록에 현재 표시 순번 ‘사진 N’을 덧붙임. 저장 시각도 같을 수 있어 순번을 선택했으며 목록 재조회 때 순번은 달라질 수 있음. 새 DOM 검사 쓰기 호출0, 실제 낭독은 미검증 |
+| 5 Task16 | 증거 제한 유지 | 기존 SQL4/4 범위와 미검증 항목을 아래처럼 재기록. DB/API/Auth 실제 검사는 이번에 하지 않음 |
+| 6 결과 문서 | 문서 정리 | Task23 Files의 화면/디자인/내용/API/검수/작업/README/설계 구현 결과와 실행 계획을 이번 범위로 갱신. 4·5단계는 ‘미실행 — 사유’로 유지. 새 업무/구현 정책 결정을 만들지 않아 docs/02_DECISIONS.md는 변경하지 않음 |
+| 7 환경 준비 | 4단계 착수 전 정책/환경 선택 필요 | 잔여 계획4단계에 승인 요청안만 작성. 기존 TLS 만료·고정 대상 제한·자동 Worker 시작/fixture 정리 명령을 구분. 독립 UI 대상 준비 권장/기존 source 갱신 대안을 제시하되 실제 도구/런처는 미구현이고 이번 환경 실행0 |
+
+**최소 통일안:** 이미 승인된 표시 규칙 안에서 ‘상태’/‘최종결과’, 기본 false인 showOptional·기본 없음인 help/photoNumber를 선택했다. 다른 소비자가 이 속성을 주지 않으면 기존 표시를 유지한다. 네이티브 글 입력의 도움말은 접근성 이름에 섞이지 않도록 라벨 밖 기존 위치를 유지하고, 묶음 도움말만 legend 뒤·선택지 앞으로 옮겼다. 이 판단이 실제 발화에 적합한지는4단계에서 확인한다. 개별 소비 화면마다 새 조건/정책을 복제하지 않았다.
+
+**N01 화면 문구 제안(미적용, O03 대기):** ‘왼발·오른발을 구분해 불편한 발톱을 골라 주세요. 엄지부터 새끼발가락까지 여러 개 고를 수 있습니다.’ 대표 선택지를 ‘왼발 엄지(L1)’처럼 바꿀지도 함께 결정한다. 대표 선택은 여전히 선택 문항이다. 현재 L/R·번호 원문, 대표 ‘L1 · 왼쪽 엄지’, 코드 L1~R5·정의 버전은 그대로다. 문구를 앱/정의에 적용하거나 고객 확정으로 기록하지 않았다. **사용자 결정(2026-11-06): 현행 유지, O03 고객 확인 때 다른 문구 변경과 함께 결정. 제안은 기록만 하고 정의 v1은 바꾸지 않는다.**
+
+**Task16 증거 제한:** 기존 실제 PostgreSQL4/4는 MINE/기관 범위 집계 제외 규칙, queue별 정확한 ID, 상담 created_at/id 마이크로초 페이지 순서/중복 없음·종결 포함, 최신 링크 시각 우선·폐기/만료 뒤 과거 활성/제출 링크로 돌아가지 않음을 합성 SQL 상태로 검사한 것이다. API/Auth 업무 흐름·화면·환자 목록 실제 DB 페이지·동시 경합·5초 초과 유휴/연결 장애는 미검증이다. UI16 당시 소유 정리/잠금 해제 근거를 유지하며 이번 루트 테스트의 DB 도구 단위 검사를 실제 DB 실행으로 해석하지 않는다.
+
+#### RED → GREEN과 직접 검사
+
+로그 디렉터리: `.local/ui-task23/stage3/`. 로그 수치는 서로 겹치므로 합산하지 않는다.
+
+| 묶음 | RED | GREEN | 로그 |
+| --- | --- | --- | --- |
+| modalStack + components/ui | 3실패/40통과 | 43통과 | red-modal.log / green-modal.log |
+| components/consultations + components/patients | 7실패/113통과 | 120통과 | red-lists.log / green-lists.log |
+| components/questionnaire + pages/QuestionnairePage.test.ts + components/ui | 7실패/126통과 | 133통과 | red-questionnaire.log / green-questionnaire-final.log |
+| components/media | 2실패/106통과 | 108통과 | red-media.log / green-media.log |
+
+문구 통일 검사는 기존 회차/링크 검사의 기대를 보강한 것이며 새 업무 규칙 검사가 아니다. 처음 목록 테스트는 더보기 select가 즉시 조회하는 기존 동작을 미제출 입력으로 잘못 가정했다. 이 설정 오류(`red-lists-initial-setup.log`, `lists-test-setup-error.log`)를 수정하고 해당 구현만 기준 코드로 되돌린 뒤 미제출 검색어의 실제 실패를 다시 확인했다. 질문지 첫 GREEN의1실패는 N01_REP가 발톱 선택 뒤에만 보이는 선행 조건을 테스트에서 빠뜨린 것으로, 발톱 선택을 추가했다(`green-questionnaire.log`). 이런 fixture 오류를 제품 결함/환경 차단으로 세지 않는다.
+
+| 최종 직접 명령 | 결과 | 로그 |
+| --- | --- | --- |
+| `npm test --workspace @outfoot/web -- src/app/modalStack.test.ts src/components/ui src/components/lists src/components/consultations src/components/patients src/components/questionnaire src/components/media src/components/work src/components/admin src/pages/QuestionnairePage.test.ts src/pages/PreviewPages.test.ts src/app/uiCopy.test.ts` | 41파일998건·종료0 | related-verified.log |
+| `npm test` | 2,200건·종료0, 웹73파일1,312건 포함 | full-test-final.log |
+| `npm run typecheck` | 전체 종료0 | typecheck-final.log |
+| `npm run lint -- --max-warnings=0` | 경고0·종료0 | lint-verified.log |
+| `npm run build` | 기존 웹·번들 검사 종료0 | build-final.log |
+| `npm run web:build-node` | Node 웹·번들 검사 종료0 | web-build-node-final.log |
+| `git diff --check`·미추적 파일 공백/파일 끝·범위 대조 | 통과; 미추적0·스테이징0·범위 밖 변경0 | whitespace.log / scope.json |
+
+첫 관련 명령의 가정 경로 components/visits·components/results는 실제 디렉터리가 아니어서, 실제 방문/최종결과 소비 테스트가 있는 components/work로 고쳐 최종 명령을 실행했다(초기21파일672건은 `related.log`). 최종41파일998건은 실제 경로이며 이전2,187건·234건·Claude500건과 합산하지 않는다.
+
+전체2,200건 = API50 + 웹1,312 + Worker5 + api-core393 + contracts147 + questionnaire34 + adapters32 + Auth PoC5 + storage-local3 + scripts155 + DB 도구49 + container 도구15. 최초 `full-test.log`는 테스트 소유 임시 HTTP listen EPERM(API30/어댑터15건)으로 종료1, 권한 절차 후 `full-test-authorized.log`에서 종료0이었다. 자체 점검에서 일반 입력 라벨의 기존 도움말 위치를 보존한 최종 소스에 대해 전체/타입/린트/양쪽 빌드/관련 검사를 다시 실행한 것이 표의 최종 로그다. 최초 lint9경고는 props 기본값·속성 순서·테스트 호스트 규칙을 정리해 해소했다. 기존500kB 청크 경고는 남는다. 서버·공유 계약 변경이 없어 functions:check는 생략했다.
+
+#### 변경 파일·미검증과 다음 단계
+
+웹20파일: app/modalStack.ts/test.ts; components/ui의 UiDialog.vue·UiSidePanel.vue·UiConfirmDialog.vue·UiChoiceGroup.vue·UiScoreSelect.vue·UiToeSelect.vue·inputs.test.ts; consultations의 ConsultationListPanel.vue·ConsultationsPage.test.ts; patients의 PatientDetailPanel.vue·PatientsPage.test.ts; questionnaire의 PublicQuestionnaire.vue/test.ts; media의 MediaPanel.vue/test.ts·MediaSlotCard.vue; pages의 QuestionnairePage.vue/test.ts.
+
+문서10파일: README.md, docs/04_SCREENS.md, 07_DESIGN_SYSTEM.md, 10_API_CONTRACT.md, 14_ACCEPTANCE_TESTS.md, 15_TASKS.md, 18_FRONTEND_SCREEN_CONTENT_PLAN.md, UI 설계, 이 실행 계획, 잔여 작업 계획. 전체30파일이며 새 파일/삭제/스테이징0이다. Task22 완료 커밋 뒤 지문을 기준으로 범위를 대조했다. 질문 정의 v1·서버·공유 계약·SQL·권한·정책·의존성/lockfile·T18A 원문은 불변이다. Task21 전용 건수 조회는 시작하지 않았다.
+
+4단계 실측은 **미실행 — 환경 사용 미승인, M06A TLS 만료/새 환경 준비 선행**, 5단계는 **미실행 — 기기·접속·합성 쓰기 승인 미확보**다. 기준선0785c3a·환경 띠·PC/좁은 폭·Safari/inert/키보드/화면 낭독기·C01 오류/제출 안내 가시성을 jsdom 통과로 바꾸지 않는다. 승인 요청안은 독립 UI 대상 준비를 권장하지만 지원 CLI는 아직 없으며, 먼저 별도 준비 작업을 구체화/검토해야 한다. 현재 트리에서 별도 worktree 대신 git archive 기준선 추출안을 기록했고 실제 추출/설치/환경 실행은 하지 않았다.
+
+기존 DB·Docker·서버·브라우저·실기기·복원 자료/볼륨/private 설정·원격·유료 호출·실제 환자 자료는 조작하지 않았다. 하위 에이전트·별도 worktree·Task23 커밋·푸시 없음. 다음은 **Claude의 3단계 검토 → 필요한 보완 → 4단계 환경 준비 선택/승인**이며 후속 단계를 자동 시작하지 않는다. 별도 검토를 수행한 것으로 주장하지 않는다.
+
+
+#### Claude 검토 결과와 보완 · 2026-11-06
+
+**Task23 3단계 보완 구현·로컬 검증 완료 / Claude 재검토 대기. Task23 전체 DONE 아님.** 위 3단계 최초 실행의 상태/수치는 당시 이력이다. 이번에는 사용자가 전달한 Claude 검토 결과와 선택 P3 2건·증거 보관·사용자 결정 기록만 반영했다. main/HEAD `4ae1bcd`·미커밋30파일(웹20/문서10)·신규/스테이징0이 요청 기준과 같음을 확인한 뒤 기존 작업 위에서 보완했다. 커밋하지 않았다.
+
+**사용자 전달 Claude 검사(이번 Codex 실행과 별개):** 같은 작업 트리를2회 검토했으며 판정은 ‘검토 통과 — Task23 3단계/UI·로컬 회귀 범위’, P1/P2 없음·선택 P3 2건이다. 공백 검사, 수정30/신규·스테이징0 범위 대조, 관련41파일998건, 웹 typecheck, 변경 웹20파일 eslint --max-warnings=0을 직접 통과했다고 전달받았다. 문서 삭제 기존 줄은 잔여 계획 체크박스3줄·바로 다음 요청1줄뿐이고 T18A 원문은 유지됐다는 결과다.
+
+Claude의 저장소 밖 jsdom 감사는 공개 NAIL7단계·PAIN_INSOLE6단계·BOTH10단계와 시안12단계 각각 빈/응답 상태에서 중복ID0·끊긴 aria-describedby/aria-labelledby0·카드 도움말 중복0이었다. Codex RED 로그4개의 실패 이름은 보완 대상과 일치했지만 직접 되돌려 재현하지 않았다. container:start의 api/worker/worker2 시작, container:finish의 fixture 정리, M06A 인증서 만료 기록을 코드와 대조했다. Claude는 전체 npm test·build·web:build-node·저장소 전체 lint를 실행하지 않았다. 이 증거는 이번 보완 후 재검토 통과가 아니다.
+
+| 선택 보완 | 처리 결과 |
+| --- | --- |
+| P3-1 P12 묶음 | 기존 카드 안에서 보조 칸만 있는 질문을 fieldset.choice-fieldset로 묶고 legend에 원문 질문 이름을 표시한다. 하위 required가 하나도 없을 때만 ‘선택’을 붙인다. help는 legend 다음/입력 앞이고 기존 세 입력의 answer-P12-help 연결을 유지한다. 참조 없는 answer-P12-label과 문항 안 h2를 없앴다. 일반 문항은 같은 입력 루프를 form-stack 안에 둔다. 후속 P3-A 보완으로 `.question-card > .form-stack`에 `gap: var(--space-3)`를 지정해 카드의 기존12px 간격을 복원했다. 공통 form-stack 기본16px·P12 fieldset·시안 구조는 불변이며 브라우저 실측은 미실행이다. 질문 정의 v1/문구/저장값/환자 입력과 실측값 구분은 불변 |
+| P3-2 두 목록 표기 | 상담·환자 회차 모두 머리글 ‘상태’. 태블릿 상태 칸은 ‘담당 {이름} · 수정 가능/조회 전용’, 환자 회차 내 담당은 ‘담당 {이름}(내 담당) · 수정 가능/조회 전용’. PC 담당자 열·휴대폰 카드·권한 값·필터·행/최종결과 링크는 불변 |
+
+**이번 RED → GREEN:** 기존 P12/머리글 기대를 사용자 결정에 맞게 보강했으며 새 검사 수를 목표로 삼지 않았다.
+
+| 묶음/실제 경로 | RED | GREEN | 새 로그(.local/ui-task23/stage3/) |
+| --- | --- | --- | --- |
+| `src/components/questionnaire src/pages/QuestionnairePage.test.ts src/components/ui` | 3실패/133통과 | 8파일136통과 | supplement-red-questionnaire.log / supplement-green-questionnaire.log |
+| `src/components/consultations src/components/patients src/components/lists src/app/uiCopy.test.ts` | 8실패/330통과 | 5파일338통과 | supplement-red-lists.log / supplement-green-lists.log |
+
+각 명령은 `npm test --workspace @outfoot/web -- <위 경로>`다. P12 이름/legend·원문 도움말·세 입력 연결·문항 내부 제목 없음과 공개3유형의 전 단계 빈/응답 상태 ID/참조를 검사했다. 기존 P12/선택/N01/제출 보호 회귀를 유지한다. 목록은 머리글·태블릿 담당 줄·내 담당·기존 행 링크/종결 행동을 검사한다. 최초 목록 테스트의 환자 상태 칸 선택자를4번째 열로 잘못 지정한 준비 오류는3번째로 고친 뒤 제품 수정 전에 RED를 재실행했다(`supplement-red-lists-setup-error.log`). 그 오류를 제품 결함으로 계산하지 않는다.
+
+**로그 이전:** `.gitignore`의 `.local/` 제외 규칙을 먼저 확인했다. 기존 임시 폴더의 텍스트 증거39개(검사 로그·상태/범위·지문·소스 보존본)를 개인키/JWT/Bearer/비밀값 대입·자격증명 URL/서명 URL·연락처 형태로 검사하고 출처/내용을 대조했다. 민감정보·토큰·서명 URL·실제 환자 자료 발견0. 전화번호 형태 후보3개는 모두 SHA-256 지문 일부였고 URL은 쿼리/자격증명 없는 Vitest·Rolldown 문서 링크였다. 검사한39개를 `.local/ui-task23/stage3/`로 복사해 원본과 SHA-256 일치, 디렉터리0700·파일0600을 확인했다. 기존 임시 원본은 보존하고 문서의 활성 로그 참조를 새 위치로 바꿨다. 이번 보완 로그는 처음부터 같은 디렉터리의 `supplement-*`에0600으로 기록한다. 이전 검사 파일을 덮어쓰지 않았다. 상세 목록은 `supplement-log-migration.json`이다. 다른 기존 `.local` 하위 디렉터리/자료는 읽거나 바꾸지 않았다.
+
+**이번 Codex 직접 검사**(보완 전998/2,200, Claude998 및 서로 중복되는 부분 검사를 합산하지 않음):
+
+| 명령 | 결과 | 로그(.local/ui-task23/stage3/) |
+| --- | --- | --- |
+| `npm test --workspace @outfoot/web -- src/app/modalStack.test.ts src/components/ui src/components/lists src/components/consultations src/components/patients src/components/questionnaire src/components/media src/components/work src/components/admin src/pages/QuestionnairePage.test.ts src/pages/PreviewPages.test.ts src/app/uiCopy.test.ts` | 41파일1,001건 통과·종료0 | supplement-related.log |
+| `npm test` | 2,203건 통과·종료0(웹73파일1,315건 포함) | supplement-full-test-authorized.log |
+| `npm run typecheck` | 전체 통과·종료0 | supplement-typecheck.log |
+| `npm run lint -- --max-warnings=0` | 전체 경고0·종료0 | supplement-lint.log |
+| `npm run build` | 기존 웹/번들 검사 통과·종료0 | supplement-build.log |
+| `npm run web:build-node` | Node 웹/번들 검사 통과·종료0 | supplement-web-build-node.log |
+| `git diff --check`·새 파일 공백·범위/권한 대조 | 공백 통과·미추적0(새 코드 파일 검사 대상 없음)·범위 밖0·0700/0600 | supplement-whitespace.log / supplement-scope.json |
+
+전체2,203 = API50 + 웹1,315 + Worker5 + api-core393 + contracts147 + questionnaire34 + adapters32 + Auth PoC5 + storage-local3 + scripts155 + DB 도구49 + container 도구15. 최초 전체 검사(`supplement-full-test.log`)는 테스트 소유 임시 HTTP listen EPERM으로 API30/어댑터15건이 차단되고 scripts 단계가 실행되지 않았다. 권한 절차 후 같은 명령으로 재실행해 통과했다. 제품 실패/실제 DB 또는 기존 서버 조작과 구분한다. 두 빌드의 기존500kB 청크 경고는 유지한다. 서버·공유 계약 변경이 없어 functions:check는 생략했다.
+
+**사용자 결정6건:** [4·5단계 착수 전 사용자 결정 · 2026-11-06](2026-11-05-remaining-work-plan.md#45단계-착수-전-사용자-결정--2026-11-06)에 사용자 표를 그대로 기록했다. 독립 검수 환경은 사용자 결정, 기존 M06A 인증서 갱신은 미채택이다. 기준선 archive/npm 네트워크 설치와 새 환경의 합성 준비 쓰기는 허용 범위만 기록했다. 기준선이 현재 API와 호환되지 않으면 맞추지 않고 사유와 함께 기준선 캡처를 생략해 현재 화면만 검수한다. N01 현행 유지/O03 고객 확인 대기, 보완 재검토 뒤3단계만 커밋, 4단계 종료 뒤5단계 기기/접속/합성 업로드·정리 승인을 기록했다. 업무/임상 정책 결정이 아니어서 docs/02_DECISIONS.md와 질문 정의는 변경하지 않았다.
+
+**범위/다음:** 이번 직접 보완은 웹6파일(PublicQuestionnaire.vue/test.ts, ConsultationListPanel.vue/ConsultationsPage.test.ts, PatientDetailPanel.vue/PatientsPage.test.ts)과 기존 변경 문서 안에서만 수행했다. 전체 미커밋 범위는30파일(웹20/문서10), 신규/삭제/스테이징0을 유지한다. 승인된 Git 제외 증거 디렉터리는 별도다. 서버/계약/SQL/정책/정의/의존성·T18A 원문은 보존한다. 준비 도구 파일·git archive·설치·합성 자료 생성·환경/브라우저/기기 실행·커밋/푸시·worktree/하위 에이전트는 수행하지 않았다. Task16 실제 SQL4/4 제한과 실제 배치/Safari/inert/키보드/낭독·실제 DB/Auth·4/5단계 미검증은 유지한다. 다음은 **이번 보완 Claude 재검토 → 통과 뒤3단계만 커밋(별도 요청) → 독립 UI 검수 대상 준비 도구 작성(별도 요청)**이다.
+
+
+#### 두 P3 추가 보완 — 2026-11-06
+
+**두 P3 추가 보완·관련 검증 완료 / 해당 diff Claude 확인 대기. Task23 전체 DONE 아님.** main/HEAD `4ae1bcd6a0944e02f38e1a2152b22589cdd73003`·기존 수정30파일(웹20/문서10)·신규/삭제/스테이징0 일치를 확인하고 기존 변경/증거를 보존했다. 이번 범위는 P3-A CSS 간격 복원과 P3-B 검사 주체 명시뿐이다.
+
+사용자 전달 Claude 최신 판정(2026-11-06 09:05 UTC)은 재검토 통과(P1/P2 없음)이며 기존 P12/목록 보완·로그39파일 이전·사용자 결정6건이 적합했다. Claude 직접 diff --check·관련13파일474건·웹 typecheck·기존 보완 웹6파일 eslint 통과는 **아래 새 수정 전 증거**다. 기존 Codex 관련1,001/전체2,203과 합산하거나 새 수정 후 검사로 쓰지 않는다.
+
+- **P3-A:** PublicQuestionnaire의 일반 문항 직계 div.form-stack은 공통16px gap을 적용받아 기존 question-card의12px과 달랐다. `global.css`에 `.question-card > .form-stack { gap: var(--space-3); }` 한 줄만 추가했다. 실제 소비 화면2곳과 부품 루트를 정적으로 대조했다. P12 choice-fieldset과 시안의 직계 자식은 선택자에 해당하지 않고 공통 form-stack16px은 유지한다. DOM/폼/제출/권한 로직·테스트는 변경하지 않았다. 07문서와 위 ‘간격 유지’ 설명을 최종 CSS와 맞췄다. 브라우저 실측은 미실행이다.
+- **P3-B:** README·15작업 목록·잔여 계획의 기존1,001/2,203건·타입/린트/빌드 검사 문장에 실행 주체 ‘Codex가’를 명시했다. 과거 수치와 사용자 전달 Claude 이력은 불변이다.
+
+**이번 Codex 직접 검사:** 로그는 Git 제외 `.local/ui-task23/stage3/p3-final-*`에 새로 보관한다(0700/0600). 기존 로그·스냅샷을 덮어쓰지 않았다.
+
+| 명령/대조 | 이번 결과 | 새 로그 |
+| --- | --- | --- |
+| `npm test --workspace @outfoot/web -- src/components/questionnaire src/pages/QuestionnairePage.test.ts src/components/ui src/components/consultations src/components/patients src/components/lists src/app/uiCopy.test.ts` | 13파일474건 통과·종료0 | p3-final-related.log |
+| `npm run typecheck --workspace @outfoot/web` | 통과·종료0 | p3-final-typecheck.log |
+| `npm run web:build-node` | CSS 빌드/번들 검사 통과·종료0; 기존500kB 경고 유지 | p3-final-web-build-node.log |
+| 정적 CSS/DOM 계약·`git diff --check`·시작점 대비 범위/증거 보존 | CSS 한 줄, 허용6파일만 변경; 기존 증거58파일 보존 | p3-final-css-contract.log / p3-final-whitespace.log / p3-final-scope.json |
+
+전체 npm test·전체 서버 검사·전체 lint·기존 웹 build는 이번에 반복하지 않았다. 서버/계약이 불변이므로 functions:check도 생략했다. 새 테스트 파일/검사 수 확대는 없다. 이번 작은 diff는 `p3-final-diff.patch`, 시작점은 `p3-final-before.json`으로 분리했다. 전체 미커밋은 global.css가 더해진31파일(웹21/문서10), 신규/삭제/스테이징0이며 범위 밖 변경0이다. 실제 배치·낭독·4/5단계 실환경 검증은 미실행이고 기존 미검증 한계를 유지한다. 커밋/푸시·환경/기기 조작·후속 작업은 하지 않았으며 다음은 이 diff의 Claude 확인만이다.
+
+---
+
 ## 실행 순서와 의존 관계
 
 ```text

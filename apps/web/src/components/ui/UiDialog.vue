@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeMount, onMounted, onUnmounted, ref, useId } from "vue";
-import { closeModal, isTopModal, modalHost, modalLayerAttrs, openModal, restoreFocus } from "../../app/modalStack";
+import { closeModal, isTopModal, modalHost, modalLayerAttrs, modalTabStops, openModal, restoreFocus } from "../../app/modalStack";
 
 // 영향이 큰 작업의 대상 확인 화면입니다. 열리면 제목으로 포커스를 옮기고, Tab을 대화상자 안에 가두며,
 // Esc·바깥 클릭·닫기로 닫힌 뒤에는 연 버튼으로 포커스를 돌려줍니다.
@@ -17,7 +17,7 @@ const host = modalHost();
 const isTop = computed(() => isTopModal(id));
 const layerAttrs = computed(() => modalLayerAttrs(id));   // 재검토 N1: 표시 순서·inert는 모달 순서 기준
 
-const focusable = (): HTMLElement[] => [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])") ?? [])];
+const focusable = (): HTMLElement[] => modalTabStops(panel.value);
 
 function onKeydown(event: KeyboardEvent): void {
   if (!isTop.value) return;

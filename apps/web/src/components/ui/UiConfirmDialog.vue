@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeMount, onMounted, onUnmounted, ref, useId, watch } from "vue";
-import { closeModal, isTopModal, modalHost, modalLayerAttrs, openModal, restoreFocus } from "../../app/modalStack";
+import { closeModal, isTopModal, modalHost, modalLayerAttrs, modalTabStops, openModal, restoreFocus } from "../../app/modalStack";
 defineOptions({ inheritAttrs: false });
 // cancelDisabled(재검토 N5): 결과 불명 대기처럼 소비처가 취소를 막아야 할 때(Task 22 상담 삭제). 기본은 false.
 const props = withDefaults(defineProps<{ title: string; confirmLabel: string; target: Array<{ label: string; value: string }>; tone?: "danger" | "primary"; busy?: boolean; confirmDisabled?: boolean; cancelDisabled?: boolean }>(), { tone: "danger", busy: false, confirmDisabled: false, cancelDisabled: false });
@@ -12,7 +12,7 @@ const id = Symbol("confirm-dialog");
 const host = modalHost();
 const isTop = computed(() => isTopModal(id));
 const layerAttrs = computed(() => modalLayerAttrs(id));   // 재검토 N1: 표시 순서·inert는 모달 순서 기준
-const focusable = (): HTMLElement[] => [...(panel.value?.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), details > summary") ?? [])];
+const focusable = (): HTMLElement[] => modalTabStops(panel.value);
 /** 평소 초점 위치: 누를 수 있는 취소 버튼, 없으면 첫 조작 요소, 그것도 없으면 패널. */
 const restingTarget = (): HTMLElement | null => cancelButton.value && !cancelButton.value.disabled ? cancelButton.value : focusable()[0] ?? panel.value;
 const focusInside = (): boolean => !!panel.value && panel.value.contains(document.activeElement) && document.activeElement !== panel.value;
