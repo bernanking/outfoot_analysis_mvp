@@ -24,4 +24,3 @@ try{
  try{if(!readOnly)record=await recordFailure(join(root,'.local'),action,error);}catch{console.error('UI23_DIAGNOSTIC_WRITE_FAILED');}
  console.error(JSON.stringify({event:'UI23_FAILURE',action,error:diagnostic(error),record}));process.exitCode=1;
 }
-
