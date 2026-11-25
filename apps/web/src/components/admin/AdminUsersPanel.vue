@@ -8,6 +8,7 @@ import UiSidePanel from "../ui/UiSidePanel.vue";
 import AssignedConsultations from "./AssignedConsultations.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import UiNotice from "../ui/UiNotice.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import TemporaryPasswordDialog from "./TemporaryPasswordDialog.vue";
 import {
@@ -82,6 +83,7 @@ let loadSequence = 0;
 let disposed = false;
 
 const roleLabel = (role: StaffRole) => role === "ADMIN" ? "관리자" : "시술자";
+const roleOptions = (["PRACTITIONER", "ADMIN"] as const).map((value) => ({ value, label: roleLabel(value) }));
 const statusLabel = { ACTIVE: "사용 중", INACTIVE: "사용 중지", PENDING: "생성 미완료" } as const;
 const statusTone = { ACTIVE: "success", INACTIVE: "neutral", PENDING: "warning" } as const;
 const dateFormat = new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Seoul" });
@@ -474,10 +476,20 @@ onUnmounted(() => {
           <span class="field-help">영문 소문자·숫자 3~32자, 사이에 . _ - 하나씩. 대문자·앞뒤 공백은 자동으로 바뀝니다<template v-if="form.loginId.trim()"> → 저장될 아이디: <strong>{{ normalizedLoginId }}</strong></template></span>
           <span v-if="formErrors.loginId" class="field-error">{{ formErrors.loginId }}</span>
         </label>
-        <label class="stacked-label"><span class="label-row">역할<span class="required-mark">필수</span></span>
-          <select v-model="form.role" :disabled="busy"><option value="PRACTITIONER">시술자</option><option value="ADMIN">관리자</option></select>
-          <span v-if="formErrors.role" class="field-error">{{ formErrors.role }}</span>
-        </label>
+        <div class="stacked-label">
+          <UiSelect
+            id="admin-create-role"
+            v-model="form.role"
+            :options="roleOptions"
+            :disabled="busy"
+            :invalid="Boolean(formErrors.role)"
+            :described-by="formErrors.role ? 'admin-create-role-error' : undefined"
+            required
+          >
+            <template #label><span class="label-row">역할<span class="required-mark">필수</span></span></template>
+          </UiSelect>
+          <span v-if="formErrors.role" id="admin-create-role-error" class="field-error">{{ formErrors.role }}</span>
+        </div>
         <p class="field-help">초기 비밀번호: 서버가 임시 비밀번호를 만들어 등록 직후 한 번만 보여 줍니다(메일 발송 없음). 소속 기관은 로그인한 관리자의 기관입니다.</p>
         <UiNotice v-if="createError" :title="createError.title" :tone="createError.tone" live>{{ createError.body }}</UiNotice>
         <div class="action-bar">
@@ -533,7 +545,13 @@ onUnmounted(() => {
           <h3>역할 변경</h3>
           <p class="muted">다음 요청부터 바뀐 역할로 권한을 판단합니다. 로그인은 끊지 않습니다.</p>
           <div class="action-row">
-            <label>역할<select v-model="roleDraft" :disabled="busy || isSelf(selected) || confirming === 'role'"><option value="PRACTITIONER">시술자</option><option value="ADMIN">관리자</option></select></label>
+            <UiSelect
+              id="admin-update-role"
+              v-model="roleDraft"
+              label="역할"
+              :options="roleOptions"
+              :disabled="busy || isSelf(selected) || confirming === 'role'"
+            />
             <button v-if="confirming !== 'role'" ref="roleAction" class="secondary-button" type="button" :disabled="busy || isSelf(selected) || roleDraft === selected.role" @click="beginConfirmation('role')">역할 변경</button>
             <template v-else>
               <button class="primary-button" type="button" :disabled="busy" @click="changeRole(selected)">{{ busy ? "처리 중…" : `${roleLabel(roleDraft)}로 변경 확정` }}</button>

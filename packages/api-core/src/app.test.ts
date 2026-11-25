@@ -467,7 +467,7 @@ describe("patient routes (T05)", () => {
       const response = await handler(jsonRequest(route, bearer(), {}));
       expect(response.status).toBe(500);
       expect(apiErrorResponseSchema.parse(await response.json()).error.code).toBe("CONFIG_INVALID");
-      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: "환자 설정 없음" });
+      expect(logs.at(-1)).toMatchObject({ route: route.name, detail: "고객 설정 없음" });
     }
   });
 

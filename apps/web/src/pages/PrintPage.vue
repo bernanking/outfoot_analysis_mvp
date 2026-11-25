@@ -3,6 +3,7 @@ import FinalReportPrint from "../components/work/FinalReportPrint.vue";
 import { computed, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import UiNotice from "../components/ui/UiNotice.vue";
+import UiSelect from "../components/ui/UiSelect.vue";
 import UiBreadcrumb from "../components/ui/UiBreadcrumb.vue";
 import { consultationFor, patientFor, resultRevisions, typeLabel } from "../data/preview";
 
@@ -10,7 +11,12 @@ const route = useRoute();
 const consultation = computed(() => consultationFor(route.params.consultationId));
 // 확정본 존재 기준은 최종결과 탭과 같습니다(종결 상담의 합성 예시만). 미확정 상담은 인쇄할 문서 대신 안내를 보여줍니다.
 const revisions = computed(() => consultation.value ? resultRevisions(consultation.value) : []);
-const revision = ref<"current" | "previous">("current");
+type Revision = "current" | "previous";
+const revision = ref<Revision>("current");
+const revisionOptions = computed(() => revisions.value.map<{ value: Revision; label: string }>(item => ({
+  value: item.current ? "current" : "previous",
+  label: item.current ? "현재 확정본 예시" : "이전 결과 예시",
+})));
 const shown = computed(() => revisions.value.find((item) => item.current === (revision.value === "current")));
 // 임상 내용이 아닌 길이 확인용 중립 문장입니다. 긴 안내문과 여러 페이지 배치를 검토하기 위해 반복합니다.
 const lengthSample = "레이아웃 확인용 예시 문장입니다. 실제 안내 문구가 아니며 임상 내용을 담지 않습니다. 줄바꿈과 문단 간격, 여러 페이지로 나뉘는 모습을 확인하기 위해 반복합니다.";
@@ -28,7 +34,7 @@ const paragraphs = (count: number) => Array.from({ length: count }, () => length
       <div class="action-row"><RouterLink class="primary-link" :to="`/consultations/${consultation.id}/result`">최종결과로 돌아가기</RouterLink></div>
     </section>
     <div v-if="shown" class="action-bar print-controls">
-      <label class="preview-tools-field">결과 선택<select v-model="revision"><option v-for="item in revisions" :key="item.number" :value="item.current ? 'current' : 'previous'">{{ item.current ? '현재 확정본' : '이전 결과' }} 예시</option></select></label>
+      <UiSelect v-model="revision" class="preview-tools-field" label="결과 선택" :options="revisionOptions" />
       <button class="primary-button" type="button" disabled>인쇄 · 확정본 연결 후 제공</button>
     </div>
     <article v-if="shown" class="surface-card print-document" aria-labelledby="print-title">

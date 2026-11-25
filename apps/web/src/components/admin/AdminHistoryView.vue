@@ -2,7 +2,7 @@
 import type { AdminHistory } from '@outfoot/contracts';
 import { formatDateTime } from '../patients/patientFormat';
 defineProps<{items:AdminHistory['items']}>();
-const labels={VISIT:'방문 확인 개정',SUBMISSION:'환자 원답 · 제출 당시',FINAL_REPORT:'시술자 확정 개정',MEDIA:'파일 참조',ASSESSMENT:'파일 품질 개정',SLOT:'발도장 제공 상태 개정',AI_JOB:'AI 작업',FOOTPRINT_JOB:'발도장 작업'};
+const labels={VISIT:'방문 확인 개정',SUBMISSION:'고객 원답 · 제출 당시',FINAL_REPORT:'시술자 확정 개정',MEDIA:'파일 참조',ASSESSMENT:'파일 품질 개정',SLOT:'발도장 제공 상태 개정',AI_JOB:'AI 작업',FOOTPRINT_JOB:'발도장 작업'};
 </script>
 <template>
   <div class="form-stack">

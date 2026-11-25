@@ -53,7 +53,7 @@ onUnmounted(() => { generation++; work.value = null; });
       <header class="capture-heading">
         <h1 data-test="capture-title">{{ work.consultation.patient.name }} · {{ work.consultation.sequence }}회 · 발도장·사진 촬영</h1>
         <div data-test="capture-target" class="capture-target">{{ targetLabel }}</div>
-        <p>사진을 고른 뒤 환자와 올릴 칸을 확인해 주세요.</p>
+        <p>사진을 고른 뒤 고객과 올릴 칸을 확인해 주세요.</p>
       </header>
       <MediaPanel :key="consultationId" :access="{ kind: 'staff', consultationId }" confirm-before-upload :show-qr="false" :target-label="targetLabel" :footprint-required="footprintRequired" />
       <p class="field-help">PC 화면에서 ‘목록 다시 확인’을 누르면 반영됩니다</p>

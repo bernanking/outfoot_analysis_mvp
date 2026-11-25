@@ -1,9 +1,11 @@
+import PrimeVue from "primevue/config";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
 import QuestionnairePage from "./QuestionnairePage.vue";
 import { createAppRouter } from "../router";
+import { chooseOption, dropdownTrigger } from "../test/dom";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -14,7 +16,7 @@ async function open(path = "/q/preview-active") {
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [pinia, router] } });
+  const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [PrimeVue, pinia, router] } });
   mounted.push(wrapper);
   return wrapper;
 }
@@ -128,11 +130,13 @@ describe("questionnaire preview", () => {
     const p01 = question(wrapper, "P01");
     const left = p01.findAll("label").find((label) => label.text().includes("왼쪽 발가락"))!.get("input");
     await left.setValue(true);
-    await question(wrapper, "P02").get("select").setValue("왼쪽 발가락");
+    const representative = question(wrapper, "P02");
+    await chooseOption(representative, "왼쪽 발가락");
     await left.setValue(false);
-    expect(question(wrapper, "P02").get("select").attributes("disabled")).toBeDefined();
+    expect(dropdownTrigger(representative).attributes("aria-disabled")).toBe("true");
+    expect(dropdownTrigger(representative).text()).toBe("먼저 불편 부위를 선택하세요");
     await left.setValue(true);
-    expect((question(wrapper, "P02").get("select").element as HTMLSelectElement).value).toBe("");
+    expect(dropdownTrigger(representative).text()).toBe("선택하세요");
     await goTo(wrapper, "신발과 인솔");
     expect(wrapper.find('.question-card[data-question-id="P15"]').exists()).toBe(true);
   });
@@ -178,7 +182,7 @@ describe("questionnaire preview", () => {
     const n01 = question(wrapper, "N01");
     await n01.get('input[value="L1"]').setValue(true);
     await n01.get('input[value="R2"]').setValue(true);
-    await n01.get("select").setValue("R2 · 오른쪽 둘째");
+    await chooseOption(n01, "R2 · 오른쪽 둘째");
     await goTo(wrapper, "신발과 인솔");
     await question(wrapper, "P11").findAll("label").find((label) => label.text().trim() === "걷기")!.get("input").setValue(true);
     await question(wrapper, "P11").get('input[type="number"]').setValue("3");

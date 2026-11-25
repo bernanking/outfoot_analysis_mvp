@@ -5,6 +5,7 @@ import type { MediaSelection } from "../../services/media";
 import { formatDateTime } from "../patients/patientFormat";
 import UiChoiceGroup from "../ui/UiChoiceGroup.vue";
 import UiField from "../ui/UiField.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import UiEmptyState from "../ui/UiEmptyState.vue";
 const props = withDefaults(defineProps<{
   kind: MediaType; laterality?: MediaLaterality; asset?: MediaAsset; footprintSlot?: MediaSlot;
@@ -22,6 +23,11 @@ const side = ref<MediaLaterality>("UNSPECIFIED"); const toe = ref<number | null>
 watch(side, value => { if (value === "UNSPECIFIED") toe.value = null; });
 const captureInput = ref<HTMLInputElement>(); const uploadInput = ref<HTMLInputElement>(); const replaceInput = ref<HTMLInputElement>();
 const sideLabel = (value: MediaLaterality) => ({ LEFT: "왼쪽", RIGHT: "오른쪽", UNSPECIFIED: "좌우 미지정" })[value];
+const sideOptions = (["UNSPECIFIED", "LEFT", "RIGHT"] as const).map(value => ({ value, label: sideLabel(value) }));
+const toeOptions = computed(() => [
+  { value: null, label: "지정하지 않음" },
+  ...[1, 2, 3, 4, 5].map(value => ({ value, label: `${side.value === "LEFT" ? "L" : "R"}${value}${value === 1 ? " · 엄지" : ""}` })),
+]);
 const title = computed(() => props.kind === "FOOTPRINT" ? `${sideLabel(props.laterality)} 발도장` : props.kind === "NAIL_PHOTO" ? "발톱 사진" : "전체 발 사진");
 const actionLabel = (action: string) => `${title.value}${props.asset && props.kind !== "FOOTPRINT" ? ` · ${sideLabel(props.asset.laterality)}${props.asset.toeNumber ? ` ${props.asset.toeNumber}번 발가락` : ""}` : ""}${props.photoNumber ? ` · 사진 ${props.photoNumber}` : ""} ${action}`;
 const qualityLabel = (value: MediaQuality) => ({ NEEDS_REVIEW: "품질 확인 필요", USABLE: "사용 가능", UNUSABLE: "사용 불가" })[value];
@@ -72,8 +78,8 @@ function setSlot(value: string | string[] | undefined): void { if (editable() &&
       <p v-if="footprintSlot">{{ footprintSlot.state === 'CAPTURE_UNAVAILABLE' ? '촬영 불가' : footprintSlot.state === 'NOT_PROVIDED' ? '미제공' : '파일 참조 확인 필요' }}<span v-if="footprintSlot.reason"> · {{ footprintSlot.reason }}</span></p>
       <template v-if="canEdit && emptySlot">
         <div v-if="kind !== 'FOOTPRINT'" class="field-grid">
-          <label class="stacked-label">좌우<select v-model="side" data-test="laterality" :disabled="busy"><option value="UNSPECIFIED">좌우 미지정</option><option value="LEFT">왼쪽</option><option value="RIGHT">오른쪽</option></select></label>
-          <label v-if="kind === 'NAIL_PHOTO'" class="stacked-label">발가락<select v-model="toe" data-test="toe-number" :disabled="busy || side === 'UNSPECIFIED'"><option :value="null">지정하지 않음</option><option v-for="number in 5" :key="number" :value="number">{{ side === 'LEFT' ? 'L' : 'R' }}{{ number }}{{ number === 1 ? ' · 엄지' : '' }}</option></select></label>
+          <UiSelect v-model="side" data-test="laterality" label="좌우" :options="sideOptions" :disabled="busy" />
+          <UiSelect v-if="kind === 'NAIL_PHOTO'" v-model="toe" data-test="toe-number" label="발가락" :options="toeOptions" :disabled="busy || side === 'UNSPECIFIED'" />
         </div>
         <div class="action-row">
           <template v-if="touch"><button :class="kind === 'FOOTPRINT' ? 'primary-button' : 'secondary-button'" type="button" :disabled="busy" :aria-label="actionLabel('사진 촬영')" @click="captureInput?.click()">사진 촬영</button><input ref="captureInput" hidden type="file" data-test="capture-input" accept="image/jpeg,image/png,image/webp" capture="environment" :disabled="busy" @change="picked"></template>

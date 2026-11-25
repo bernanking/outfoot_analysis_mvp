@@ -368,6 +368,14 @@ describe("상담 조회·권한 표시", () => {
     expect((await service.listAssignees(kim)).assignees.map((item) => item.displayName)).toEqual(["시술자 김", "시술자 이"]);
   });
 
+  it("combines explicit name matching with the work queue and assignee before pagination", async () => {
+    const { service, calls } = await setup();
+    const { data } = await service.search(kim, { query: " 0001 ", queryMode: "NAME", queue: "IN_VISIT", assignee: "MINE", status: "OPEN", limit: 20 });
+    expect(data.mode).toBe("NAME");
+    expect(calls.searches.at(-1)).toMatchObject({ organizationId: orgA, patientName: "0001", queue: "IN_VISIT", practitionerId: ids.kim, status: "OPEN", limit: 21 });
+    expect(calls.searches.at(-1)).not.toHaveProperty("phoneLookupHash");
+  });
+
   it("passes type and caution filters to the institution-scoped database query before pagination", async () => {
     const { service, calls } = await setup();
     await createFor(service, kim, {});

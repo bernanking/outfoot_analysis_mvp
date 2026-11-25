@@ -9,6 +9,7 @@ import { formatDateTime } from "../patients/patientFormat";
 import UiNotice from "../ui/UiNotice.vue";
 import UiConfirmDialog from "../ui/UiConfirmDialog.vue";
 import UiDialog from "../ui/UiDialog.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import MediaSlotCard from "./MediaSlotCard.vue";
 import CaptureQr from "./CaptureQr.vue";
 import { useTouchInput } from "../../app/useTouchInput";
@@ -73,6 +74,15 @@ const guard = useUnsavedGuard({ isDirty: () => !isPublic.value && (!!chosenFile.
 const typeLabel = (value: MediaType) => ({ FOOT_PHOTO: "전체 발 사진", NAIL_PHOTO: "발톱 사진", FOOTPRINT: "발도장" })[value];
 const sideLabel = (value: MediaLaterality) => ({ LEFT: "왼쪽", RIGHT: "오른쪽", UNSPECIFIED: "좌우 미지정" })[value];
 const qualityLabel = (value: MediaQuality) => ({ NEEDS_REVIEW: "품질 확인 필요", USABLE: "사용 가능", UNUSABLE: "사용 불가" })[value];
+const mediaTypeOptions = computed(() => (["FOOT_PHOTO", "NAIL_PHOTO", "FOOTPRINT"] as const)
+  .filter(value => value !== "FOOTPRINT" || !isPublic.value).map(value => ({ value, label: typeLabel(value) })));
+const lateralityOptions = computed(() => (["UNSPECIFIED", "LEFT", "RIGHT"] as const)
+  .filter(value => value !== "UNSPECIFIED" || selection.mediaType !== "FOOTPRINT").map(value => ({ value, label: sideLabel(value) })));
+const toeOptions = computed(() => [
+  { value: null, label: "미지정" },
+  ...[1, 2, 3, 4, 5].map(value => ({ value, label: `${selection.laterality === "LEFT" ? "L" : "R"}${value}${value === 1 ? " · 엄지" : ""}` })),
+]);
+const qualityOptions = (["NEEDS_REVIEW", "USABLE", "UNUSABLE"] as const).map(value => ({ value, label: qualityLabel(value) }));
 const statusLabel = (asset: MediaAsset) => asset.status === "READY" ? "파일 등록 완료" : asset.status === "PENDING" ? "업로드 완료 확인 전" : "파일 검증 거부";
 const canReplaceOrRemove = (asset: MediaAsset) => isPublic.value || asset.source === "STAFF";
 const ownerCurrent = (owner: number) => !disposed && owner === epoch && (isPublic.value || session.status === "authenticated");
@@ -333,7 +343,7 @@ onBeforeUnmount(() => { disposed = true; clearPrivate(); window.removeEventListe
       <p v-if="readonlyIds && allowSubmittedAssessment && !isPublic && data.canEdit" class="field-help">원본 사진은 조회 전용입니다. 품질 확인은 원본과 별도 기록으로 남깁니다.</p>
       <p v-else-if="!data.canEdit || readonlyIds" class="field-help">조회 전용입니다. 허용된 파일만 열거나 내려받을 수 있습니다.</p>
       <template v-if="staffWork">
-        <p class="field-help">환자 첨부 사진은 ② 사전답변에서 확인</p>
+        <p class="field-help">고객 첨부 사진은 ② 사전답변에서 확인</p>
         <section class="form-stack">
           <h2>좌우 발도장 · {{ footprintNeedLabel }}</h2>
           <button v-if="pairAssets" class="secondary-button" data-test="side-by-side" type="button" :disabled="loading || !!loadError || viewing" @click="openSideBySide">좌우 나란히 보기</button>
@@ -365,9 +375,46 @@ onBeforeUnmount(() => { disposed = true; clearPrivate(); window.removeEventListe
         <div v-if="chosenFile && !pending && !busy" class="action-row"><button class="secondary-button" type="button" :disabled="!canEdit" @click="upload">파일 올리기</button><button class="secondary-button" type="button" :disabled="!canEdit" @click="clearSelection">파일 선택 취소</button></div>
       </template>
       <template v-else>
-        <section v-if="data.canEdit && !readonlyIds" class="surface-card form-stack"><h2>{{ selection.replaceAssetId ? '파일 교체' : '사진·발도장 추가' }}</h2><fieldset class="form-stack media-upload" :disabled="!canEdit"><div class="field-grid"><label class="stacked-label">파일 유형<select v-model="selection.mediaType" :disabled="!!selection.replaceAssetId" @change="selection.toeNumber = null; selection.laterality = selection.mediaType === 'FOOTPRINT' ? 'LEFT' : 'UNSPECIFIED'"><option value="FOOT_PHOTO">전체 발 사진</option><option value="NAIL_PHOTO">발톱 사진</option><option v-if="!isPublic" value="FOOTPRINT">발도장</option></select></label><label class="stacked-label">좌우<select v-model="selection.laterality" :disabled="!!selection.replaceAssetId" @change="selection.toeNumber = null"><option v-if="selection.mediaType !== 'FOOTPRINT'" value="UNSPECIFIED">좌우 미지정</option><option value="LEFT">왼쪽</option><option value="RIGHT">오른쪽</option></select></label><label v-if="selection.mediaType === 'NAIL_PHOTO'" class="stacked-label">발가락 번호<select v-model="selection.toeNumber" :disabled="selection.laterality === 'UNSPECIFIED' || !!selection.replaceAssetId"><option :value="null">미지정</option><option v-for="toe in 5" :key="toe" :value="toe">{{ selection.laterality === 'LEFT' ? 'L' : 'R' }}{{ toe }}{{ toe === 1 ? ' · 엄지' : '' }}</option></select></label></div><label class="stacked-label">선택할 파일<input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" @change="fileChanged"></label><p v-if="chosenFile">선택 파일 {{ (chosenFile.size / 1024).toFixed(1) }}KiB · 파일명은 서버에 보내지 않습니다.</p><div class="action-row"><button class="primary-button" type="button" :disabled="!chosenFile" @click="upload">파일 올리기</button><button class="secondary-button" type="button" @click="clearSelection">파일 선택 취소</button></div></fieldset><p class="field-help">{{ isPublic ? `이 링크에서 최대 ${mediaLimits.perQuestionnaire}장` : `상담당 최대 ${mediaLimits.perConsultation}개` }}. 파일 검사가 끝나 등록 완료로 표시된 파일만 첨부됩니다.</p></section>
+        <section v-if="data.canEdit && !readonlyIds" class="surface-card form-stack">
+          <h2>{{ selection.replaceAssetId ? '파일 교체' : '사진·발도장 추가' }}</h2>
+          <fieldset class="form-stack media-upload" :disabled="!canEdit">
+            <div class="field-grid">
+              <UiSelect
+                v-model="selection.mediaType"
+                data-test="media-type"
+                label="파일 유형"
+                :options="mediaTypeOptions"
+                :disabled="!canEdit || !!selection.replaceAssetId"
+                @change="selection.toeNumber = null; selection.laterality = selection.mediaType === 'FOOTPRINT' ? 'LEFT' : 'UNSPECIFIED'"
+              />
+              <UiSelect
+                v-model="selection.laterality"
+                data-test="media-laterality"
+                label="좌우"
+                :options="lateralityOptions"
+                :disabled="!canEdit || !!selection.replaceAssetId"
+                @change="selection.toeNumber = null"
+              />
+              <UiSelect
+                v-if="selection.mediaType === 'NAIL_PHOTO'"
+                v-model="selection.toeNumber"
+                data-test="media-toe-number"
+                label="발가락 번호"
+                :options="toeOptions"
+                :disabled="!canEdit || selection.laterality === 'UNSPECIFIED' || !!selection.replaceAssetId"
+              />
+            </div>
+            <label class="stacked-label">선택할 파일<input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" @change="fileChanged"></label>
+            <p v-if="chosenFile">선택 파일 {{ (chosenFile.size / 1024).toFixed(1) }}KiB · 파일명은 서버에 보내지 않습니다.</p>
+            <div class="action-row">
+              <button class="primary-button" type="button" :disabled="!chosenFile" @click="upload">파일 올리기</button>
+              <button class="secondary-button" type="button" @click="clearSelection">파일 선택 취소</button>
+            </div>
+          </fieldset>
+          <p class="field-help">{{ isPublic ? `이 링크에서 최대 ${mediaLimits.perQuestionnaire}장` : `상담당 최대 ${mediaLimits.perConsultation}개` }}. 파일 검사가 끝나 등록 완료로 표시된 파일만 첨부됩니다.</p>
+        </section>
         <p v-if="!assets.length && !loading && !loadError" class="empty-panel">등록된 파일이 없습니다.</p>
-        <article v-for="(asset, index) in assets" :key="asset.id" class="surface-card form-stack media-card" :data-media-id="asset.id"><h3>{{ typeLabel(asset.mediaType) }} · {{ sideLabel(asset.laterality) }}<span v-if="asset.toeNumber"> · {{ asset.laterality === 'LEFT' ? 'L' : 'R' }}{{ asset.toeNumber }}</span></h3><p>{{ statusLabel(asset) }} · {{ qualityLabel(asset.assessment.quality) }}</p><p class="field-help">{{ asset.source === 'QUESTIONNAIRE' ? '질문지 사진' : asset.uploadedByName ?? '시술자·관리자' }} · {{ formatDateTime(asset.createdAt) }} · {{ (asset.sizeBytes / 1024).toFixed(1) }}KiB<span v-if="asset.width && asset.height"> · {{ asset.width }} × {{ asset.height }}px</span></p><p v-if="!isPublic && asset.source === 'QUESTIONNAIRE'" class="field-help">제출 원본 사진은 보존되며 교체하거나 삭제할 수 없습니다.</p><p v-if="asset.assessment.reason">품질 확인 사유: {{ asset.assessment.reason }}</p><label v-if="isPublic && asset.status === 'READY'" class="checkbox-row"><input type="checkbox" :checked="!excludedIds.includes(asset.id)" :disabled="disabled || busy || uncertain" @change="toggleIncluded(asset.id)"> 질문지 제출에 첨부</label><div class="action-row"><button v-if="asset.status === 'READY'" class="secondary-button" type="button" :disabled="viewing" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 사진 보기`" @click="view(asset)">사진 보기</button><button v-if="asset.status === 'READY'" class="secondary-button" type="button" :disabled="viewing" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 원본 다운로드`" @click="view(asset, true)">원본 다운로드</button><button v-if="asset.status === 'PENDING' && data.canEdit && !readonlyIds" class="secondary-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 업로드 완료 다시 확인`" @click="complete(asset)">업로드 완료 다시 확인</button><button v-if="asset.status === 'READY' && data.canEdit && !readonlyIds && canReplaceOrRemove(asset)" class="secondary-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 다른 파일로 교체`" @click="replace(asset)">다른 파일로 교체</button><button v-if="data.canEdit && !readonlyIds && canReplaceOrRemove(asset)" data-test="remove" class="danger-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 파일 삭제`" @click="askRemove(asset)">파일 삭제</button></div><div v-if="assessmentAllowed(asset) && assessments[asset.id]" class="form-stack"><label class="stacked-label">수동 품질 확인<select v-model="assessments[asset.id]!.quality" :disabled="!canAssess(asset)"><option value="NEEDS_REVIEW">품질 확인 필요</option><option value="USABLE">사용 가능</option><option value="UNUSABLE">사용 불가</option></select></label><label class="stacked-label">품질 확인 사유<textarea v-model="assessments[asset.id]!.reason" :disabled="!canAssess(asset)" maxlength="500" /></label><button class="secondary-button" type="button" :disabled="!canAssess(asset)" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 품질 확인 기록 저장`" @click="assess(asset)">품질 확인 기록 저장</button><p class="field-help">흐림·잘림·좌우를 확인하고 부족하면 재촬영 후 교체해 주세요. 임상 정상 판정이나 분석 결과가 아닙니다.</p></div></article>
+        <article v-for="(asset, index) in assets" :key="asset.id" class="surface-card form-stack media-card" :data-media-id="asset.id"><h3>{{ typeLabel(asset.mediaType) }} · {{ sideLabel(asset.laterality) }}<span v-if="asset.toeNumber"> · {{ asset.laterality === 'LEFT' ? 'L' : 'R' }}{{ asset.toeNumber }}</span></h3><p>{{ statusLabel(asset) }} · {{ qualityLabel(asset.assessment.quality) }}</p><p class="field-help">{{ asset.source === 'QUESTIONNAIRE' ? '질문지 사진' : asset.uploadedByName ?? '시술자·관리자' }} · {{ formatDateTime(asset.createdAt) }} · {{ (asset.sizeBytes / 1024).toFixed(1) }}KiB<span v-if="asset.width && asset.height"> · {{ asset.width }} × {{ asset.height }}px</span></p><p v-if="!isPublic && asset.source === 'QUESTIONNAIRE'" class="field-help">제출 원본 사진은 보존되며 교체하거나 삭제할 수 없습니다.</p><p v-if="asset.assessment.reason">품질 확인 사유: {{ asset.assessment.reason }}</p><label v-if="isPublic && asset.status === 'READY'" class="checkbox-row"><input type="checkbox" :checked="!excludedIds.includes(asset.id)" :disabled="disabled || busy || uncertain" @change="toggleIncluded(asset.id)"> 질문지 제출에 첨부</label><div class="action-row"><button v-if="asset.status === 'READY'" class="secondary-button" type="button" :disabled="viewing" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 사진 보기`" @click="view(asset)">사진 보기</button><button v-if="asset.status === 'READY'" class="secondary-button" type="button" :disabled="viewing" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 원본 다운로드`" @click="view(asset, true)">원본 다운로드</button><button v-if="asset.status === 'PENDING' && data.canEdit && !readonlyIds" class="secondary-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 업로드 완료 다시 확인`" @click="complete(asset)">업로드 완료 다시 확인</button><button v-if="asset.status === 'READY' && data.canEdit && !readonlyIds && canReplaceOrRemove(asset)" class="secondary-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 다른 파일로 교체`" @click="replace(asset)">다른 파일로 교체</button><button v-if="data.canEdit && !readonlyIds && canReplaceOrRemove(asset)" data-test="remove" class="danger-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 파일 삭제`" @click="askRemove(asset)">파일 삭제</button></div><div v-if="assessmentAllowed(asset) && assessments[asset.id]" class="form-stack"><UiSelect v-model="assessments[asset.id]!.quality" label="수동 품질 확인" :options="qualityOptions" :disabled="!canAssess(asset)" /><label class="stacked-label">품질 확인 사유<textarea v-model="assessments[asset.id]!.reason" :disabled="!canAssess(asset)" maxlength="500" /></label><button class="secondary-button" type="button" :disabled="!canAssess(asset)" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 품질 확인 기록 저장`" @click="assess(asset)">품질 확인 기록 저장</button><p class="field-help">흐림·잘림·좌우를 확인하고 부족하면 재촬영 후 교체해 주세요. 임상 정상 판정이나 분석 결과가 아닙니다.</p></div></article>
       </template>
     </template>
     <UiDialog v-if="viewer" :title="`${typeLabel(viewer.asset.mediaType)} · ${sideLabel(viewer.asset.laterality)}`" @close="closeViewer"><div class="media-viewer"><img :src="viewer.url" alt="권한 확인 후 불러온 상담 사진" :style="{ transform: `rotate(${viewer.rotation}deg) scale(${viewer.zoom})` }"></div><p class="field-help">확대·회전은 보기 설정이며 저장된 원본을 바꾸지 않습니다.</p><div class="action-row"><button class="secondary-button" type="button" @click="viewer.zoom = Math.min(3, viewer.zoom + 0.25)">확대</button><button class="secondary-button" type="button" @click="viewer.zoom = Math.max(0.5, viewer.zoom - 0.25)">축소</button><button class="secondary-button" type="button" @click="viewer.rotation = (viewer.rotation + 90) % 360">90도 회전</button><button class="secondary-button" type="button" @click="closeViewer">닫기</button></div></UiDialog>
@@ -388,7 +435,7 @@ onBeforeUnmount(() => { disposed = true; clearPrivate(); window.removeEventListe
     <UiConfirmDialog v-if="removeTarget" title="파일을 삭제할까요?" confirm-label="파일 삭제" :target="[{ label: '파일', value: `${typeLabel(removeTarget.asset.mediaType)} · ${sideLabel(removeTarget.asset.laterality)}` }, { label: '등록', value: formatDateTime(removeTarget.asset.createdAt) }]" @confirm="confirmRemove" @cancel="removeTarget = null"><p v-if="isPublic">이 사진은 질문지에 첨부되지 않습니다.</p><p v-else>목록과 좌우 칸에서 빠집니다. 원본 기록은 보존되며 화면에서 되돌릴 수 없습니다.</p></UiConfirmDialog>
     <UiConfirmDialog v-if="captureCandidate" data-test="capture-confirm" title="사진을 올릴 대상을 확인해 주세요" tone="primary" confirm-label="이 칸에 올리기" :confirm-disabled="!mutationUnlocked" :target="[{ label: '올릴 곳', value: captureCandidate.targetLabel }]" @confirm="confirmCapture" @cancel="clearCaptureCandidate">
       <img class="capture-preview" :src="captureCandidate.previewUrl" :alt="`${captureCandidate.targetLabel}에 올리기 전 미리보기`">
-      <p>환자와 좌우·발가락이 맞는지 확인해 주세요. 아직 파일을 전송하지 않았습니다.</p>
+      <p>고객과 좌우·발가락이 맞는지 확인해 주세요. 아직 파일을 전송하지 않았습니다.</p>
     </UiConfirmDialog>
     <LeaveGuardDialog v-if="guard.pending.value" :pending="guard.pending.value" unsaved-title="확인하지 않은 파일 작업이 있습니다" unsaved-text="이동하면 선택한 파일과 확인 중인 요청을 화면에서 잃습니다. 서버의 파일은 자동으로 삭제되지 않습니다." busy-text="다시 상담을 열어 파일 목록과 완료 여부를 확인해 주세요." @stay="guard.stay()" @leave="guard.leave()" />
   </section>

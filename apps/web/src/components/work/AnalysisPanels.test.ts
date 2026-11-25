@@ -38,7 +38,7 @@ describe.each(["ai", "footprint"] as const)("Task14 %s 분석 표시와 기존 �
   });
   it("미구성 보조 행동은 기존 요청 본문을 사용한다", async () => {
     data([], { mockEligible: false }); request.mockRejectedValue(new ApiError(409, "VERSION_CONFLICT")); const w = await open();
-    expect(w.text()).toContain("샘플 검증 후 제공 예정");
+    expect(w.text()).toContain("현재 분석을 사용할 수 없습니다");
     expect(w.find(".primary-button").exists()).toBe(false);
     expect(button(w, "미구성 기록 남기기")?.classes()).toContain("secondary-button");
     await button(w, "미구성 기록 남기기")!.trigger("click"); await flushPromises();
@@ -47,20 +47,20 @@ describe.each(["ai", "footprint"] as const)("Task14 %s 분석 표시와 기존 �
   });
   it.each([401, 403, 404, 503])("%s 조회 실패를 공급자 미구성으로 표시하지 않는다", async status => {
     list.mockRejectedValue(new ApiError(status, "FORBIDDEN")); const w = await open();
-    expect(w.text()).toContain("최신 상태 확인 실패"); expect(w.text()).not.toContain("샘플 검증 후 제공 예정");
+    expect(w.text()).toContain("최신 상태 확인 실패"); expect(w.text()).not.toContain("현재 분석을 사용할 수 없습니다");
     expect(button(w, "미구성 기록 남기기")).toBeUndefined(); expect(request).not.toHaveBeenCalled();
   });
   it("성공 응답 뒤 조회 실패도 미구성 안내를 해제한다", async () => {
     data([], { mockEligible: false }); const w = await open();
     list.mockRejectedValue(new ApiError(503, "INTERNAL_ERROR")); await button(w, "작업 새로고침")!.trigger("click"); await flushPromises();
-    expect(w.text()).not.toContain("샘플 검증 후 제공 예정"); expect(w.text()).not.toContain("분석 공급자 미구성");
+    expect(w.text()).not.toContain("현재 분석을 사용할 수 없습니다"); expect(w.text()).not.toContain("분석 공급자 미구성");
     expect(button(w, label)?.attributes("disabled")).toBeDefined();
   });
   it("최근5·이전 실행을 선택하고 새 조회에도 과거 선택을 보존한다", async () => {
     const jobs = Array.from({ length: 7 }, (_, n) => analysisJob(kind, "FAILED", { inputVersion: n + 1 }));
     const before = JSON.stringify(jobs); data(jobs); const w = await open();
     expect(w.findAll("ol.job-history > li")).toHaveLength(5);
-    expect(w.find("select").exists()).toBe(false);
+    expect(w.find('select, [role="combobox"]').exists()).toBe(false);
     const older = w.find('details[data-test="older-jobs"]'); expect(older.exists()).toBe(true);
     expect(older.get("summary").text()).toBe("이전 실행 2"); expect(older.element.hasAttribute("open")).toBe(false);
     await older.get(`[data-job-id="${jobs[6]!.id}"]`).trigger("click");

@@ -5,6 +5,7 @@ import PrimeVue from "primevue/config";
 import App from "./App.vue";
 import { outfootTheme } from "./app/primevue";
 import { installSessionRedirect, router } from "./router";
+import "./styles/spectrum.css";
 import "./styles/global.css";
 
 const app = createApp(App);

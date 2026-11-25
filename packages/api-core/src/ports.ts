@@ -2,7 +2,7 @@
 // 구현체는 실행환경 진입점(현재 supabase/functions/*)에 두고, 해당 기능 작업 때 필요한 것만 만듭니다.
 // AWS 이전 시 같은 타입으로 RDS·S3·Node 구현을 붙입니다(docs/19_PLATFORM_MIGRATION.md).
 import type {
-  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, FinalDecision, PatientSex, QuestionnaireLinkRevokeReason, StaffRole, WorkQueueKey,
+  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, FinalDecision, PatientAddress, PatientSex, QuestionnaireLinkRevokeReason, StaffRole, WorkQueueKey,
 } from "@outfoot/contracts";
 
 /**
@@ -154,6 +154,7 @@ export interface PatientRecord {
   name: string;
   phoneEncrypted: Uint8Array | null;
   phoneLookupHash: string | null;
+  addressEncrypted?: Uint8Array | null;
   sex: PatientSex | null;
   birthYear: number | null;
   ageAtRegistration: number | null;
@@ -216,6 +217,7 @@ export interface PatientTransaction {
 }
 
 export interface PatientStore {
+  supportsAddress?: boolean;
   search(filter: PatientSearchFilter): Promise<PatientListRow[]>;
   /** 삭제되지 않은 환자. 다른 기관·없음·삭제면 null. */
   get(organizationId: string, id: string): Promise<PatientRecord | null>;
@@ -425,6 +427,8 @@ export interface PatientPhoneProtector {
   encrypt(input: { organizationId: string; patientId: string; phone: string }): Promise<Uint8Array>;
   /** 복호화한 정규화 번호. 실패(키 불일치·손상·형식 오류)면 PatientPhoneUnreadable을 던집니다. */
   decrypt(input: { organizationId: string; patientId: string; encrypted: Uint8Array }): Promise<string>;
+  encryptAddress?(input: { organizationId: string; patientId: string; address: PatientAddress }): Promise<Uint8Array>;
+  decryptAddress?(input: { organizationId: string; patientId: string; encrypted: Uint8Array }): Promise<PatientAddress>;
   lookupHash(input: { organizationId: string; phone: string }): Promise<string>;
 }
 

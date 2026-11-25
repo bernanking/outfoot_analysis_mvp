@@ -49,21 +49,16 @@ describe("staff login page (real authentication)", () => {
     vi.stubEnv("VITE_PLATFORM", "node");
     const network = vi.fn(); vi.stubGlobal("fetch", network);
     const { wrapper } = await openLogin();
-    expect(wrapper.text()).toContain("Node 환경 로그인");
+    expect(wrapper.text()).not.toContain("Node 환경 로그인");
     expect(wrapper.find("form").exists()).toBe(true);
     expect(wrapper.text()).not.toContain("실제 서버에 연결되어 있습니다");
     expect(network).not.toHaveBeenCalled();
   });
-  // Task 5: 연결 현황 장문은 없애고, 검수 환경 안내는 화면 맨 위 띠 하나로 대신합니다(설계 9절).
-  it("does not list connected screens and shows the review banner only when the public setting is true", async () => {
+  it("keeps the login form free of environment notices in the local review build", async () => {
     vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "true");
-    const on = await openLogin();
-    expect(on.wrapper.find(".auth-footnote").exists()).toBe(false);
-    expect(on.wrapper.get(".environment-banner").text()).toBe("합성 데이터 검수 환경 · 실제 환자 정보를 입력하지 마세요");
-    on.wrapper.unmount();
-    vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "false");
-    const off = await openLogin();
-    expect(off.wrapper.find(".environment-banner").exists()).toBe(false);
+    const { wrapper } = await openLogin();
+    expect(wrapper.find(".environment-banner").exists()).toBe(false);
+    expect(wrapper.get("button[type=submit]").text()).toBe("로그인");
   });
 
   it("has no preview state tools and asks for both fields before calling Auth", async () => {
@@ -77,12 +72,12 @@ describe("staff login page (real authentication)", () => {
     expect(auth.signIn).not.toHaveBeenCalled();
   });
 
-  it.each(["/login", "/login?redirect=//evil.example"])("%s 로그인 기본 도착지는 홈이다", async path => {
+  it.each(["/login", "/login?redirect=//evil.example"])("%s 로그인 기본 도착지는 상담이다", async path => {
     fakeAuth({ ok: true });
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { data: syntheticMe() })));
     const { wrapper, router } = await openLogin(path);
     await submit(wrapper, "practitioner.kim", "synthetic-pass-1");
-    expect(router.currentRoute.value.path).toBe("/home");
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/consultations"));
   });
 
   it("logs in, confirms /me and returns to the requested screen", async () => {
@@ -91,7 +86,7 @@ describe("staff login page (real authentication)", () => {
     const { wrapper, router } = await openLogin("/login?redirect=/patients/00000000-0000-4000-8000-0000000000a1");
     await submit(wrapper, "  Practitioner.KIM ", "synthetic-pass-1");
     expect(auth.signIn).toHaveBeenCalledWith("  Practitioner.KIM ", "synthetic-pass-1");
-    expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1");
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1"));
     expect(useSessionStore().displayName).toBe("시술자 김");
   });
 

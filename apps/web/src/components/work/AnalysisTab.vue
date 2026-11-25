@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { RouterLink } from "vue-router";
+import UiSelect from "../ui/UiSelect.vue";
 import UiNotice from "../ui/UiNotice.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import { footprintNeed, type PreviewConsultation } from "../../data/preview";
@@ -9,6 +10,14 @@ import { useWorkDraftStore } from "../../stores/workDraft";
 // 준비 상태 → 확인할 항목 → 가능한 다음 행동 순서로 보여주고, 내부 상태 코드와 버전 정보는 기술 정보로 접어 둡니다.
 const props = defineProps<{ consultation: PreviewConsultation; base: string; editable: boolean }>();
 const selectedRun = ref("NONE");
+const runOptions = [
+  { value: "NONE", label: "준비 중" },
+  { value: "RUNNING", label: "실행 중" },
+  { value: "FAILED", label: "공급자 실패" },
+  { value: "INVALID", label: "출력 형식 오류" },
+  { value: "STALE", label: "오래됨" },
+  { value: "STRUCTURE", label: "완료 구조 예시" },
+];
 const drafts = useWorkDraftStore();
 const draft = computed(() => drafts.drafts[props.consultation.id].analysis);
 // 확인할 항목은 준비 상태(state)로 나눕니다. READY는 갖춰짐, OPTIONAL은 선택 항목이라 누락이 아님, PENDING만 확인할 항목 수에 넣습니다.
@@ -67,7 +76,7 @@ const pending = computed(() => checks.value.filter((item) => item.state === "PEN
 
   <section class="surface-card form-stack run-history" aria-labelledby="run-history-title">
     <h2 id="run-history-title">실행 이력 예시</h2>
-    <label class="stacked-label">실행 상태 선택<select v-model="selectedRun"><option value="NONE">준비 중</option><option value="RUNNING">실행 중</option><option value="FAILED">공급자 실패</option><option value="INVALID">출력 형식 오류</option><option value="STALE">오래됨</option><option value="STRUCTURE">완료 구조 예시</option></select></label>
+    <UiSelect v-model="selectedRun" label="실행 상태 선택" :options="runOptions" />
     <UiNotice v-if="selectedRun === 'RUNNING'" live title="실행 중">중복 실행을 막고 진행 상태를 표시합니다.</UiNotice>
     <UiNotice v-else-if="selectedRun === 'STALE'" live title="오래된 입력" tone="warning">최신 결과로 확정할 수 없습니다. 입력을 확인한 뒤 다시 실행합니다.</UiNotice>
     <UiNotice v-else-if="selectedRun === 'FAILED' || selectedRun === 'INVALID'" live title="실패 상태 예시" tone="danger">원본은 보존하고 이유를 보여줍니다. 다시 실행하거나 시술자 보완으로 진행합니다.</UiNotice>

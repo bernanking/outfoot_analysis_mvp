@@ -213,13 +213,15 @@ function safetyFilter(tx: Transaction, state: NonNullable<Parameters<Consultatio
  * 환자(T05)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단(권한·중복·버전)은 @outfoot/api-core가 합니다.
  * 열 목록은 마이그레이션 20261005120000_t05_patients.sql에서 outfoot_api에 연 열과 같아야 합니다. 전화번호는 암호문·조회 해시만 다룹니다.
  */
-export function createPostgresPatientStore(sql: Sql): PatientStore {
+export function createPostgresPatientStore(sql: Sql, { addresses = false } = {}): PatientStore {
   // 모든 쿼리에서 환자 테이블 별칭은 p입니다.
   const columns = (tx: Transaction) => tx`
     p.id::text as "id", p.organization_id::text as "organizationId", p.name as "name",
     p.phone_encrypted as "phoneEncrypted", p.phone_lookup_hash as "phoneLookupHash", p.sex as "sex",
     p.birth_year as "birthYear", p.age_at_registration as "ageAtRegistration", p.version as "version",
     p.created_at as "createdAt", p.updated_at as "updatedAt"`;
+  const detailColumns = (tx: Transaction) => tx`
+    ${columns(tx)} ${addresses ? tx`, p.address_encrypted as "addressEncrypted"` : tx``}`;
   // 목록·후보 행: 삭제되지 않은 상담 기준 최근 접수 시각·회차 수·최근 담당자 이름과 다음 페이지 기준(등록 시각, 마이크로초 UTC 문자열)
   const listColumns = (tx: Transaction) => tx`
     ${columns(tx)},
@@ -261,17 +263,19 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
     },
     async lockPatient(organizationId, id) {
       const [row] = await tx<PatientRow[]>`
-        select ${columns(tx)} from public.patients p
+        select ${detailColumns(tx)} from public.patients p
         where p.organization_id = ${organizationId}::uuid and p.id = ${id}::uuid and p.deleted_at is null
         for update`;
       return row ? toPatient(row) : null;
     },
     async insert(input) {
       const [row] = await tx<PatientRow[]>`
-        insert into public.patients as p (id, organization_id, name, phone_encrypted, phone_lookup_hash, sex, birth_year, age_at_registration)
+        insert into public.patients as p (id, organization_id, name, phone_encrypted, phone_lookup_hash, sex, birth_year, age_at_registration
+          ${addresses ? tx`, address_encrypted` : tx``})
         values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.name}, ${input.phoneEncrypted}, ${input.phoneLookupHash}, ${input.sex},
-          ${input.birthYear}, ${input.ageAtRegistration})
-        returning ${columns(tx)}`;
+          ${input.birthYear}, ${input.ageAtRegistration}
+          ${addresses ? tx`, ${input.addressEncrypted ?? null}` : tx``})
+        returning ${detailColumns(tx)}`;
       return toPatient(row);
     },
     async update(id, changes, expectedVersion) {
@@ -286,7 +290,7 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
           age_at_registration = ${has("ageAtRegistration") ? tx`${changes.ageAtRegistration ?? null}::smallint` : tx`p.age_at_registration`},
           version = p.version + 1
         where p.id = ${id}::uuid and p.version = ${expectedVersion} and p.deleted_at is null
-        returning ${columns(tx)}`;
+        returning ${detailColumns(tx)}`;
       return row ? toPatient(row) : null;
     },
     async appendAudit(entry) {
@@ -298,6 +302,7 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
   });
 
   return {
+    supportsAddress: addresses,
     async search(filter) {
       const rows = await withApiRole(sql, (tx) => tx<PatientListDbRow[]>`
         select ${listColumns(tx)} from public.patients p ${consultationSummary(tx)}
@@ -311,7 +316,7 @@ export function createPostgresPatientStore(sql: Sql): PatientStore {
     },
     async get(organizationId, id) {
       const [row] = await withApiRole(sql, (tx) => tx<PatientRow[]>`
-        select ${columns(tx)} from public.patients p where p.organization_id = ${organizationId}::uuid and p.id = ${id}::uuid and p.deleted_at is null`);
+        select ${detailColumns(tx)} from public.patients p where p.organization_id = ${organizationId}::uuid and p.id = ${id}::uuid and p.deleted_at is null`);
       return row ? toPatient(row) : null;
     },
     async listConsultations(organizationId, patientId) {

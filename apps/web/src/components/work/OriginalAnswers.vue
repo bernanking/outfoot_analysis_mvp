@@ -48,7 +48,7 @@ function confirmationText(id: string): string {
     <template v-else>
       <section data-test="to-confirm" class="reference-box">
         <h3>원답 기반 확인 후보 {{ originalFlags.length }} · 미확인 {{ unconfirmedOriginalCount }}</h3>
-        <p class="field-help">환자 원답에서 나온 확인 후보이며 진단이 아닙니다.</p>
+        <p class="field-help">고객 원답에서 나온 확인 후보이며 진단이 아닙니다.</p>
         <ul v-if="originalFlags.length"><li v-for="flag in originalFlags" :key="flag.questionId"><strong>{{ flag.label }}</strong> — {{ flag.values.join(', ') }} · {{ visit?.confirmations[flag.questionId]?.status === 'CONFIRMED' ? '확인됨' : '미확인' }} <RouterLink class="text-link" :to="`${base}/visit#confirmation-${flag.questionId}`">방문에서 확인 →</RouterLink></li></ul>
         <p v-else class="field-help">원답에서 나온 확인 후보가 없습니다. 방문 확인을 대신하지 않습니다.</p>
       </section>
@@ -59,13 +59,13 @@ function confirmationText(id: string): string {
             <dt>{{ field.label }} <span class="field-code">{{ field.id }}</span></dt>
             <dd class="original-value">{{ answerText(definition, field, submission.answers) ?? '미응답' }}</dd>
             <dd v-if="visit?.confirmations[field.id]?.status === 'CONFIRMED'" class="confirmed-value">방문 확인값: {{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason || '원답과 같음' }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd>
-            <dd v-else-if="field.id !== 'C01' && !isFieldVisible(definition, field, effectiveAnswers)" class="field-help">저장된 방문 확인값에 따라 현재 확인 대상에서 제외된 항목입니다. 환자 원답은 보존됩니다.</dd>
+            <dd v-else-if="field.id !== 'C01' && !isFieldVisible(definition, field, effectiveAnswers)" class="field-help">저장된 방문 확인값에 따라 현재 확인 대상에서 제외된 항목입니다. 고객 원답은 보존됩니다.</dd>
           </div>
         </dl>
       </details>
       <details v-if="visit && addedFields.length" class="answer-group"><summary>저장된 추가 유형 방문 답변 · 원답과 별도 기록</summary><p>개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="answer-list original-list"><div v-for="field in addedFields" :key="field.id"><dt>{{ field.label }} <span class="field-code">{{ field.id }}</span></dt><dd>{{ answerText(definition, field, visitAnswers) ?? '미응답' }}</dd><dd v-if="visit.confirmations[field.id]?.status === 'CONFIRMED'" class="confirmed-value">방문 확인값: {{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason || '추가 답변과 같음' }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></details>
       <details v-if="visit && extraConfirmations.length" class="answer-group"><summary>정정 후 추가 확인 항목</summary><p>원답에는 없던 조건부 문항의 방문 확인값입니다. 개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="answer-list original-list"><div v-for="field in extraConfirmations" :key="field.id"><dt>{{ field.label }} <span class="field-code">{{ field.id }}</span></dt><dd>{{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></details>
-      <details v-if="showPhotos" class="answer-group"><summary>환자 첨부 사진 {{ submission.mediaIds?.length ?? 0 }}</summary><MediaPanel v-if="submission.mediaIds?.length" :access="{ kind: 'staff', consultationId: base.split('/')[2]! }" :readonly-ids="submission.mediaIds" allow-submitted-assessment /><p v-else class="field-help">질문지에 첨부한 사진이 없습니다.</p></details>
+      <details v-if="showPhotos" class="answer-group"><summary>고객 첨부 사진 {{ submission.mediaIds?.length ?? 0 }}</summary><MediaPanel v-if="submission.mediaIds?.length" :access="{ kind: 'staff', consultationId: base.split('/')[2]! }" :readonly-ids="submission.mediaIds" allow-submitted-assessment /><p v-else class="field-help">질문지에 첨부한 사진이 없습니다.</p></details>
     </template>
   </section>
 </template>

@@ -24,9 +24,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("loads only the login screen when entering without a session", async () => {
+  fakeAuth(null);
+  const router = createAppRouter(createMemoryHistory());
+  await router.push("/login");
+  const componentAt = (path: string) => router.resolve(path).matched.at(-1)?.components?.default;
+
+  expect(componentAt("/login")).toEqual(expect.any(Object));
+  for (const path of ["/consultations", "/patients", "/admin/users", "/q", "/capture/example-id"]) {
+    expect(typeof componentAt(path), path).toBe("function");
+  }
+});
+
 describe("T04 routes with a signed-in staff session", () => {
   it.each([
-    ["/", "/home", "home"],
+    ["/", "/consultations", "consultations"],
+    ["/home", "/consultations", "consultations"],
     ["/admin/records", "/admin/records/consultations", "admin-consultation-records"],
     ["/admin/records/audit", "/admin/records/audit", "admin-audit-records"],
     ["/missing-screen", "/404", "not-found"],
@@ -58,7 +71,7 @@ describe("T04 routes with a signed-in staff session", () => {
   });
 
   it.each([
-    "/home", "/patients", "/patients/new", "/patients/00000000-0000-4000-8000-0000000000a1", "/consultations/new",
+    "/consultations", "/patients", "/patients/new", "/patients/00000000-0000-4000-8000-0000000000a1", "/consultations/new",
     "/consultations/c-101/intake", "/consultations/c-101/questionnaire",
     "/consultations/c-101/visit", "/consultations/c-101/media",
     "/consultations/c-101/analysis", "/consultations/c-101/result",
@@ -135,7 +148,7 @@ describe("staff authentication guard", () => {
     expect(router.currentRoute.value.path).toBe("/patients");
     const other = createAppRouter(createMemoryHistory());
     await other.push("/login?redirect=//evil.example/steal");
-    expect(other.currentRoute.value.path).toBe("/home");
+    expect(other.currentRoute.value.path).toBe("/consultations");
   });
 
   it("returns to login when a business API later reports AUTH_INVALID", async () => {
@@ -155,13 +168,13 @@ describe("staff authentication guard", () => {
 
 describe("login redirect target", () => {
   it.each([
-    [undefined, "/home"],
+    [undefined, "/consultations"],
     ["/capture/00000000-0000-4000-8000-000000000102", "/capture/00000000-0000-4000-8000-000000000102"],
     ["/patients?q=1", "/patients?q=1"],
-    ["//evil.example", "/home"],
-    ["/\\evil.example", "/home"],
-    ["https://evil.example", "/home"],
-    ["/login?redirect=/x", "/home"],
+    ["//evil.example", "/consultations"],
+    ["/\\evil.example", "/consultations"],
+    ["https://evil.example", "/consultations"],
+    ["/login?redirect=/x", "/consultations"],
     [["/patients", "/admin/users"], "/patients"],
   ])("maps %j to %j", (value, expected) => {
     expect(safeRedirect(value as never)).toBe(expected);

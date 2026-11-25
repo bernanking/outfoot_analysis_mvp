@@ -2,17 +2,15 @@
 import { computed, nextTick, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
-import { isNodeWeb } from "../services/config";
+import UiBrandLogo from "../components/ui/UiBrandLogo.vue";
 import UiButton from "../components/ui/UiButton.vue";
 import UiNotice from "../components/ui/UiNotice.vue";
-import UiEnvironmentBanner from "../components/ui/UiEnvironmentBanner.vue";
 import UiTextField from "../components/ui/UiTextField.vue";
 import { safeRedirect } from "../app/redirect";
 import { useSessionStore, type LoginFailure, type SessionNotice } from "../stores/session";
 
 // 직원 로그인(실제 인증, T03). 아이디는 공용 규칙(P20 제안, O13 전)으로 정규화해 Supabase Auth에 보내고,
 // 로그인 뒤 /me로 업무 사용자·활성 상태를 확인합니다. 업무 화면 내용은 아직 합성 데이터 시안입니다.
-const nodeWeb = isNodeWeb();
 const session = useSessionStore();
 const route = useRoute();
 const router = useRouter();
@@ -75,17 +73,15 @@ async function submit(): Promise<void> {
 
 <template>
   <main class="auth-page">
-    <UiEnvironmentBanner />
     <div class="auth-intro">
-      <RouterLink class="brand brand--auth" to="/login"><span class="brand-mark" aria-hidden="true">O</span><span>OUTFOOT</span></RouterLink>
+      <RouterLink class="brand brand--auth" to="/login"><UiBrandLogo /></RouterLink>
       <p class="eyebrow">족부 상담 기록</p>
       <h1>상담 기록을 한곳에서 관리하세요</h1>
-      <p>시술자와 관리자를 위한 업무 화면입니다. 환자는 상담별 질문지 링크로 접근합니다.</p>
+      <p>시술자와 관리자를 위한 업무 화면입니다. 고객은 상담별 질문지 링크로 접근합니다.</p>
     </div>
     <section class="auth-card" aria-labelledby="login-title">
       <h2 id="login-title">로그인</h2>
       <p class="muted">계정 발급과 초기화는 관리자에게 요청해 주세요.</p>
-      <UiNotice v-if="nodeWeb" title="Node 환경 로그인" tone="info">로그인은 새 서버에 연결됩니다. 계정관리·감사 조회는 연결됐으며 파일·분석 실행 전환은 진행 중입니다. 합성 검증 계정만 사용해 주세요.</UiNotice>
       <form class="login-form" novalidate @submit.prevent="submit">
         <UiTextField id="login-id" v-model="loginId" label="아이디" autocomplete="username" :error="loginIdError" />
         <UiTextField id="password" v-model="password" label="비밀번호" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" :error="passwordError" />

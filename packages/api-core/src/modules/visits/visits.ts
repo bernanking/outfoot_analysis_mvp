@@ -20,7 +20,7 @@ export interface VisitServiceDeps { store: VisitStore; phone: PatientPhoneProtec
 const fieldMessages = {
   version: "화면의 버전 정보가 없습니다. 상담을 다시 불러와 주세요.",
   completionState: "저장 상태를 확인해 주세요.",
-  confirmedTypes: "환자 선택을 포함한 상담 유형을 선택해 주세요.",
+  confirmedTypes: "고객 선택을 포함한 상담 유형을 선택해 주세요.",
   fields: "방문 입력값을 확인해 주세요.",
   additionalAnswers: "추가한 상담 유형의 답변을 확인해 주세요.",
   confirmations: "원답 확인값과 정정 이유를 확인해 주세요.",

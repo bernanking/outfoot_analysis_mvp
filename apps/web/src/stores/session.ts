@@ -3,7 +3,7 @@ import { useAdminDeleteRequestsStore } from "./adminDeleteRequests";
 import { useFinalReportRequestsStore } from "./finalReportRequests";
 import { useAiRequestsStore } from "./aiRequests";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import type { MeResponse, NodeChangePassword } from "@outfoot/contracts";
 
 import {
@@ -71,6 +71,7 @@ async function fetchMe(session: SessionRef): Promise<MeResult> {
 const isAuthEnding = (failure: MeFailure) => failure === "UNMAPPED" || failure === "ACCOUNT_DISABLED";
 
 export const useSessionStore = defineStore("session", () => {
+  const consultationList = useConsultationListStore();
   const status = ref<SessionStatus>("unknown");
   const me = ref<MeResponse | null>(null);
   const notice = ref<SessionNotice | null>(null);
@@ -91,6 +92,10 @@ export const useSessionStore = defineStore("session", () => {
   const userId = computed(() => me.value?.user.id ?? null);
   const displayName = computed(() => me.value?.user.displayName ?? "");
   const roleLabel = computed(() => (role.value === "ADMIN" ? "관리자" : role.value === "PRACTITIONER" ? "시술자" : ""));
+
+  watch([userId, role, () => me.value?.organization.id], () => {
+    consultationList.reset();
+  }, { flush: "sync" });
 
   function nextGeneration(endedReason: "SUPERSEDED" | "INTERRUPTED"): void {
     endedAs.set(generation, endedReason);
@@ -116,7 +121,7 @@ export const useSessionStore = defineStore("session", () => {
     useAdminDeleteRequestsStore().clearAll();
     usePreviewStore().resetPaths();
     usePatientListStore().reset();
-    useConsultationListStore().reset();
+    consultationList.reset();
   }
 
   function accept(next: MeResponse, session: SessionRef): void {

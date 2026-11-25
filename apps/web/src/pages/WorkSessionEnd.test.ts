@@ -73,8 +73,7 @@ describe("결함 2 · 미저장 입력과 로그아웃·인증 종료", () => {
     await wrapper.get(".logout-link").trigger("click");
     await flushPromises();
     await dialogButton(wrapper, "저장하지 않고 이동").trigger("click");
-    await flushPromises();
-    expect(router.currentRoute.value.name).toBe("login");
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("login"));
     expect(router.currentRoute.value.query.redirect).toBeUndefined();
     expect(useSessionStore().status).toBe("anonymous");
     expect(useSessionStore().notice).toBe("SIGNED_OUT");

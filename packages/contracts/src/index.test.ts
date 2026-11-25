@@ -134,13 +134,13 @@ describe("admin account management (T03 follow-up)", () => {
 });
 
 describe("환자 전화번호·입력 규칙(T05, 구현 제안 P31·P33)", () => {
-  it("normalizes domestic numbers from common formats and refuses foreign or partial numbers", () => {
+  it("normalizes Korean and international numbers and refuses partial numbers", () => {
     for (const [raw, expected] of [
-      ["010-1234-5678", "01012345678"], [" 010 1234 5678 ", "01012345678"], ["(010)1234.5678", "01012345678"], ["+82 10-1234-5678", "01012345678"],
+      ["01012345678", "01012345678"], ["+1 415 555 0100", "+14155550100"], ["010-1234-5678", "01012345678"], [" 010 1234 5678 ", "01012345678"], ["(010)1234.5678", "01012345678"], ["+82 10-1234-5678", "01012345678"],
       ["+82 (0)10 1234 5678", "01012345678"], ["０１０－１２３４－５６７８", "01012345678"], ["02-123-4567", "021234567"], ["02-1234-5678", "0212345678"],
       ["031-123-4567", "0311234567"], ["070-1234-5678", "07012345678"], ["011-123-4567", "0111234567"], ["010-123-4567", "0101234567"],
     ] as const) expect(normalizePatientPhone(raw), raw).toBe(expected);
-    for (const raw of ["5678", "1588-1234", "010-123-456", "010-1234-56789", "+1 415 555 0100", "010-1234-5678 내선", "", "02-12-3456"]) {
+    for (const raw of ["5678", "1588-1234", "010-123-456", "010-1234-56789", "+0 415 555 0100", "010-1234-5678 내선", "", "02-12-3456"]) {
       expect(normalizePatientPhone(raw), raw).toBeNull();
     }
     expect(looksLikePhone("0002")).toBe(true);
@@ -150,6 +150,8 @@ describe("환자 전화번호·입력 규칙(T05, 구현 제안 P31·P33)", () =
 
   it("formats and masks without revealing the middle digits' length", () => {
     expect(formatPatientPhone("01012345678")).toBe("010-1234-5678");
+    expect(formatPatientPhone("+14155550100")).toBe("+14155550100");
+    expect(maskPatientPhone("+14155550100")).toBe("+****-0100");
     expect(formatPatientPhone("021234567")).toBe("02-123-4567");
     expect(maskPatientPhone("0212345678")).toBe("02-****-5678");
     expect(maskPatientPhone("0111234567")).toBe("011-****-4567");

@@ -18,6 +18,7 @@
     "@outfoot/questionnaire-definitions": "*",
     "@primeuix/themes": "2.0.3",
     "@supabase/auth-js": "^2.117.2",
+    "libphonenumber-js": "1.13.17",
     "pinia": "^4.0.3",
     "primevue": "4.5.5",
     "qrcode": "1.5.4",

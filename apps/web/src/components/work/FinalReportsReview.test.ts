@@ -1,11 +1,12 @@
 import { computed, ref } from "vue";
 import { createPinia } from "pinia";
 import { mount, flushPromises } from "@vue/test-utils";
+import PrimeVue from "primevue/config";
 import { createRouter, createMemoryHistory } from "vue-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { aiJobSchema, type FinalReportsResponse } from "@outfoot/contracts";
 import { signInForTest } from "../../test/session";
-import { appRoot, bodyFind, bodyGet } from "../../test/dom";
+import { appRoot, bodyFind, bodyGet, chooseOption } from "../../test/dom";
 import { workFixture, workId } from "../../test/workFixtures";
 import { analysisJob } from "../../test/analysisJobs";
 import { finalResponse, savedFinalDraft, finalRevision, revisionId } from "../../test/finalReports";
@@ -15,6 +16,7 @@ import { ApiError } from "../../services/http";
 import { useFinalReportRequestsStore, type PendingFinalRequest } from "../../stores/finalReportRequests";
 import { useSessionStore } from "../../stores/session";
 import { workspaceKey } from "../workspace/context";
+import { formatDateTime } from "../patients/patientFormat";
 import FinalReportsPanel from "./FinalReportsPanel.vue";
 vi.mock("../../services/finalReports", () => ({ listFinalReports: vi.fn(), saveFinalDraft: vi.fn(), finalizeReport: vi.fn() }));
 vi.mock("../../services/aiJobs", () => ({ listAiJobs: vi.fn() }));
@@ -28,7 +30,7 @@ async function open(patch: Partial<FinalReportsResponse> = {}, pending?: Pending
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
   await router.push(`/consultations/${workId}/result`); await router.isReady();
   const workspace = { work: ref(workFixture()), steps: ref(null), stepsLoading: ref(false), definitionSupported: computed(() => true), reloadSteps: vi.fn(), refreshWork: vi.fn() };
-  const w = mount(FinalReportsPanel, { attachTo: appRoot(), props: { consultationId: workId }, global: { plugins: [pinia, router], provide: { [workspaceKey as symbol]: workspace } } });
+  const w = mount(FinalReportsPanel, { attachTo: appRoot(), props: { consultationId: workId }, global: { plugins: [pinia, router, PrimeVue], provide: { [workspaceKey as symbol]: workspace } } });
   wrappers.push(w); await flushPromises(); return { w, pinia, auth, router, workspace };
 }
 it("결론 미선택이면 본문 입력을 숨긴다", async () => {
@@ -41,7 +43,7 @@ it("조회 전용은 입력과 새 개정/저장 행동 없이 담당 시술자 
 it("소비된 초안은 잠그며 과거 선택과 무관하게 현재 확정본에서 명시적 새 개정을 시작한다", async () => {
   const { w } = await open({ revisions: [finalRevision(1), finalRevision(2)], currentRevisionId: revisionId(2), draft: savedFinalDraft("ON_HOLD", {}, { consumedBy: revisionId(2) }), blockingReasons: ["DRAFT_CONSUMED"] });
   expect(w.findAll("textarea")).toHaveLength(0); expect(w.text()).toContain("확정 r2");
-  await w.get('select[aria-label="확정 개정 선택"]').setValue(revisionId(1));
+  await chooseOption(w.get('[role="combobox"][aria-label="확정 개정 선택"]'), `개정 1 · 이전 개정 · ${formatDateTime(finalRevision(1).finalizedAt)}`);
   await w.get('[data-test="new-revision"]').trigger("click"); expect(w.get<HTMLTextAreaElement>('[data-test="summary"]').element.value).toBe("과거 고객 안내 2");
   expect(w.get('[data-field="revisionReason"]').text()).toContain("필수"); expect(saveFinalDraft).not.toHaveBeenCalled();
 });
@@ -107,7 +109,9 @@ it("숨겨진 참조 AI 오류는 details를 열어 실제 선택 칸으로 초�
   expect(w.get<HTMLDetailsElement>('[data-test="source-fields"]').element.open).toBe(false);
   await w.get('[data-test="blocker-AI_UNAVAILABLE"] button').trigger('click'); await flushPromises();
   expect(w.get<HTMLDetailsElement>('[data-test="source-fields"]').element.open).toBe(true); expect(document.activeElement?.id).toBe('final-sourceRunId');
-  expect(w.get<HTMLSelectElement>('#final-sourceRunId').element.value).toBe(revisionId(7));
+  expect(w.get('#final-sourceRunId[role="combobox"]').text()).toBe('기존 참조 · 현재 조회에서 확인 불가');
+  await chooseOption(w.get('#final-sourceRunId'), '참조 없음');
+  expect(w.get('#final-sourceRunId').text()).toBe('참조 없음');
   expect(w.get('[data-test="blocker-SOURCE_STALE"] a').attributes('href')).toBe(`/consultations/${workId}/analysis`);
   expect(w.get('[data-test="blocker-CONSULTATION_NOT_READY"] a').attributes('href')).toBe(`/consultations/${workId}/visit`);
 });
@@ -120,7 +124,7 @@ it("결론 미선택 오류는 실제 결론 그룹으로 이동하고 없는 �
 it("편집 미리보기/저장 초안/선택한 과거 개정은 섞이지 않고 미저장 입력은 확정 검토를 막는다", async () => {
   const draft = savedFinalDraft('ON_HOLD', {}, { baseRevisionId: revisionId(2) });
   const { w, workspace } = await open({ draft, currentRevisionId: revisionId(2), revisions: [finalRevision(2), finalRevision(1)], blockingReasons: [] });
-  await w.get('select[aria-label="확정 개정 선택"]').setValue(revisionId(1));
+  await chooseOption(w.get('[role="combobox"][aria-label="확정 개정 선택"]'), `개정 1 · 이전 개정 · ${formatDateTime(finalRevision(1).finalizedAt)}`);
   await w.get('[data-test="summary"]').setValue('미저장 고객 요약');
   expect(w.get('.customer-preview').text()).toContain('미저장 고객 요약'); expect(w.get('[data-test="finalize"]').attributes('disabled')).toBeDefined();
   const history = w.get('[data-test="revision-history"]'); expect(history.text()).toContain('과거 고객 안내 1'); expect(history.text()).toContain('확정 당시 고객 1'); expect(history.text()).not.toContain(workspace.work.value.consultation.patient.name);
@@ -218,10 +222,10 @@ it("확정 성공은 원본 개정을 보존하고 새 현재 개정으로 잠�
   expect(w.attributes('data-mode')).toBe('LOCKED'); expect(w.text()).toContain('확정 r2');
   // 기존 선택 ID 유지: 확정 성공이 과거 이력 선택을 몰래 바꾸지 않습니다.
   expect(w.get('[data-test="revision-history"] a').attributes('href')).toContain(`revision=${old.id}`);
-  await w.get('select[aria-label="확정 개정 선택"]').setValue(next.id); expect(w.get('[data-test="revision-history"] a').attributes('href')).toContain(`revision=${next.id}`);
+  await chooseOption(w.get('[role="combobox"][aria-label="확정 개정 선택"]'), `개정 2 · 현재 확정본 · ${formatDateTime(next.finalizedAt)}`); expect(w.get('[data-test="revision-history"] a').attributes('href')).toContain(`revision=${next.id}`);
   expect(vi.mocked(finalizeReport).mock.calls[0]![1]).toMatchObject({ version: 3, draftVersion: 2, baseRevisionId: old.id, reviewed: true });
   expect(w.emitted('changed')).toHaveLength(1); expect(JSON.stringify(old)).toBe(snapshot); expect(bodyFind('[role="alertdialog"]')).toBeNull();
-  await w.get('select[aria-label="확정 개정 선택"]').setValue(old.id); expect(w.get('[data-test="revision-history"]').text()).toContain('과거 고객 안내 1');
+  await chooseOption(w.get('[role="combobox"][aria-label="확정 개정 선택"]'), `개정 1 · 이전 개정 · ${formatDateTime(old.finalizedAt)}`); expect(w.get('[data-test="revision-history"]').text()).toContain('과거 고객 안내 1');
 });
 it("저장 진행 중 세션 종료는 pending을 비우고 늦은 응답을 버린다", async () => {
   let resolve!: (r: Awaited<ReturnType<typeof saveFinalDraft>>) => void; vi.mocked(saveFinalDraft).mockImplementation(() => new Promise(yes => { resolve = yes; }));

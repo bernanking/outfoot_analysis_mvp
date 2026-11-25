@@ -12,7 +12,7 @@ import { signInForTest, syntheticMe } from "../../test/session";
 import { useSessionStore } from "../../stores/session";
 import { ApiError } from "../../services/http";
 import { getConsultationWork, saveConsultationVisit } from "../../services/consultationWork";
-import { appRoot, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+import { appRoot, bodyFind, bodyGet, chooseOption, openOptions, topModalLayer } from "../../test/dom";
 
 vi.mock("../../services/consultationWork", () => ({ getConsultationWork: vi.fn(), saveConsultationVisit: vi.fn() }));
 vi.mock("../../services/aiJobs", () => ({ listAiJobs: vi.fn(async () => ({ version: 4, canRequest: true, mockEligible: false, jobs: [] })), requestAiJob: vi.fn() }));
@@ -147,7 +147,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const comparison = wrapper.get('[aria-label="현재 저장값 비교"]');
     expect(comparison.text()).toContain("합성 원답 주호소");
     expect(comparison.find(".media-panel").exists()).toBe(false);
-    expect(comparison.text()).not.toContain("환자 첨부 사진");
+    expect(comparison.text()).not.toContain("고객 첨부 사진");
     expect(wrapper.get<HTMLTextAreaElement>("#visit-V02").element.value).toBe("보존할 입력");
     expect(saveVisit).not.toHaveBeenCalled();
   });
@@ -255,7 +255,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     await router.push("/consultations"); await flushPromises();
     expect(router.currentRoute.value.path).toBe("/consultations");
     expect(bodyFind('[role="dialog"]')).toBeNull();
-    expect(wrapper.get("h1").text()).toBe("상담 관리");
+    expect(wrapper.get("h1").text()).toBe("상담현황");
     expect(saveVisit).not.toHaveBeenCalled(); expect(work).toEqual(original);
   });
   it.each((["UNCONFIRMED", "CONFIRMED"] as const).flatMap(status => (["save", "reload", "route", "session"] as const).map(boundary => ({ status, boundary }))))("$status 기준 정정 임시 보관은 $boundary 경계 뒤 복원되지 않고 저장에는 현재 모드만 보낸다", async ({ status, boundary }) => {
@@ -281,8 +281,8 @@ describe("T08 실제 상담 원답·방문 화면", () => {
       expect(bodyFind('[role="dialog"]')).toBeNull(); // 임시 보관만 남은 경우 저장 대상은 바뀌지 않았음
       await router.push(basePath()); await flushPromises();
     } else {
-      useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken); await flushPromises();
-      expect(router.currentRoute.value.path).toBe("/login");
+      useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken);
+      await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/login"));
       expect(wrapper.find('#confirmation-N02').exists()).toBe(false);
       await signInForTest(pinia); await router.push(basePath()); await flushPromises();
     }
@@ -328,7 +328,8 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const { wrapper } = await open(); saveVisit.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
     await changeAndSave(wrapper); const body = clone(saveVisit.mock.calls[0]![1]);
     expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다");
-    for (const field of wrapper.findAll(".visit-form input, .visit-form textarea, .visit-form select")) expect(field.element.matches(":disabled")).toBe(true);
+    for (const field of wrapper.findAll(".visit-form input, .visit-form textarea")) expect(field.element.matches(":disabled")).toBe(true);
+    for (const control of wrapper.findAll('.visit-form [role="combobox"]')) expect(control.attributes("aria-disabled")).toBe("true");
     saveVisit.mockRejectedValueOnce(new ApiError(400, "VALIDATION_ERROR", undefined, "합성 재확인 거부"));
     await button(wrapper, "같은 입력으로 저장 결과 다시 확인").trigger("click"); await flushPromises();
     expect(saveVisit.mock.calls[1]![1]).toEqual(body); expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다");
@@ -360,7 +361,8 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const { wrapper } = await open(); await wrapper.get("#visit-V02").setValue("남겨둘 초안"); getWork.mockResolvedValue({ ...fixture(), permissions: { canSave: false } });
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises();
     expect(wrapper.get('[data-test="context-bar"]').text()).toContain("조회 전용"); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("남겨둘 초안");
-    for (const field of wrapper.findAll(".visit-form input, .visit-form textarea, .visit-form select")) expect(field.element.matches(":disabled")).toBe(true);
+    for (const field of wrapper.findAll(".visit-form input, .visit-form textarea")) expect(field.element.matches(":disabled")).toBe(true);
+    for (const control of wrapper.findAll('.visit-form [role="combobox"]')) expect(control.attributes("aria-disabled")).toBe("true");
   });
   it("guards tab/consultation changes and beforeunload, then mounts isolated target data", async () => {
     const { wrapper, router } = await open(); await wrapper.get("#visit-V02").setValue("A 상담 초안");
@@ -376,7 +378,9 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const leaving = deferred<void>(); const remove = router.beforeEach(to => to.path === "/error" ? leaving.promise : undefined); stops.push(remove);
     await button(wrapper, "결과를 보지 않고 이동").trigger("click"); await flushPromises();
     saving.resolve({ work: saved(saveVisit.mock.calls[0]![1]), changed: true }); await flushPromises(); expect(wrapper.text()).not.toContain("방문 기록을 저장했습니다");
-    leaving.resolve(); await flushPromises(); expect(router.currentRoute.value.path).toBe("/error"); expect(wrapper.text()).not.toContain("합성 새 입력");
+    leaving.resolve();
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/error"));
+    expect(wrapper.text()).not.toContain("합성 새 입력");
   });
   it("applies late save failure when an approved leave is later cancelled", async () => {
     const { wrapper, router } = await open(); const saving = deferred<{ work: ConsultationWorkResponse; changed: boolean }>(); saveVisit.mockReturnValue(saving.promise); await changeAndSave(wrapper);
@@ -396,10 +400,13 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     await wrapper.get('#confirmed-N01 input[value="R2"]').setValue(true);
     await wrapper.get("#confirm-reason-N01").setValue("합성 대상 변경 확인");
     await wrapper.get('#confirm-status-N01_REP input[value="CORRECTED"]').setValue(true);
-    expect(wrapper.get("#confirmed-N01_REP").findAll("option").map(option => option.attributes("value"))).toEqual(["", "R2"]);
-    await wrapper.get("#confirmed-N01_REP").setValue("R2"); await wrapper.get("#confirm-reason-N01_REP").setValue("합성 대표 변경 확인");
+    const representative = wrapper.get('#confirmed-N01_REP[role="combobox"]');
+    const options = await openOptions(representative);
+    expect(options.findAll('[role="option"]').map(option => option.attributes("aria-label"))).toEqual(["선택하지 않음", "R2 · 오른쪽 둘째"]);
+    await chooseOption(representative, "R2 · 오른쪽 둘째"); await wrapper.get("#confirm-reason-N01_REP").setValue("합성 대표 변경 확인");
     saveVisit.mockImplementation(async (_id, body) => ({ work: saved(body), changed: true })); await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
     expect(saveVisit.mock.calls[0]![1].confirmations.N01!.value).toEqual(["R2"]);
+    expect(saveVisit.mock.calls[0]![1].confirmations.N01_REP!.value).toBe("R2");
     expect(wrapper.get("#confirmation-N01").text()).toContain("L1 · 왼쪽 엄지");
   });
   it("records false toggle corrections and reveals their new dependent confirmation field", async () => {
@@ -476,7 +483,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(wrapper.get<HTMLDetailsElement>("#confirmation-C02").element.open).toBe(true); expect(wrapper.get("#confirmation-C02").isVisible()).toBe(true); expect(document.activeElement?.id).toBe("confirmation-C02");
     await wrapper.get("#visit-V02").setValue("그대로 둘 초안"); await router.push(`${basePath()}#confirmation-C04`); await flushPromises();
     expect(wrapper.get("#confirmation-C04").isVisible()).toBe(true); expect(document.activeElement?.id).toBe("confirmation-C04"); expect(bodyFind('[role="dialog"]')).toBeNull(); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("그대로 둘 초안");
-    expect(wrapper.get("#confirmation-C09").text()).toContain("환자 원답(미응답)"); expect(wrapper.find("#confirm-reason-C09").exists()).toBe(false);
+    expect(wrapper.get("#confirmation-C09").text()).toContain("고객 원답(미응답)"); expect(wrapper.find("#confirm-reason-C09").exists()).toBe(false);
     await wrapper.get('#confirm-status-C09 input[value="CORRECTED"]').setValue(true);
     expect(wrapper.get("#confirm-reason-C09").attributes("maxlength")).toBe("1000");
   });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { effectiveOptions, toggleOption, type AnswerValue, type QuestionnaireAnswers, type QuestionnaireDefinition, type QuestionnaireField } from "@outfoot/questionnaire-definitions";
+import UiSelect from "../ui/UiSelect.vue";
 import UiScoreSelect from "../ui/UiScoreSelect.vue";
 import UiChoiceGroup from "../ui/UiChoiceGroup.vue";
 import UiToeSelect from "../ui/UiToeSelect.vue";
@@ -9,6 +10,7 @@ const props = defineProps<{ field: QuestionnaireField; definition: Questionnaire
 const emit = defineEmits<{ change: [value: AnswerValue | undefined] }>();
 const id = computed(() => `${props.prefix}-${props.field.id}`);
 const options = computed(() => effectiveOptions(props.definition, props.field, props.answers));
+const singleOptions = computed(() => [{ value: "", label: "선택하지 않음" }, ...options.value]);
 const toeGroup = computed(() => props.field.kind === "multiple" && !props.field.optionsFrom && options.value.length === 10 && options.value.every(option => /^[LR][1-5]$/.test(option.value)));
 const choiceGroup = computed(() => props.field.kind === "single" && !props.field.optionsFrom && options.value.length <= 6);
 const selected = (value: string) => Array.isArray(props.value) && props.value.includes(value);
@@ -25,12 +27,9 @@ function changeNumber(event: Event): void {
     <UiToeSelect v-else-if="toeGroup" :id="id" :model-value="Array.isArray(value) ? value : []" :legend="field.label" :code="field.id" :required="field.required" :disabled="disabled" :error="error" @update:model-value="emit('change', $event)" />
     <UiChoiceGroup v-else-if="choiceGroup" :id="id" :model-value="typeof value === 'string' ? value : undefined" :options="[...options]" :legend="field.label" :code="field.id" :required="field.required" :disabled="disabled" :error="error" clearable @update:model-value="emit('change', $event)" />
     <template v-else>
-      <label :id="`${id}-label`" :for="field.kind === 'multiple' || field.kind === 'concernTypes' ? undefined : id">{{ field.label }} <span class="field-code">{{ field.id }}</span><span v-if="field.required" class="required-mark">필수</span></label>
+      <component :is="field.kind === 'single' ? 'span' : 'label'" :id="`${id}-label`" :for="field.kind === 'single' || field.kind === 'multiple' || field.kind === 'concernTypes' ? undefined : id">{{ field.label }} <span class="field-code">{{ field.id }}</span><span v-if="field.required" class="required-mark">필수</span></component>
       <textarea v-if="field.kind === 'text'" :id="id" :value="String(value ?? '')" :maxlength="field.maxLength" :disabled="disabled" :aria-invalid="!!error" :aria-describedby="error ? `${id}-error` : undefined" @input="emit('change', ($event.target as HTMLTextAreaElement).value)" />
-      <select v-else-if="field.kind === 'single'" :id="id" :value="value ?? ''" :disabled="disabled" :aria-invalid="!!error" :aria-describedby="error ? `${id}-error` : undefined" @change="emit('change', ($event.target as HTMLSelectElement).value)">
-        <option value="">선택하지 않음</option>
-        <option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option>
-      </select>
+      <UiSelect v-else-if="field.kind === 'single'" :id="id" :model-value="typeof value === 'string' ? value : ''" :options="singleOptions" :disabled="disabled" :invalid="!!error" :required="field.required" :labelled-by="`${id}-label`" :described-by="error ? `${id}-error` : undefined" @change="emit('change', $event)" />
       <input v-else-if="field.kind === 'integer'" :id="id" type="number" :min="field.min" :max="field.max" step="1" :value="value ?? ''" :disabled="disabled" :aria-invalid="!!error" :aria-describedby="error ? `${id}-error` : undefined" @input="changeNumber">
       <input v-else-if="field.kind === 'toggle'" :id="id" type="checkbox" :checked="value === true" :disabled="disabled" :aria-invalid="!!error" :aria-describedby="error ? `${id}-error` : undefined" @change="emit('change', ($event.target as HTMLInputElement).checked)">
       <div v-else :id="id" class="choice-grid" role="group" tabindex="-1" :aria-invalid="!!error" :aria-labelledby="`${id}-label`" :aria-describedby="error ? `${id}-error` : undefined">
@@ -43,5 +42,5 @@ function changeNumber(event: Event): void {
 
 <style scoped>
 .work-field { gap: 0.45rem; min-width: 0; }
-.work-field label { overflow-wrap: anywhere; }
+.work-field label, .work-field > span { overflow-wrap: anywhere; }
 </style>

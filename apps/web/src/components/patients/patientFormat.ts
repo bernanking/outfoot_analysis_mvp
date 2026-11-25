@@ -1,4 +1,4 @@
-import type { ConcernType, ConsultationStatus, FinalDecision, PatientDetail, PatientSex, PatientSummary } from "@outfoot/contracts";
+import type { ConcernType, ConsultationStatus, FinalDecision, PatientAddress, PatientDetail, PatientSex, PatientSummary } from "@outfoot/contracts";
 
 // 환자 화면(T05) 표시 형식. 성별 값·문구는 O03 확정 전 구현 제안입니다.
 
@@ -16,6 +16,13 @@ export function ageText(patient: Pick<PatientSummary, "birthYear" | "ageAtRegist
 export function phoneText(phone: PatientSummary["phone"] | PatientDetail["phone"]): string {
   if (phone.status === "AVAILABLE") return phone.masked;
   return phone.status === "NOT_PROVIDED" ? "전화번호 없음" : "전화번호 확인 불가";
+}
+
+const regionNames = new Intl.DisplayNames("ko", { type: "region" });
+export function addressText(address: PatientAddress): string {
+  const street = [address.addressLine1, address.addressLine2];
+  if (address.residence === "DOMESTIC") return [address.postalCode, ...street].filter(Boolean).join(" ");
+  return [...street, address.city, address.region, address.postalCode, regionNames.of(address.country)].filter(Boolean).join(", ");
 }
 
 const dateFormat = new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "Asia/Seoul" });

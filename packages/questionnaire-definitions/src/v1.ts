@@ -21,7 +21,7 @@ type Spec = {
 const specs: Spec[] = [
   // 공통 — 상담 내용
   { id: "C01", scope: "common", label: "상담받고 싶은 내용", required: true, kind: "concernTypes",
-    options: [{ value: "NAIL", label: "발톱" }, { value: "PAIN_INSOLE", label: "통증·인솔" }], staffNote: "환자 화면은 발톱·통증·인솔·둘 다 중 하나를 고르고, 저장은 유형 코드 배열입니다(BOTH 코드 없음)." },
+    options: [{ value: "NAIL", label: "발톱" }, { value: "PAIN_INSOLE", label: "통증·인솔" }], staffNote: "고객 화면은 발톱·통증·인솔·둘 다 중 하나를 고르고, 저장은 유형 코드 배열입니다(BOTH 코드 없음)." },
   { id: "C02", scope: "common", label: "가장 불편한 점", required: true, kind: "text", maxLength: 2000 },
   { id: "C03", scope: "common", label: "시작 시점", required: true, kind: "single", options: opts("1주 이내", "1개월 이내", "1~3개월", "3~12개월", "1년 이상", unknown) },
   { id: "C04", scope: "common", label: "현재 불편 정도", required: true, kind: "score", min: 0, max: 10,
@@ -79,7 +79,7 @@ const specs: Spec[] = [
     extra: [{ id: "P11_WEEKLY", label: "주당 횟수", kind: "integer", required: false, min: 0, max: 50, visibleWhen: { field: "P11", nonEmpty: true } }] },
   // P12는 값이 없는 묶음 문항이고 보조 칸 세 개로 답합니다(환자가 알고 있는 값, 실측 아님).
   { id: "P12", scope: "pain", label: "신발 사이즈·알고 있는 발길이", required: false, kind: "text",
-    help: "알고 있을 때만 적어 주세요. 실제 측정한 값으로 쓰지 않습니다.", staffNote: "mm 또는 모름. 환자가 알고 있는 값이며 실제 측정 결과가 아닙니다.",
+    help: "알고 있을 때만 적어 주세요. 실제 측정한 값으로 쓰지 않습니다.", staffNote: "mm 또는 모름. 고객이 알고 있는 값이며 실제 측정 결과가 아닙니다.",
     extra: [
       { id: "P12_SHOE", label: "신발 사이즈", kind: "text", required: false, maxLength: 20 },
       { id: "P12_LENGTH", label: "알고 있는 발길이 (mm)", kind: "integer", required: false, min: 1, max: 400, visibleWhen: { field: "P12_LENGTH_UNKNOWN", notTrue: true } },

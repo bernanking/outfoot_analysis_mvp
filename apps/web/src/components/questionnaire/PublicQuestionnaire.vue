@@ -8,6 +8,7 @@ import {
 } from "@outfoot/questionnaire-definitions";
 import UiChoiceGroup from "../ui/UiChoiceGroup.vue";
 import UiScoreSelect from "../ui/UiScoreSelect.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import UiToeSelect from "../ui/UiToeSelect.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import UiNotice from "../ui/UiNotice.vue";
@@ -20,7 +21,7 @@ import { openPublicQuestionnaire, submitPublicQuestionnaire } from "../../servic
 // - 질문 정의는 서버가 알려 준 버전의 공유 정의(@outfoot/questionnaire-definitions)로 그리고, 같은 정의로 숨은 답을 지운 뒤 제출합니다(서버도 다시 검증).
 // - 제출 키는 이 화면을 연 동안 하나입니다. 결과를 모르면(응답 유실·서버 오류) 답변을 고정하고 같은 키·같은 답으로 다시 확인해 한 번만 저장되게 합니다.
 // - 답변 원문은 이 화면 메모리에만 있고 저장소에 남기지 않습니다(새로 고치면 처음부터). 작성 중 창을 닫으면 브라우저가 확인합니다.
-// 동의 문구·개인정보·외부 AI 안내는 확정 전(O07)이라 표시하지 않고 시험 운영 안내만 둡니다. 문항 문구·선택지는 확인 전(O03)입니다.
+// 동의 문구·개인정보·외부 AI 안내는 확정 전(O07)이라 표시하지 않습니다. 문항 문구·선택지는 확인 전(O03)입니다.
 
 type Phase =
   | { kind: "invalid" } | { kind: "loading" } | { kind: "load-error"; message: string } | { kind: "not-found" }
@@ -75,6 +76,9 @@ const fieldsOf = (questionId: string) => (definition.value?.fields ?? []).filter
 const visible = (field: QuestionnaireField) => (definition.value ? isFieldVisible(definition.value, field, answerView.value) : false);
 const visibleQuestion = (questionId: string) => fieldsOf(questionId).some(visible);
 const options = (field: QuestionnaireField) => (definition.value ? [...effectiveOptions(definition.value, field, answerView.value)] : []);
+const noSourceOptions = (field: QuestionnaireField) => field.optionsFrom !== undefined && options(field).length === 0;
+const dropdownPrompt = (field: QuestionnaireField) => noSourceOptions(field) ? "먼저 위 질문에 답해 주세요" : "선택하세요";
+const dropdownOptions = (field: QuestionnaireField) => [{ value: "", label: dropdownPrompt(field) }, ...options(field)];
 // 선택지가 적은 단일 선택은 칩, 점수는 점수 버튼, 다른 답에서 정해지는 선택지(P02·대표 발톱)는 선택 상자로 둡니다.
 const asRadio = (field: QuestionnaireField) => field.kind === "single" && !field.optionsFrom && options(field).length <= 6;
 const stepQuestions = computed(() => (current.value?.questionIds ?? []).filter((id) => id !== "C01" && visibleQuestion(id)).map((id) => questionOf(id)!));
@@ -93,7 +97,7 @@ function setToggle(field: QuestionnaireField, checked: boolean): void {
   }
 }
 function numberValue(event: Event): number | undefined {
-  const raw = (event.target as HTMLInputElement | HTMLSelectElement).value.trim();
+  const raw = (event.target as HTMLInputElement).value.trim();
   if (raw === "") return undefined;
   const value = Number(raw);
   return Number.isFinite(value) ? value : undefined;
@@ -319,7 +323,6 @@ const closedText = {
         <h2>작성 안내</h2>
         <p>새로고침하면 처음부터 다시 작성해야 합니다.</p>
         <p>상담 유형에 따라 질문이 달라집니다. 방문하시면 담당자가 답변을 다시 확인합니다. 제출한 뒤에는 이 화면에서 고칠 수 없습니다.</p>
-        <UiNotice title="시험 운영 중 · 안내 문구 확정 전">개인정보 동의와 외부 AI 활용 안내는 확정 전이라 아직 표시하지 않습니다. 시험 운영 중에는 실제 개인정보 대신 안내받은 시험용 정보만 입력해 주세요.</UiNotice>
       </section>
 
       <section v-else-if="current.kind === 'photo'" class="surface-card form-stack">
@@ -361,13 +364,28 @@ const closedText = {
                 <input v-bind="inputAttrs(field)" type="checkbox" :checked="answers[field.id] === true" :disabled="locked" @change="setToggle(field, ($event.target as HTMLInputElement).checked)"> {{ field.label }}
                 <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
               </label>
+              <div v-else-if="field.kind === 'single'" class="stacked-label">
+                <UiSelect
+                  :id="`answer-${field.id}`"
+                  :data-field-id="field.id"
+                  :model-value="(answers[field.id] as string | undefined) ?? ''"
+                  :options="dropdownOptions(field)"
+                  :placeholder="dropdownPrompt(field)"
+                  :disabled="locked || noSourceOptions(field)"
+                  :required="field.required"
+                  :invalid="inputAttrs(field)['aria-invalid']"
+                  :described-by="inputAttrs(field)['aria-describedby']"
+                  @change="setValue(field.id, $event || undefined)"
+                >
+                  <template #label>
+                    <span class="label-row">{{ field.supplementary ? field.label : question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !field.required }">{{ field.required ? '필수' : '선택' }}</span></span>
+                  </template>
+                </UiSelect>
+                <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>
+              </div>
               <label v-else class="stacked-label" :data-field-id="field.id">
                 <span class="label-row">{{ field.supplementary ? field.label : question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !field.required }">{{ field.required ? '필수' : '선택' }}</span></span>
-                <select v-if="field.kind === 'single'" v-bind="inputAttrs(field)" :value="answers[field.id] ?? ''" :disabled="locked || (field.optionsFrom !== undefined && options(field).length === 0)" @change="setValue(field.id, ($event.target as HTMLSelectElement).value || undefined)">
-                  <option value="">{{ field.optionsFrom && options(field).length === 0 ? '먼저 위 질문에 답해 주세요' : '선택하세요' }}</option>
-                  <option v-for="option in options(field)" :key="option.value" :value="option.value">{{ option.label }}</option>
-                </select>
-                <input v-else-if="field.kind === 'integer'" v-bind="inputAttrs(field)" type="number" inputmode="numeric" :min="field.min" :max="field.max" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, numberValue($event))">
+                <input v-if="field.kind === 'integer'" v-bind="inputAttrs(field)" type="number" inputmode="numeric" :min="field.min" :max="field.max" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, numberValue($event))">
                 <input v-else-if="field.maxLength !== undefined && field.maxLength <= 40" v-bind="inputAttrs(field)" type="text" :maxlength="field.maxLength" :value="answers[field.id] ?? ''" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLInputElement).value)">
                 <textarea v-else v-bind="inputAttrs(field)" :maxlength="field.maxLength" :value="(answers[field.id] as string | undefined) ?? ''" :required="field.required" :disabled="locked" @input="setValue(field.id, ($event.target as HTMLTextAreaElement).value)" />
                 <span v-if="fieldErrors[field.id]" :id="`answer-${field.id}-error`" class="field-error">{{ fieldErrors[field.id] }}</span>

@@ -1,0 +1,35 @@
+/* Spectrum 2 기반 OUTFOOT 공통 팔레트입니다. */
+:root {
+  --color-ink: #17212e;
+  --color-ink-soft: #49647d;
+  --color-muted: var(--color-ink-soft);
+  --color-brand: #2563d6;
+  --color-brand-hover: #1d4fb5;
+  --color-brand-active: #163f93;
+  --color-focus: var(--color-brand);
+  --color-bg: #f6faff;
+  --color-surface: #fff;
+  --color-surface-subtle: #edf6ff;
+  --color-selected: #dceeff;
+  --color-selected-hover: #cee5fc;
+  --color-border: #d9e8f7;
+  --color-border-strong: #c6d9ed;
+  --color-control-border: #6484a4;
+  --color-control-hover: var(--color-ink-soft);
+  --color-disabled-bg: #eff5fc;
+  --color-disabled-border: var(--color-border-strong);
+  --color-disabled-text: var(--color-ink-soft);
+  --color-neutral: #41607f;
+  --color-neutral-bg: #eff5fc;
+  --color-info: #17625c;
+  --color-info-bg: #e0f7ef;
+  --color-warning: #85521a;
+  --color-warning-bg: #fff1dc;
+  --color-danger: #a3313c;
+  --color-danger-bg: #fdebec;
+  --color-success: #216344;
+  --color-success-bg: #e8f5ec;
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
+}

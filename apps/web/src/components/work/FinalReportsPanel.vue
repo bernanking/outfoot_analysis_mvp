@@ -15,6 +15,7 @@ import UiNotice from "../ui/UiNotice.vue";
 import UiConfirmDialog from "../ui/UiConfirmDialog.vue";
 import UiChoiceGroup from "../ui/UiChoiceGroup.vue";
 import UiField from "../ui/UiField.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import WorkActionBar from "../workspace/WorkActionBar.vue";
 import { workspaceKey } from "../workspace/context";
 import { blockerTarget, decisionLabels as labels, fieldsFor, finalPanelMode, isSpecialClosure } from "./finalReportForm";
@@ -34,6 +35,25 @@ const pending=computed(()=>requests.pending[props.consultationId]),dirty=compute
 const writable=computed(()=>fresh.value&&data.value?.canEdit&&!busy.value&&!pending.value);
 const selected=computed(()=>data.value?.revisions.find(r=>r.id===selectedId.value));
 const source=computed(()=>jobs.value.find(j=>j.id===edit.value?.sourceRunId));
+const sourceOptions = computed(() => {
+ const options: Array<{ value: string | null; label: string }> = [{ value: null, label: "참조 없음" }];
+ if (edit.value?.sourceRunId && !source.value) {
+  options.push({ value: edit.value.sourceRunId, label: "기존 참조 · 현재 조회에서 확인 불가" });
+ }
+ for (const job of jobs.value) {
+  const state = jobStateLabel(job.status, job.currentness, fresh.value).label;
+  const origin = job.provenance.kind === "MOCK" ? " · 합성 mock" : "";
+  options.push({ value: job.id, label: `${formatDateTime(job.createdAt)} · ${state}${origin}` });
+ }
+ return options;
+});
+const revisionOptions = computed(() => {
+ const report = data.value;
+ return report?.revisions.map(revision => ({
+  value: revision.id,
+  label: `개정 ${revision.revision} · ${revision.id === report.currentRevisionId ? "현재 확정본" : "이전 개정"} · ${formatDateTime(revision.finalizedAt)}`,
+ })) ?? [];
+});
 const sourceResultValid=computed(()=>!source.value?.result||aiAnalysisResultSchema.safeParse(source.value.result).success);
 const sourceError=computed(()=>source.value?.result?.error?.code??source.value?.errorCode);
 const workspace=inject(workspaceKey,null),root=ref<HTMLElement|null>(null),startingRevision=ref(false);
@@ -49,7 +69,7 @@ const decisionOptions=Object.entries(labels).map(([value,label])=>({value,label}
 const confirmationTarget=computed(()=>{
  const consultation=workspace?.work.value?.consultation;
  const own=consultation?.id===props.consultationId?consultation:null;
- return [{label:"환자",value:own?.patient.name??"공통 정보 확인 불가"},{label:"회차",value:own?`${own.sequence}회`:"확인 불가"},{label:"상담일",value:own?formatDateTime(own.createdAt):"확인 불가"},{label:"결론",value:data.value?.draft?labels[data.value.draft.content.decision]:"미선택"}];
+ return [{label:"고객",value:own?.patient.name??"공통 정보 확인 불가"},{label:"회차",value:own?`${own.sequence}회`:"확인 불가"},{label:"상담일",value:own?formatDateTime(own.createdAt):"확인 불가"},{label:"결론",value:data.value?.draft?labels[data.value.draft.content.decision]:"미선택"}];
 });
 // 편집 중 조회에서 보존한 CAS와 현재 저장 초안이 다르면, 서로 다른 대상을 검토/확정하지 않습니다.
 function draftMatchesCas(){return !!data.value?.draft&&editCas.version===data.value.version&&editCas.draftVersion===data.value.draft.version&&editCas.baseRevisionId===data.value.draft.baseRevisionId;}
@@ -128,7 +148,7 @@ onUnmounted(()=>{disposed=true;generation++;window.removeEventListener("beforeun
     <UiNotice v-if="error" tone="warning" title="최신 상태 확인 실패">{{ error }} 마지막 조회 기록의 최신 여부를 확인해야 합니다.</UiNotice>
     <UiNotice v-if="pending" tone="warning" title="저장 결과 확인 필요">같은 요청으로 결과를 확인해 주세요. 새 요청 키로 중복 확정하지 않습니다. 조회 권한이나 화면 상태가 바뀌어도 이전 요청의 미접수를 뜻하지 않습니다.</UiNotice>
     <UiNotice v-if="data?.mockEligible" tone="warning" title="합성 검증 상담">mock 기반 업무 흐름 검증이며 실제 분석·임상 승인·운영 케어 확정이 아닙니다.</UiNotice>
-    <p v-if="data&&!data.canEdit">조회 전용 · 담당 시술자가 작성·확정합니다. 관리자 확정 권한은 미정입니다.</p>
+    <p v-if="data&&!data.canEdit">조회 전용 · 담당 시술자가 작성·확정합니다.</p>
     <div class="action-row"><button data-test="refresh" class="secondary-button" :disabled="busy" @click="load()">최신 상태 다시 조회</button><button v-if="pending&&!showForm" data-test="recover" class="primary-button" :disabled="busy" @click="send(true)">같은 요청으로 결과 확인</button></div>
     <template v-if="data&&edit">
       <template v-if="mode==='LOCKED'">
@@ -156,10 +176,7 @@ onUnmounted(()=>{disposed=true;generation++;window.removeEventListener("beforeun
             <details v-if="sourceVisible" :open="!special" data-test="source-fields">
               <summary>{{ special?'기존 참조 AI 확인 · 별도 종결에서는 선택 사항':'참조 AI 검토 초안' }}</summary>
               <UiField id="final-sourceRunId" label="참조 AI 작업" :required="!special">
-                <select id="final-sourceRunId" v-model="edit.sourceRunId" :aria-required="!special">
-                  <option :value="null">참조 없음</option><option v-if="edit.sourceRunId&&!source" :value="edit.sourceRunId">기존 참조 · 현재 조회에서 확인 불가</option>
-                  <option v-for="j in jobs" :key="j.id" :value="j.id">{{ formatDateTime(j.createdAt) }} · {{ jobStateLabel(j.status,j.currentness,fresh).label }}{{ j.provenance.kind==='MOCK'?' · 합성 mock':'' }}</option>
-                </select>
+                <UiSelect id="final-sourceRunId" v-model="edit.sourceRunId" labelled-by="final-sourceRunId-label" :options="sourceOptions" :disabled="!writable" :required="!special" />
               </UiField>
               <p class="field-help">최신 AI 요약 결과도 임상 승인이나 케어 권고가 아닙니다. 의료기관 우선·보류는 AI 없이 사유와 안내를 기록할 수 있습니다.</p>
             </details>
@@ -226,11 +243,11 @@ onUnmounted(()=>{disposed=true;generation++;window.removeEventListener("beforeun
           <p v-if="data.draft.basis.ai">프롬프트 {{ data.draft.basis.ai.configuration.promptVersion }} · 지식 {{ data.draft.basis.ai.configuration.knowledgeVersion }}</p>
           <p v-if="data.draft.basis.footprint">발도장 작업 {{ data.draft.basis.footprint.jobId }} · {{ data.draft.basis.footprint.status }} · {{ data.draft.basis.footprint.currentness }}</p>
         </details>
-        <label><input v-model="reviewed" type="checkbox" :disabled="busy"> 고객 안내와 근거를 직접 검토했습니다. 합성 검증은 임상 승인이 아닙니다.</label>
+        <label><input v-model="reviewed" type="checkbox" :disabled="busy"> 고객 안내와 근거를 직접 검토했습니다.</label>
       </UiConfirmDialog>
       <section class="form-stack" data-test="revision-history">
         <h3>확정본 이력</h3><p v-if="!data.revisions.length">확정본 없음 · 작성 중 초안은 인쇄하지 않습니다.</p>
-        <select v-if="data.revisions.length" v-model="selectedId" aria-label="확정 개정 선택"><option v-for="r in data.revisions" :key="r.id" :value="r.id">개정 {{ r.revision }} · {{ r.id===data.currentRevisionId?'현재 확정본':'이전 개정' }} · {{ formatDateTime(r.finalizedAt) }}</option></select>
+        <UiSelect v-if="revisionOptions.length" v-model="selectedId" aria-label="확정 개정 선택" :options="revisionOptions" />
         <template v-if="selected">
           <h4>개정 {{ selected.revision }} · {{ labels[selected.content.decision] }}</h4>
           <p>{{ selected.identity.patientName }} · {{ selected.identity.sequence }}회 · {{ formatDateTime(selected.identity.consultationAt) }} · {{ selected.identity.finalizerName }} · {{ formatDateTime(selected.finalizedAt) }}</p>

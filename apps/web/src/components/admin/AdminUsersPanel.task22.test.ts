@@ -1,3 +1,4 @@
+import PrimeVue from "primevue/config";
 import { createPinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,7 +8,7 @@ import AdminUsersPanel from "./AdminUsersPanel.vue";
 import { createAppRouter } from "../../router";
 import { installFakeAdminApi, seedAdminUsers } from "../../test/adminApi";
 import { signInForTest } from "../../test/session";
-import { appRoot, bodyButton, bodyFind, bodyGet } from "../../test/dom";
+import { appRoot, bodyButton, bodyFind, bodyGet, chooseOption } from "../../test/dom";
 import { useSessionStore } from "../../stores/session";
 import { searchConsultations } from "../../services/consultations";
 
@@ -28,7 +29,7 @@ async function open(path = "/admin/users", pending = false) {
   const pinia = createPinia(); await signInForTest(pinia, "ADMIN");
   installFakeAdminApi({ users: users.map(u => u.status === "INACTIVE" ? { ...u, role: "ADMIN", ...(pending ? { status: "PENDING", authSyncRequired: false } : {}) } : u) });
   const router = createAppRouter(createMemoryHistory()); await router.push(path); await router.isReady();
-  const wrapper = mount(AdminUsersPanel, { attachTo: appRoot(), global: { plugins: [pinia, router] } }); mounted.push(wrapper); await flushPromises();
+  const wrapper = mount(AdminUsersPanel, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } }); mounted.push(wrapper); await flushPromises();
   return { wrapper, router, session: useSessionStore(pinia) };
 }
 async function account(wrapper: ReturnType<typeof mount>, index = 3) { await wrapper.get(`button[aria-label="${users[index].displayName} 계정 관리"]`).trigger("click"); await flushPromises(); return bodyGet(".side-panel"); }
@@ -100,7 +101,7 @@ it('P3-2: filter URL coexists with account targets and route changes update the 
 
 it.each([["계정 다시 사용", 3, false], ["비밀번호 초기화", 3, false], ["역할 변경", 3, false], ["계정 사용 중지", 1, false], ["생성 취소", 3, true]] as const)("keeps keyboard focus inside the account panel while opening and cancelling %s", async (label, index, pending) => {
   const { wrapper } = await open("/admin/users", pending); const panel = await account(wrapper, index);
-  if (label === "역할 변경") await panel.get('select').setValue("PRACTITIONER");
+  if (label === "역할 변경") await chooseOption(panel.get('[role="combobox"]'), "시술자");
   const trigger = bodyButton(label); (trigger.element as HTMLElement).focus(); await trigger.trigger("click"); await flushPromises();
   expect(document.activeElement).toBe(bodyButton("돌아가기").element);
   await bodyButton("돌아가기").trigger("click"); await flushPromises();

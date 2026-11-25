@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
+import PrimeVue from "primevue/config";
 import ConsultationWorkPage from "./ConsultationWorkPage.vue";
 import { createAppRouter } from "../router";
 import { signInForTest } from "../test/session";
@@ -17,7 +18,7 @@ async function open(path: string, role: "PRACTITIONER" | "ADMIN" = "PRACTITIONER
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount(ConsultationWorkPage, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
+  const wrapper = mount(ConsultationWorkPage, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } });
   mounted.push(wrapper);
   return { wrapper, router };
 }

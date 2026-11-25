@@ -31,5 +31,5 @@ defineEmits<{ select: [id: string] }>();
 <style scoped>
 .job-history, .older-job-history { display: grid; gap: .5rem; padding-inline-start: 1.5rem; margin: 0; }
 button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
-button[aria-current="true"] { border-color: var(--color-teal); background: var(--color-selected); }
+button[aria-current="true"] { border-color: var(--color-focus); background: var(--color-selected); }
 </style>

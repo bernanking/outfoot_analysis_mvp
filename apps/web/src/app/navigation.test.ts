@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory, RouterView, type RouteLocationNormalized } from "vue-router";
+import PrimeVue from "primevue/config";
 
 import { createAppRouter } from "../router";
 import { signInForTest } from "../test/session";
@@ -74,11 +75,11 @@ describe("navigation scroll and focus", () => {
     const router = createAppRouter(createMemoryHistory());
     await router.push("/consultations/c-101/questionnaire");
     await router.isReady();
-    const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: document.body, global: { plugins: [pinia, router] } });
+    const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: document.body, global: { plugins: [pinia, router, PrimeVue] } });
     await router.push("/consultations/c-101/visit");
     await flushPromises();
     expect(document.activeElement?.tagName).toBe("H1");
-    expect(document.activeElement?.textContent).toContain("합성 환자 가");
+    expect(document.activeElement?.textContent).toContain("합성 고객 가");
     wrapper.unmount();
   });
 });

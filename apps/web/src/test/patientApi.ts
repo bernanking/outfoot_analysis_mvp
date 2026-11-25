@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import {
-  consultationCreateRequestSchema, consultationUpdateRequestSchema, consultationWorkResponseSchema, formatPatientPhone, looksLikePhone, maskPatientPhone, normalizePatientPhone,
+  consultationCreateRequestSchema, consultationUpdateRequestSchema, consultationWorkResponseSchema, formatPatientPhone, looksLikePhone, maskPatientPhone, normalizePatientPhone, normalizePatientPhoneTail,
   patientCreateRequestSchema, patientUpdateRequestSchema, questionnaireLinkIssueRequestSchema,
   type AccountStatus, type ApiErrorCode, type ConsultationDetail, type ConsultationListItem, type MeResponse, type PatientConsultation, type PatientDetail,
   type PatientSummary, type QuestionnaireLinkSummary, type StaffRole,
@@ -322,9 +322,13 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       const query = String(body?.query ?? "").trim();
       let mode: "ALL" | "NAME" | "PHONE" = "ALL";
       let list = [...state.patients].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      if (query !== "" && looksLikePhone(query)) {
+      const tail = normalizePatientPhoneTail(query);
+      if (tail !== null) {
+        mode = "PHONE";
+        list = list.filter((item) => item.phone?.endsWith(tail));
+      } else if (query !== "" && looksLikePhone(query)) {
         const phone = normalizePatientPhone(query);
-        if (phone === null) return errorResponse(400, "VALIDATION_ERROR", { fieldErrors: { query: "전화번호는 전체 번호로 검색해 주세요(합성 안내)." } });
+        if (phone === null) return errorResponse(400, "VALIDATION_ERROR", { fieldErrors: { query: "전화번호 전체 또는 뒤 네 자리를 입력해 주세요." } });
         mode = "PHONE";
         list = list.filter((item) => item.phone === phone);
       } else if (query !== "") {

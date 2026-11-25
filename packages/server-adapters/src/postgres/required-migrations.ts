@@ -59,6 +59,10 @@ export const requiredMigrations:readonly {name:string;sha256:string}[]=[
  {
   "name": "0015_staff_temporary_password_change.sql",
   "sha256": "611b9ec6cf682349004a893c0c653535b859b2084b717c69460debca19046e99"
+ },
+ {
+  "name": "0016_patient_address.sql",
+  "sha256": "5068f70b1fde4be7c62da527b7e54d6fb4c6a7029f9db224108c1d1b9d0ebf7b"
  }
 ];
 export function requiredMigrationsMatch(value:readonly {name:string;sha256:string}[]):boolean{

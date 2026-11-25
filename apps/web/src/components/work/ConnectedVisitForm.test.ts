@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import PrimeVue from "primevue/config";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ConsultationSubmission, VisitPayload } from "@outfoot/contracts";
 import { validateVisitPayload, visitFields, visitFieldVisible, type QuestionnaireAnswers } from "@outfoot/questionnaire-definitions";
 import ConnectedVisitForm from "./ConnectedVisitForm.vue";
 import { workFixture, workId } from "../../test/workFixtures";
-import { appRoot, bodyButton, bodyGet } from "../../test/dom";
+import { appRoot, bodyButton, bodyGet, chooseOption, openOptions } from "../../test/dom";
 import { stubMatchMedia } from "../../test/media";
 vi.mock("qrcode", () => ({ default: { toDataURL: vi.fn(async () => "data:image/png;base64,c3ludGhldGlj") } }));
 const mounted: VueWrapper[] = [];
@@ -24,7 +25,7 @@ async function mountVisitForm(options: Options = {}) {
   const submission = visitSubmissionWith({ ...options.answers, ...(options.patientTypes ? { C01: options.patientTypes } : {}) });
   const initial = draftWith(Object.fromEntries(Object.entries(options).filter(([key]) => ["completionState", "confirmedTypes", "fields", "additionalAnswers", "confirmations"].includes(key))));
   const wrapper = mount(ConnectedVisitForm, { props: { draft: initial, submission, disabled: options.disabled ?? false, errors: options.errors ?? {}, cautionIds: [], resetKey: 0, mediaPath: `/consultations/${workId}/media`,
-    "onUpdate:draft": (value: VisitPayload) => { void wrapper.setProps({ draft: value }); } }, attachTo: appRoot(), global: { plugins: [router] } });
+    "onUpdate:draft": (value: VisitPayload) => { void wrapper.setProps({ draft: value }); } }, attachTo: appRoot(), global: { plugins: [router, PrimeVue] } });
   mounted.push(wrapper); return wrapper;
 }
 function lastDraft(wrapper: Awaited<ReturnType<typeof mountVisitForm>>): VisitPayload { return wrapper.props("draft"); }
@@ -39,9 +40,13 @@ it("방문 입력이 잠겨도 촬영 QR은 열 수 있고 방문 값은 바꾸�
   (qr.element as HTMLButtonElement).click(); await flushPromises();
   expect(bodyGet('[role="dialog"]').text()).toContain(`/capture/${workId}`);
   await bodyButton("닫기").trigger("click"); await flushPromises();
-  const fields = wrapper.findAll(".visit-form input, .visit-form textarea, .visit-form select");
+  const fields = wrapper.findAll(".visit-form input, .visit-form textarea");
   expect(fields.length).toBeGreaterThan(0);
   expect(fields.every(field => field.element.matches(":disabled"))).toBe(true);
+  const representative = wrapper.get('#visit-NV01_REP[role="combobox"]');
+  expect(representative.attributes("aria-disabled")).toBe("true");
+  await representative.trigger("click");
+  expect(representative.attributes("aria-expanded")).toBe("false");
   await wrapper.get("#visit-V02").setValue("잠금 중 변경 시도");
   expect(lastDraft(wrapper)).toEqual(before);
 });
@@ -216,14 +221,17 @@ it("접힌 나머지 필드는 값을 유지하고 조건부 실측만 기존 �
   expect(lastDraft(wrapper).fields).not.toHaveProperty("PV07_LEFT_LENGTH");
   expect(wrapper.find("#visit-PV07_LEFT_LENGTH").exists()).toBe(false);
 });
-it("짧은 단일은 선택 해제를 지원하고 optionsFrom 대표 선택은 select로 유지한다", async () => {
+it("짧은 단일은 선택 해제를 지원하고 대표 드롭다운은 고른 대상만 제공한다", async () => {
   const wrapper = await mountVisitForm({ fields: { NV01: ["L1"], NV01_REP: "L1", V03: "동일" } });
-  expect(wrapper.find("select#visit-NV01_REP").exists()).toBe(true);
-  expect(wrapper.get("select#visit-NV01_REP").findAll("option").map(option => option.attributes("value"))).toEqual(["", "L1"]);
+  const representative = wrapper.get('#visit-NV01_REP[role="combobox"]');
+  const options = await openOptions(representative);
+  expect(options.findAll('[role="option"]').map(option => option.text())).toEqual(["선택하지 않음", "L1"]);
   expect(wrapper.find('#visit-V03 input[value="동일"]').exists()).toBe(true);
   await wrapper.get('#visit-V03 [data-test="clear-choice"]').trigger("click");
   expect(lastDraft(wrapper).fields).not.toHaveProperty("V03");
   expect(lastDraft(wrapper).fields.NV01_REP).toBe("L1");
+  await chooseOption(representative, "선택하지 않음");
+  expect(lastDraft(wrapper).fields).not.toHaveProperty("NV01_REP");
 });
 it("누락 원답은 원답대로 확인할 수 없으며 disabled일 때 초안 변경을 내보내지 않는다", async () => {
   const wrapper = await mountVisitForm({ patientTypes: ["NAIL"], confirmedTypes: ["NAIL", "PAIN_INSOLE"], answers: { C09: [] } });
@@ -380,7 +388,7 @@ it("편집 잠금 중에도 주제는 펼칠 수 있지만 어떤 입력값도 �
   const item = wrapper.get('[data-confirmation="C02"]');
   const button = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
   expect(button.element.matches(':disabled')).toBe(false); await button.trigger('click'); expect(item.isVisible()).toBe(true);
-  expect(wrapper.findAll('.visit-form input, .visit-form textarea, .visit-form select').every(e => e.element.matches(':disabled'))).toBe(true);
+  expect(wrapper.findAll('.visit-form input, .visit-form textarea').every(e => e.element.matches(':disabled'))).toBe(true);
   expect(lastDraft(wrapper)).toEqual(before); expect(wrapper.emitted('update:draft')).toBeUndefined();
 });
 
@@ -473,7 +481,11 @@ it.each(["V02", "NV01_REP", "PV01"])("일반 라벨 %s의 코드·필수·입력
   expect(control.attributes('aria-invalid')).toBe('true'); expect(control.attributes('aria-describedby')).toBe(`visit-${id}-error`);
   expect(wrapper.get(`#visit-${id}-error`).text()).toBe('합성 필수 오류');
   if (id === 'PV01') { expect(label.attributes('for')).toBeUndefined(); expect(control.attributes('aria-labelledby')).toBe(`visit-${id}-label`); }
-  else expect(label.element.control).toBe(control.element);
+  else if (id === 'NV01_REP') {
+    expect(control.attributes('role')).toBe('combobox');
+    expect(control.attributes('aria-labelledby')).toBe('visit-NV01_REP-label');
+    expect(control.attributes('aria-required')).toBe('true');
+  } else expect(label.element.control).toBe(control.element);
   const before = JSON.parse(JSON.stringify(lastDraft(wrapper))) as VisitPayload;
   await wrapper.get(`.work-error-summary a[href="#visit-${id}"]`).trigger('click'); await flushPromises();
   expect(document.activeElement).toBe(control.element); expect(lastDraft(wrapper)).toEqual(before);
@@ -485,8 +497,8 @@ it("첫 화면 압축 배치에서도 유형·환자 원답·점수·입력 순�
   const wrapper = await mountVisitForm({ answers: { C02: original, C04: 0 } });
   const types = wrapper.get(".visit-types");
   expect(types.get(".visit-types-heading h2").text()).toBe("상담 유형 확인");
-  expect(types.get(".visit-types-heading p").text()).toContain("환자 원선택:");
-  expect(types.get(".field-help").text()).toContain("환자 선택은 해제할 수 없습니다");
+  expect(types.get(".visit-types-heading p").text()).toContain("고객 원선택:");
+  expect(types.get(".field-help").text()).toContain("고객 선택은 해제할 수 없습니다");
   expect(types.findAll('input[type="checkbox"]').every(input => input.element.matches(":disabled"))).toBe(true);
   const source = wrapper.get(".visit-source-context");
   expect(source.get(".readonly-answer").element.textContent).toContain(original);

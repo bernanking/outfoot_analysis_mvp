@@ -1,4 +1,4 @@
-import { normalizePatientPhone } from "@outfoot/contracts";
+import { normalizePatientPhone, patientAddressSchema } from "@outfoot/contracts";
 import type { PatientPhoneProtector } from "../../ports.ts";
 
 // 환자 전화번호 보호(T05, 구현 제안 P31). 웹 표준 WebCrypto만 써서 Deno(Edge Functions)·Node 양쪽에서 같은 코드가 돕니다.
@@ -36,6 +36,7 @@ export function parsePhoneKey(raw: string | undefined): Uint8Array | null {
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((value, index) => value === b[index]);
 const aad = (organizationId: string, patientId: string) => encoder.encode(`outfoot/patient-phone/v1/${organizationId}/${patientId}`);
+const addressAad = (organizationId: string, patientId: string) => encoder.encode(`outfoot/patient-address/v1/${organizationId}/${patientId}`);
 const toHex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, "0")).join("");
 
 export function createWebCryptoPhoneProtector(keys: { encryptionKey: Uint8Array; lookupKey: Uint8Array }): PatientPhoneProtector {
@@ -45,30 +46,48 @@ export function createWebCryptoPhoneProtector(keys: { encryptionKey: Uint8Array;
   const encryptionKey = crypto.subtle.importKey("raw", keys.encryptionKey.slice(), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
   const lookupKey = crypto.subtle.importKey("raw", keys.lookupKey.slice(), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 
+  async function seal(value: string, additionalData: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+    const iv = crypto.getRandomValues(new Uint8Array(ivLength));
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await encryptionKey, encoder.encode(value)));
+    const out = new Uint8Array(1 + ivLength + sealed.length);
+    out[0] = phoneCipherFormatVersion;
+    out.set(iv, 1);
+    out.set(sealed, 1 + ivLength);
+    return out;
+  }
+
+  async function open(encrypted: Uint8Array, additionalData: Uint8Array<ArrayBuffer>): Promise<string> {
+    if (encrypted.length < 1 + ivLength + 16 || encrypted[0] !== phoneCipherFormatVersion) throw new Error("INVALID_CIPHER_FORMAT");
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: encrypted.slice(1, 1 + ivLength), additionalData }, await encryptionKey, encrypted.slice(1 + ivLength),
+    );
+    return decoder.decode(plain);
+  }
+
   return {
     async encrypt({ organizationId, patientId, phone }) {
       if (normalizePatientPhone(phone) !== phone) throw new Error("정규화한 전화번호만 암호화합니다.");
-      const iv = crypto.getRandomValues(new Uint8Array(ivLength));
-      const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad(organizationId, patientId) }, await encryptionKey, encoder.encode(phone)));
-      const out = new Uint8Array(1 + ivLength + sealed.length);
-      out[0] = phoneCipherFormatVersion;
-      out.set(iv, 1);
-      out.set(sealed, 1 + ivLength);
-      return out;
+      return seal(phone, aad(organizationId, patientId));
     },
     async decrypt({ organizationId, patientId, encrypted }) {
-      if (encrypted.length < 1 + ivLength + 16 || encrypted[0] !== phoneCipherFormatVersion) throw new PatientPhoneUnreadable();
-      let phone: string;
       try {
-        const plain = await crypto.subtle.decrypt(
-          { name: "AES-GCM", iv: encrypted.slice(1, 1 + ivLength), additionalData: aad(organizationId, patientId) }, await encryptionKey, encrypted.slice(1 + ivLength),
-        );
-        phone = decoder.decode(plain);
+        const phone = await open(encrypted, aad(organizationId, patientId));
+        if (normalizePatientPhone(phone) !== phone) throw new PatientPhoneUnreadable();
+        return phone;
       } catch {
         throw new PatientPhoneUnreadable();
       }
-      if (normalizePatientPhone(phone) !== phone) throw new PatientPhoneUnreadable();
-      return phone;
+    },
+    async encryptAddress({ organizationId, patientId, address }) {
+      return seal(JSON.stringify(address), addressAad(organizationId, patientId));
+    },
+    async decryptAddress({ organizationId, patientId, encrypted }) {
+      try {
+        const value = await open(encrypted, addressAad(organizationId, patientId));
+        return patientAddressSchema.parse(JSON.parse(value));
+      } catch {
+        throw new Error("PATIENT_ADDRESS_UNREADABLE");
+      }
     },
     async lookupHash({ organizationId, phone }) {
       if (normalizePatientPhone(phone) !== phone) throw new Error("정규화한 전화번호만 조회 해시를 만듭니다.");

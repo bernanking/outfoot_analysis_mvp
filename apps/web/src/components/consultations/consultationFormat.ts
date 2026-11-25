@@ -21,7 +21,7 @@ export const revokeReasonLabel = { REISSUED: "재발급으로 폐기", REVOKED_B
 
 /** 상담 유형: 환자 선택(질문지 제출 전이면 환자 미선택)과 시술자 확인을 나눠 보여 줍니다. */
 export function consultationTypeText(item: Pick<ConsultationListItem, "concernTypes">): string {
-  const selected = concernText(item.concernTypes.patientSelected) || "환자 미선택";
+  const selected = concernText(item.concernTypes.patientSelected) || "고객 미선택";
   const confirmed = concernText(item.concernTypes.practitionerConfirmed);
   return confirmed ? `${selected} · 시술자 확인 ${confirmed}` : selected;
 }

@@ -8,7 +8,7 @@ import type { PatientService } from "./patients.ts";
 // 역할 변경(관리자 → 시술자) 직후에도 같은 접근 토큰으로 계속 쓸 수 있습니다(AT-24, JWT 클레임이 아니라 DB 현재 값으로 판단).
 
 function patients(services: RouteServices): PatientService {
-  if (!services.patients) throw new RouteError(500, "CONFIG_INVALID", { detail: "환자 설정 없음" });
+  if (!services.patients) throw new RouteError(500, "CONFIG_INVALID", { detail: "고객 설정 없음" });
   return services.patients;
 }
 

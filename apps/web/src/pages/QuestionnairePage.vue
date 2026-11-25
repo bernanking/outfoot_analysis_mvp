@@ -3,8 +3,10 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import PublicQuestionnaire from "../components/questionnaire/PublicQuestionnaire.vue";
 import { questionnaireV1 } from "@outfoot/questionnaire-definitions";
+import UiBrandLogo from "../components/ui/UiBrandLogo.vue";
 import UiChoiceGroup from "../components/ui/UiChoiceGroup.vue";
 import UiScoreSelect from "../components/ui/UiScoreSelect.vue";
+import UiSelect from "../components/ui/UiSelect.vue";
 import UiToeSelect from "../components/ui/UiToeSelect.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import UiNotice from "../components/ui/UiNotice.vue";
@@ -52,6 +54,9 @@ function choices(id: string, options?: string[]): string[] {
   if (id === "P02") return multiAnswers.P01 || [];
   return options || [];
 }
+const dropdownDisabled = (question: PreviewQuestion) => question.id === "P02" && !choices(question.id, question.options).length;
+const dropdownPrompt = (question: PreviewQuestion) => dropdownDisabled(question) ? "먼저 불편 부위를 선택하세요" : "선택하세요";
+const dropdownOptions = (values: string[], prompt = "선택하세요") => [{ value: "", label: prompt }, ...values.map(label => ({ value: label, label }))];
 const typeOptions = [
   { value: "NAIL", label: "발톱", description: "발톱 질문 3단계 + 사진(선택)" },
   { value: "PAIN_INSOLE", label: "통증·인솔", description: "통증·인솔 질문 3단계" },
@@ -150,7 +155,10 @@ const closedStates: Record<string, { title: string; action: string; body: string
 
 <template>
   <main class="questionnaire-page">
-    <header class="questionnaire-header"><div class="brand"><span class="brand-mark" aria-hidden="true">O</span>OUTFOOT</div><span class="preview-pill">{{ previewOnly ? '환자 질문지 시안 · 합성 데이터' : '환자 사전질문지' }}</span></header>
+    <header class="questionnaire-header">
+      <div class="brand"><UiBrandLogo /></div>
+      <span class="preview-pill">{{ previewOnly ? '고객 질문지 시안 · 합성 데이터' : '고객 사전질문지' }}</span>
+    </header>
     <!-- 같은 탭에서 다른 링크(#토큰만 다름)를 열면 브라우저가 페이지를 다시 불러오지 않으므로, 토큰이 바뀌면 화면을 새로 만듭니다(이전 링크의 상태·답 초기화). -->
     <PublicQuestionnaire v-if="realLink" :key="route.hash" />
     <div v-else class="questionnaire-body">
@@ -210,9 +218,32 @@ const closedStates: Record<string, { title: string; action: string; body: string
             <UiToeSelect v-else-if="question.id === 'N01'" id="answer-N01" data-field-id="N01" :model-value="selectedToes" :legend="question.label" :required="question.required" show-optional :help="patientHelp[question.id]" @update:model-value="setToes" />
             <UiChoiceGroup v-else-if="question.multiple || asRadio(question)" :id="`answer-${question.id}`" :data-field-id="question.id" :model-value="answerOf(question)" :options="choiceOptions(question)" :multiple="question.multiple" :legend="question.label" :required="question.required" show-optional :help="patientHelp[question.id]" @update:model-value="setChoice(question, $event)" />
             <fieldset v-else-if="question.id === 'P12'" class="choice-fieldset"><legend>{{ question.label }} <span class="required-mark required-mark--optional">선택</span></legend><p class="muted">{{ patientHelp.P12 }}</p><div class="field-grid"><label>신발 사이즈<input id="answer-P12_SHOE" v-model="singleAnswers.P12_SHOE" inputmode="numeric" placeholder="예: 250"></label><label>알고 있는 발길이 (mm)<input id="answer-P12_LENGTH" v-model="singleAnswers.P12_LENGTH" type="number" min="0" :disabled="unknownLength" placeholder="mm"></label></div><label class="checkbox-row"><input id="answer-P12_LENGTH_UNKNOWN" v-model="unknownLength" type="checkbox" @change="singleAnswers.P12_LENGTH = ''"> 발길이 모름</label></fieldset>
-            <label v-else class="stacked-label"><span class="label-row">{{ question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !question.required }">{{ question.required ? '필수' : '선택' }}</span></span><select v-if="question.id === 'P02' || choices(question.id, question.options).length" :id="`answer-${question.id}`" v-model="singleAnswers[question.id]" :required="question.required" :disabled="question.id === 'P02' && !choices(question.id, question.options).length"><option value="">{{ question.id === 'P02' && !choices(question.id, question.options).length ? '먼저 불편 부위를 선택하세요' : '선택하세요' }}</option><option v-for="option in choices(question.id, question.options)" :key="option">{{ option }}</option></select><textarea v-else :id="`answer-${question.id}`" v-model="singleAnswers[question.id]" :required="question.required" placeholder="합성 내용만 입력" /></label>
+            <UiSelect
+              v-else-if="question.id === 'P02' || choices(question.id, question.options).length"
+              :id="`answer-${question.id}`"
+              :model-value="singleAnswers[question.id] ?? ''"
+              :required="question.required"
+              :disabled="dropdownDisabled(question)"
+              :options="dropdownOptions(choices(question.id, question.options), dropdownPrompt(question))"
+              :placeholder="dropdownPrompt(question)"
+              @change="singleAnswers[question.id] = $event"
+            >
+              <template #label>
+                <span class="label-row">{{ question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !question.required }">{{ question.required ? '필수' : '선택' }}</span></span>
+              </template>
+            </UiSelect>
+            <label v-else class="stacked-label"><span class="label-row">{{ question.label }} <span class="required-mark" :class="{ 'required-mark--optional': !question.required }">{{ question.required ? '필수' : '선택' }}</span></span><textarea :id="`answer-${question.id}`" v-model="singleAnswers[question.id]" :required="question.required" placeholder="합성 내용만 입력" /></label>
             <p v-if="!isScore(question) && question.id !== 'P12' && question.id !== 'N01' && !question.multiple && !asRadio(question) && patientHelp[question.id]" class="muted">{{ patientHelp[question.id] }}</p>
-            <label v-if="question.id === 'N01'" class="stacked-label">가장 불편한 발톱 하나<select id="answer-N01_REP" v-model="singleAnswers.N01_REP" :aria-describedby="patientHelp.N01 ? 'answer-N01-help' : undefined"><option value="">선택하세요</option><option v-for="option in multiAnswers.N01 || []" :key="option">{{ option }}</option></select></label>
+            <UiSelect
+              v-if="question.id === 'N01'"
+              id="answer-N01_REP"
+              label="가장 불편한 발톱 하나"
+              :model-value="singleAnswers.N01_REP ?? ''"
+              :options="dropdownOptions(multiAnswers.N01 || [])"
+              placeholder="선택하세요"
+              :described-by="patientHelp.N01 ? 'answer-N01-help' : undefined"
+              @change="singleAnswers.N01_REP = $event"
+            />
             <label v-if="question.id === 'P11'" class="stacked-label">주당 횟수 · 선택<input id="answer-P11_WEEKLY" v-model="singleAnswers.P11_WEEKLY" type="number" min="0" placeholder="예: 3"></label>
             <label v-if="detailPrompts[question.id]?.when(answerOf(question))" class="stacked-label conditional-fields"><span class="label-row">{{ detailPrompts[question.id].label }}<span class="required-mark required-mark--optional">선택</span></span><textarea :id="`answer-${question.id}_DETAIL`" v-model="singleAnswers[`${question.id}_DETAIL`]" placeholder="합성 내용만 입력" /></label>
           </div>

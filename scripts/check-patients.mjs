@@ -246,7 +246,9 @@ export async function runPatientCheck({ local, domain = defaultAuthEmailDomain, 
       const byPhone = await api("/patients/search", { method: "POST", token: practitioner.token, body: { query: phoneDigits } });
       expect("전화번호 전체 번호 검색(다른 입력 형태)", byPhone.status === 200 && byPhone.body.data.mode === "PHONE" && byPhone.body.data.patients.map((item) => item.id).join() === patient.id, show(byPhone));
       const lastFour = await api("/patients/search", { method: "POST", token: practitioner.token, body: { query: phone.slice(-4) } });
-      expect("뒤 네 자리만으로는 검색하지 않음(400 VALIDATION_ERROR)", lastFour.status === 400 && code(lastFour) === "VALIDATION_ERROR", show(lastFour));
+      expect("전화번호 뒤 네 자리 검색(목록은 마스킹만)", lastFour.status === 200
+        && lastFour.body.data.mode === "PHONE"
+        && lastFour.body.data.patients.some((item) => item.id === patient.id && item.phone.masked?.endsWith(phone.slice(-4)) && !("number" in item.phone)), show(lastFour));
       const wildcard = await api("/patients/search", { method: "POST", token: practitioner.token, body: { query: "%" } });
       expect("이름 검색의 % 는 글자로 취급(전체 일치로 번지지 않음)", wildcard.status === 200 && wildcard.body.data.patients.length === 0, `${wildcard.body?.data?.patients?.length ?? "-"}건`);
       const getQuery = await api(`/patients?query=${encodeURIComponent(name)}`, { token: practitioner.token });

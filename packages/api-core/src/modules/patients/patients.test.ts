@@ -49,7 +49,8 @@ function createFakeStore(seed: Partial<FakeState> = {}) {
   const order = (a: PatientRecord, b: PatientRecord) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id);
   const store: PatientStore = {
     async search(filter: PatientSearchFilter) {
-      return state.patients.filter((item) => item.organizationId === filter.organizationId)
+      return state.patients
+        .filter((item) => item.organizationId === filter.organizationId)
         .filter((item) => filter.name === undefined || item.name.toLowerCase().includes(filter.name.toLowerCase()))
         .filter((item) => filter.phoneLookupHash === undefined || item.phoneLookupHash === filter.phoneLookupHash)
         .filter((item) => !filter.after || item.createdAt < filter.after.createdAt.replace(/000Z$/, "Z") || (item.createdAt === filter.after.createdAt.replace(/000Z$/, "Z") && item.id < filter.after.id))
@@ -133,6 +134,28 @@ async function expectRouteError(promise: Promise<unknown>, status: number, code:
 const createBody = (overrides: Record<string, unknown> = {}) => ({ name: " 합성 환자 하 ", phone: "010-1234-5678", sex: "FEMALE", birthYear: 1984, ...overrides });
 
 describe("환자 등록", () => {
+  it("stores address ciphertext, returns it only in scoped detail, and preserves it on a basic-info edit", async () => {
+    const { service, store, state, phone } = setup();
+    store.supportsAddress = true;
+    const address = { residence: "OVERSEAS", country: "US", addressLine1: "Synthetic Address", city: "Example City" };
+    const created = await service.create(kim, createBody({ phone: "+14155550100", address }), "req-address");
+    const record = state.patients[0];
+    expect(record.addressEncrypted).toBeInstanceOf(Uint8Array);
+    expect(new TextDecoder().decode(record.addressEncrypted!)).not.toContain(address.addressLine1);
+    expect(created.patient.address).toEqual(address);
+    await expect(phone.decryptAddress!({ organizationId: orgB, patientId: record.id, encrypted: record.addressEncrypted! })).rejects.toThrow("PATIENT_ADDRESS_UNREADABLE");
+    await expectRouteError(service.get(otherOrgStaff, record.id), 404, "NOT_FOUND");
+    const list = await service.search(kim, { query: "+1 415 555 0100" });
+    expect(list.data.patients).toHaveLength(1);
+    expect(list.data.patients[0]).not.toHaveProperty("address");
+    expect(JSON.stringify(state.audits)).not.toContain(address.addressLine1);
+    const updated = await service.update(kim, record.id, {
+      version: 1, ...createBody({ name: "수정", phone: "+14155550100" }), ageAtRegistration: null,
+    }, "req-update");
+    expect(updated.patient.address).toEqual(address);
+    expect((await service.get(kim, record.id)).data.patient.address).toEqual(address);
+  });
+
   it("normalizes input, stores only ciphertext and an org-scoped hash, and audits without names or numbers", async () => {
     const { service, state } = setup();
     const result = patientResponseSchema.parse(await service.create(kim, createBody({ phone: "+82 (0)10.1234.5678" }), "req-1"));
@@ -163,7 +186,7 @@ describe("환자 등록", () => {
     const both = await expectRouteError(service.create(kim, createBody({ birthYear: 1984, ageAtRegistration: 40 }), "req"), 400, "VALIDATION_ERROR");
     expect(Object.keys(both.fieldErrors ?? {})).toEqual(["ageAtRegistration"]);
     await expectRouteError(service.create(kim, createBody({ birthYear: new Date().getFullYear() + 1 }), "req"), 400, "VALIDATION_ERROR");
-    await expectRouteError(service.create(kim, createBody({ phone: "+1 415 555 0100" }), "req"), 400, "VALIDATION_ERROR");
+    await expectRouteError(service.create(kim, createBody({ phone: "+0 415 555 0100" }), "req"), 400, "VALIDATION_ERROR");
   });
 
   it("stops on same-number patients in the same organization until the user acknowledges every candidate (AT-02)", async () => {
@@ -224,16 +247,40 @@ describe("환자 검색", () => {
     expect(JSON.stringify(parsed)).not.toContain("2000");
   });
 
-  it("searches names by partial match and phones only by the full normalized number", async () => {
+  it("searches names and matches both the full number and the exact phone suffix", async () => {
     const { service } = await seeded();
     expect((await service.search(kim, { query: "김" })).data.patients.map((item) => item.name)).toEqual(["합성 김라", "합성 김가"]);
     expect((await service.search(kim, { query: "김" })).data.mode).toBe("NAME");
     const byPhone = (await service.search(kim, { query: "+82 10 2000 0002" })).data;
     expect(byPhone.mode).toBe("PHONE");
     expect(byPhone.patients.map((item) => item.name)).toEqual(["합성 박다"]);
-    const lastFour = await expectRouteError(service.search(kim, { query: "0002" }), 400, "VALIDATION_ERROR");
-    expect(lastFour.fieldErrors?.query).toContain("뒤 네 자리");
+    const lastFour = (await service.search(kim, { query: " ０００２ " })).data;
+    expect(lastFour.mode).toBe("PHONE");
+    expect(lastFour.patients.map((item) => item.name)).toEqual(["합성 박다"]);
+    expect(lastFour.patients[0].phone).toEqual({ status: "AVAILABLE", masked: "010-****-0002" });
+    expect((await service.search(otherOrgStaff, { query: "0002" })).data.patients).toHaveLength(0);
+    await expectRouteError(service.search(kim, { query: "002" }), 400, "VALIDATION_ERROR");
     expect((await service.search(otherOrgStaff, { query: "010-2000-0002" })).data.patients).toHaveLength(0);
+  });
+
+  it("finds sparse suffix matches across batches and pages both domestic and overseas numbers", async () => {
+    const { service, state, ids } = await seeded();
+    const older = state.patients.find((item) => item.id === ids[2])!;
+    const newer = (await service.create(kim, createBody({ phone: "+12025550002" }), "req-abroad")).patient;
+    const [unreadable] = state.patients;
+    unreadable.phoneEncrypted = new Uint8Array([1, ...new Uint8Array(40).fill(3)]);
+    for (let i = 0; i < 130; i += 1) {
+      const createdAt = new Date(Date.parse(older.createdAt) + 1 + i).toISOString();
+      state.patients.push({ ...older, id: crypto.randomUUID(), createdAt, phoneEncrypted: null, phoneLookupHash: null });
+    }
+
+    const first = (await service.search(kim, { query: "0002", limit: 1 })).data;
+    expect(first.patients.map((item) => item.id)).toEqual([newer.id]);
+    expect(first.nextCursor).not.toBeNull();
+    const { data: second, logDetail } = await service.search(kim, { query: "0002", limit: 1, cursor: first.nextCursor! });
+    expect(second.patients.map((item) => item.id)).toEqual([older.id]);
+    expect(second.nextCursor).toBeNull();
+    expect(logDetail).toBe("phone:unreadable=1");
   });
 
   it("pages with an opaque cursor and refuses tampered cursors", async () => {

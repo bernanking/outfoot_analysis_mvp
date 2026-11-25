@@ -6,7 +6,8 @@ import {join} from 'node:path';
 import {apiEnvironment,type State} from './safety.ts';
 import {privateRead,privateWrite,withLock} from './files.ts';
 import {openControl,requestControl,type RuntimeStatus} from './control.ts';
-export type LauncherOptions={root:string;dir:string;preflight:(s:State)=>Promise<void>;spawnChild?:typeof spawn;stopTimeoutMs?:number;startupWaitMs?:number;report?:(value:Record<string,unknown>)=>void;startLock?:(work:()=>Promise<void>)=>Promise<void>};
+type LaunchProgram = { cwd: string; args: string[]; env: NodeJS.ProcessEnv };
+export type LauncherOptions={root:string;dir:string;preflight:(s:State)=>Promise<void>;spawnChild?:typeof spawn;program?:(state:State)=>LaunchProgram;stopTimeoutMs?:number;startupWaitMs?:number;report?:(value:Record<string,unknown>)=>void;startLock?:(work:()=>Promise<void>)=>Promise<void>};
 export function createLauncher(options:LauncherOptions){
 const {root,dir,preflight}=options;
 const spawnChild=options.spawnChild??spawn;
@@ -39,10 +40,15 @@ async function serve(s:State):Promise<void>{
   await (options.startLock??(work=>withLock(dir,work)))(async()=>{
    if(!s.prepared)throw Error('UI23_NOT_PREPARED');await preflight(s);
    await absent(runtimePath);await absent(socketPath);await mkdir(join(dir,'serve.lock'),{mode:0o700});owned=true;
-   const entry=join(root,'apps/api/dist/index.js'),web=join(root,'apps/web/dist/node');
-   if(await realpath(entry)!==entry||await realpath(web)!==web)throw Error('UI23_BUILD_PATH');
-   const marker=JSON.parse(await readFile(join(web,'outfoot-build.json'),'utf8'));if(marker.platform!=='node'||marker.version!==1)throw Error('UI23_WEB_BUILD');
-   child=spawnChild(process.execPath,[entry],{cwd:root,env:apiEnvironment(s,dir,web),stdio:['ignore','pipe','ignore']});
+   let program:LaunchProgram;
+   if(options.program)program=options.program(s);
+   else {
+    const entry=join(root,'apps/api/dist/index.js'),web=join(root,'apps/web/dist/node');
+    if(await realpath(entry)!==entry||await realpath(web)!==web)throw Error('UI23_BUILD_PATH');
+    const marker=JSON.parse(await readFile(join(web,'outfoot-build.json'),'utf8'));if(marker.platform!=='node'||marker.version!==1)throw Error('UI23_WEB_BUILD');
+    program={cwd:root,args:[entry],env:apiEnvironment(s,dir,web)};
+   }
+   child=spawnChild(process.execPath,program.args,{cwd:program.cwd,env:program.env,stdio:['ignore','pipe','ignore']});
    child.once('error',error=>{childError=error;exited=true;resolveExit();});child.once('exit',()=>{exited=true;listening=false;resolveExit();});
    let output='';child.stdout?.on('data',chunk=>{output+=chunk.toString('utf8');if(output.length>65536){output='';return;}let newline:number;while((newline=output.indexOf('\n'))>=0){const line=output.slice(0,newline);output=output.slice(newline+1);try{const v=JSON.parse(line);if(v.event==='listening'&&v.host==='127.0.0.1'&&v.port===s.ports.api)listening=true;}catch{ /* Never preserve raw child output. */ }}});
    if(!child.pid)throw Error('UI23_API_START');

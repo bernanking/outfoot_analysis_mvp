@@ -91,7 +91,7 @@ onUnmounted(() => { disposed = true; generation++; stopTimer(); });
     <UiNotice v-if="error" live tone="warning" title="최신 상태 확인 실패">{{ error }} 마지막 조회 기록은 바뀌었을 수 있습니다. 새 작업을 요청하기 전에 다시 확인해 주세요.</UiNotice>
     <UiNotice v-if="pending" live tone="warning" title="요청 접수 여부 확인 필요">새 작업을 만들기 전에 이력을 새로고침하거나 같은 요청으로 접수 여부를 확인해 주세요. 화면을 다시 열어도 이 로그인 동안 요청 키를 유지합니다.</UiNotice>
     <UiNotice v-if="data?.mockEligible" tone="warning" title="합성 검증 승인 상담">이 상담 개정은 서버에서 합성 검증용으로 승인되었습니다. 요청 시 mock을 사용하며 실제 측정은 하지 않습니다.</UiNotice>
-    <UiEmptyState v-if="unconfigured" title="샘플 검증 후 제공 예정" description="분석 공급자 미구성입니다. 아래 보조 행동은 실제 분석 없이 미구성 기록을 남깁니다." />
+    <UiEmptyState v-if="unconfigured" title="현재 분석을 사용할 수 없습니다" description="분석 공급자 미구성 상태입니다." />
     <div class="action-row">
       <button type="button" class="secondary-button" :disabled="busy || session.status !== 'authenticated'" @click="load">작업 새로고침</button>
       <button v-if="pending && !creating" type="button" class="secondary-button" :disabled="busy || !data" @click="submit(null, true)">같은 요청으로 접수 확인</button>

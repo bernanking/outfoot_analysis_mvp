@@ -1,11 +1,13 @@
 /* eslint-disable vue/one-component-per-file -- 검사용 부품 두 개(중첩·형제 패널)를 한 테스트 파일에 둡니다. wrapper.vm 타입 추론이 필요해 defineComponent를 씁니다. */
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, ref } from "vue";
+import PrimeVue from "primevue/config";
 import { openModalCount } from "../../app/modalStack";
-import { appRoot, bodyButton, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+import { appRoot, bodyButton, bodyFind, bodyGet, closeOptionList, openOptions, topModalLayer } from "../../test/dom";
 import UiConfirmDialog from "./UiConfirmDialog.vue";
 import UiSidePanel from "./UiSidePanel.vue";
+import UiSelect from "./UiSelect.vue";
 import UiEmptyState from "./UiEmptyState.vue";
 import UiSkeleton from "./UiSkeleton.vue";
 
@@ -35,6 +37,30 @@ async function openA() {
 const layerOf = (label: string) => { const layer = bodyGet(`[aria-label="${label}"]`).element.closest(".modal-layer"); expect(layer, `${label} 패널의 모달 층`).not.toBeNull(); return layer!; };
 
 describe("패널과 빈 상태", () => {
+  it("사이드 패널에서 Tab은 선택을 유지하고 Escape는 선택 목록과 창을 차례로 닫는다", async () => {
+    const host = defineComponent({
+      components: { UiSidePanel, UiSelect },
+      setup: () => ({ open: ref(true), role: ref("USER"), options: [{ value: "USER", label: "시술자" }, { value: "ADMIN", label: "관리자" }] }),
+      template: `
+        <UiSidePanel v-model:open="open" title="역할">
+          <UiSelect v-model="role" label="역할 선택" :options="options" />
+        </UiSidePanel>`,
+    });
+    mounted.push(mount(host, { attachTo: appRoot(), global: { plugins: [PrimeVue] } }));
+    await flushPromises();
+    const control = bodyGet('[role="combobox"]');
+    const list = await openOptions(control);
+    expect(bodyGet('[role="dialog"]').element.contains(list.element)).toBe(true);
+    await control.trigger("keydown", { key: "ArrowDown", code: "ArrowDown" });
+    await control.trigger("keydown", { key: "Tab", code: "Tab" });
+    await vi.waitFor(() => expect(control.attributes("aria-expanded")).toBe("false"));
+    expect(control.text()).toBe("시술자");
+    await openOptions(control);
+    await closeOptionList(control);
+    expect(bodyFind('[role="dialog"]')).not.toBeNull();
+    await control.trigger("keydown", { key: "Escape", code: "Escape" });
+    expect(bodyFind('[role="dialog"]')).toBeNull();
+  });
   // UiSidePanel은 Teleport로 #modal-root에 렌더하므로 wrapper.find가 아니라 document에서 찾습니다(하네스 bodyGet, R7).
   it("열린 패널은 제목과 dialog 역할을 갖고 Esc로 닫힌다", async () => {
     const wrapper = mount(UiSidePanel, { attachTo: appRoot(), props: { open: true, title: "요약·주의" }, slots: { default: "<p>내용</p>" } });

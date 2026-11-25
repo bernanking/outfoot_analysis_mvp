@@ -17,6 +17,8 @@
     "api:start": "npm run start --workspace @outfoot/api",
     "api:test": "npm run test --workspace @outfoot/api",
     "dev": "npm run dev --workspace @outfoot/web",
+    "dev:local": "env -u NODE_OPTIONS node --experimental-transform-types --no-warnings tools/ui-review/local-mode.ts dev",
+    "review:local": "env -u NODE_OPTIONS node --experimental-transform-types --no-warnings tools/ui-review/local-review-build.ts",
     "build": "npm run build --workspace @outfoot/web",
     "preview": "npm run preview --workspace @outfoot/web",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p db/postgres/tsconfig.json && tsc -p tools/container-local/tsconfig.json && tsc -p tools/ui-review/tsconfig.json",

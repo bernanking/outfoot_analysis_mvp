@@ -39,13 +39,26 @@ export function stepStatusText(key: WorkStepKey, work: ConsultationWorkResponse 
 }
 </script>
 <script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import UiSelect from "../ui/UiSelect.vue";
 import { RouterLink, useRouter } from "vue-router";
 import { workSteps } from "../../app/workSteps";
 const props = defineProps<{ consultationId: string; current: WorkStepKey | null; work: ConsultationWorkResponse | null; steps: WorkStepSummary | null; definitionSupported: boolean; loading?: boolean }>();
 const router = useRouter();
-function changeStep(event: Event): void {
-  const step = workSteps.find(item => item.key === (event.target as HTMLSelectElement).value);
-  if (step) void router.push(step.path(props.consultationId)).finally(() => { (event.target as HTMLSelectElement).value = props.current ?? ""; });
+const selection = ref<WorkStepKey | null>(props.current);
+const options = computed(() => workSteps.map(step => ({
+  value: step.key,
+  label: `${step.number} ${step.label} · ${stepStatusText(step.key, props.work, props.steps, props.definitionSupported, props.loading)} (${step.number}/${workSteps.length})`,
+})));
+watch(() => props.current, current => { selection.value = current; });
+async function changeStep(value: WorkStepKey | null): Promise<void> {
+  const step = workSteps.find(item => item.key === value);
+  if (!step) return;
+  try {
+    await router.push(step.path(props.consultationId));
+  } finally {
+    if (selection.value === value) selection.value = props.current;
+  }
 }
 </script>
 <template>
@@ -60,5 +73,5 @@ function changeStep(event: Event): void {
     <!-- U1: 짧은 이름 + 상태 글자. 화면에 보이는 이름은 짧게, 보조기술에는 전체 이름을 줍니다. -->
     <RouterLink v-for="step in workSteps" :key="step.key" :to="step.path(consultationId)" :aria-current="current === step.key ? 'step' : undefined" :aria-label="`${step.number} ${step.label} · ${stepStatusText(step.key, work, steps, definitionSupported, loading)}`"><span class="step-bar-label">{{ step.number }} {{ step.shortLabel }}</span><small>{{ stepStatusText(step.key, work, steps, definitionSupported, loading) }}</small></RouterLink>
   </nav>
-  <select class="step-select mobile-only" data-test="step-select" aria-label="상담 단계" :value="current" @change="changeStep"><option v-for="step in workSteps" :key="step.key" :value="step.key">{{ step.number }} {{ step.label }} · {{ stepStatusText(step.key, work, steps, definitionSupported, loading) }} ({{ step.number }}/6)</option></select>
+  <UiSelect v-model="selection" class="step-select mobile-only" data-test="step-select" aria-label="상담 단계" :options="options" @change="changeStep" />
 </template>

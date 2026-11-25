@@ -28,7 +28,7 @@ declare module "vue-router" {
     requiresStaff?: boolean;
     requiresAdmin?: boolean;
     /** 상세 화면에서도 활성으로 표시할 전역 메뉴 */
-    nav?: "home" | "consultations" | "consultation-new" | "patients" | "patient-new" | "admin-users" | "admin-consultation-records" | "admin-audit-records";
+    nav?: "consultations" | "patients" | "patient-new" | "admin-users" | "admin-consultation-records" | "admin-audit-records";
     /** 실제 API·업무 DB에 연결된 화면(환자 관리·사용자 관리). 없으면 합성 시안 화면입니다. */
     connected?: boolean;
   }

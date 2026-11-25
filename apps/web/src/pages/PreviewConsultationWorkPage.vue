@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter, type RouteLocationRaw } from "vue-router";
 import UiNotice from "../components/ui/UiNotice.vue";
+import UiSelect from "../components/ui/UiSelect.vue";
 import UiPreviewTools from "../components/ui/UiPreviewTools.vue";
 import UiBreadcrumb from "../components/ui/UiBreadcrumb.vue";
 import UiDialog from "../components/ui/UiDialog.vue";
@@ -35,8 +36,22 @@ const previousRounds = computed(() => consultation.value ? consultations.filter(
 const drafts = useWorkDraftStore();
 const consultationId = computed(() => String(route.params.consultationId));
 const workState = ref("DEFAULT");
+const workStateOptions = [
+  { value: "DEFAULT", label: "기본" },
+  { value: "LOADING", label: "처리 중" },
+  { value: "ERROR", label: "오류" },
+  { value: "CONFLICT", label: "수정 충돌" },
+  { value: "STALE", label: "오래됨" },
+];
 type SaveState = "CLEAN" | "DIRTY" | "SAVING" | "SAVED" | "FAILED";
 const saveExample = ref<SaveState>("CLEAN");
+const saveStateOptions: Array<{ value: SaveState; label: string }> = [
+  { value: "CLEAN", label: "변경 없음" },
+  { value: "DIRTY", label: "저장하지 않은 변경" },
+  { value: "SAVING", label: "저장 중" },
+  { value: "SAVED", label: "저장됨" },
+  { value: "FAILED", label: "저장 실패" },
+];
 watch(consultationId, (id) => {
   if (consultationFor(id)) drafts.ensure(id);
   saveExample.value = "CLEAN";
@@ -84,7 +99,7 @@ const summaryOpen = ref(typeof window.matchMedia === "function" ? window.matchMe
   <div v-if="consultation && draftReady" class="page-stack work-page">
     <div class="page-heading">
       <div><UiBreadcrumb :items="[{ label: '상담 관리', to: preview.lastConsultationListPath }, { label: patientFor(consultation).name, to: `/patients/${consultation.patientId}` }, { label: workTabs[tabIndex]?.label ?? '상담 작업' }]" /><h1>{{ patientFor(consultation).name }} · {{ consultation.round }}회 상담</h1><p class="muted">{{ consultation.date }} · {{ patientFor(consultation).phone }} · {{ typeLabel(consultation.types) }}</p></div>
-      <div class="heading-actions"><RouterLink class="quiet-link" :to="preview.lastConsultationListPath">상담 목록으로</RouterLink><RouterLink class="quiet-link" :to="`/patients/${consultation.patientId}`">환자 상세</RouterLink></div>
+      <div class="heading-actions"><RouterLink class="quiet-link" :to="preview.lastConsultationListPath">상담 목록으로</RouterLink><RouterLink class="quiet-link" :to="`/patients/${consultation.patientId}`">고객 상세</RouterLink></div>
     </div>
     <div class="context-strip" aria-label="상담 상태">
       <span>담당 {{ consultation.owner }} · {{ editable ? '수정 가능' : '조회 전용' }}</span>
@@ -101,13 +116,13 @@ const summaryOpen = ref(typeof window.matchMedia === "function" ? window.matchMe
       <aside class="summary-panel surface-card" aria-label="상담 요약">
         <button class="summary-toggle" type="button" :aria-expanded="summaryOpen" aria-controls="consultation-summary" @click="summaryOpen = !summaryOpen">상담 요약 {{ summaryOpen ? '접기' : '펼치기' }}</button>
         <dl v-show="summaryOpen" id="consultation-summary" class="summary-list">
-          <div><dt>환자 선택 유형</dt><dd>{{ typeLabel(consultation.types) }}</dd></div>
+          <div><dt>고객 선택 유형</dt><dd>{{ typeLabel(consultation.types) }}</dd></div>
           <div><dt>확인 유형</dt><dd>{{ confirmedTypes.length ? typeLabel(confirmedTypes) : '미확인' }}</dd></div>
           <div><dt>주호소</dt><dd>합성 상담 내용 예시</dd></div>
           <div><dt>현재 불편 정도</dt><dd>{{ consultation.visitRecord?.v04 ? `${consultation.visitRecord.v04} / 10 · 저장값 합성 예시` : '미확인' }}</dd></div>
           <div><dt>대표 부위</dt><dd>미확인</dd></div>
           <div><dt>주의신호</dt><dd>{{ consultation.safety }}</dd></div>
-          <div><dt>이전 회차</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patientId}#consultation-history`">{{ previousRounds ? `이전 ${previousRounds}회 이력 보기` : '이전 회차 없음 · 환자 상세' }}</RouterLink></dd></div>
+          <div><dt>이전 회차</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patientId}#consultation-history`">{{ previousRounds ? `이전 ${previousRounds}회 이력 보기` : '이전 회차 없음 · 고객 상세' }}</RouterLink></dd></div>
         </dl>
       </aside>
       <div class="page-stack work-main">
@@ -136,8 +151,8 @@ const summaryOpen = ref(typeof window.matchMedia === "function" ? window.matchMe
       </div>
     </div>
     <UiPreviewTools>
-      <label class="preview-tools-field">작업 상태 예시<select v-model="workState"><option value="DEFAULT">기본</option><option value="LOADING">처리 중</option><option value="ERROR">오류</option><option value="CONFLICT">수정 충돌</option><option value="STALE">오래됨</option></select></label>
-      <label class="preview-tools-field">저장 상태 예시<select v-model="saveExample"><option value="CLEAN">변경 없음</option><option value="DIRTY">저장하지 않은 변경</option><option value="SAVING">저장 중</option><option value="SAVED">저장됨</option><option value="FAILED">저장 실패</option></select></label>
+      <UiSelect v-model="workState" class="preview-tools-field" label="작업 상태 예시" :options="workStateOptions" />
+      <UiSelect v-model="saveExample" class="preview-tools-field" label="저장 상태 예시" :options="saveStateOptions" />
       <p class="muted">탭 옆 업무 상태는 각 탭의 합성 데이터로 계산한 예시입니다.</p>
     </UiPreviewTools>
     <UiDialog v-if="pendingRoute" title="저장하지 않은 변경이 있습니다" @close="pendingRoute = null">

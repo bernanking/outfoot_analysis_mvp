@@ -1,3 +1,4 @@
+import PrimeVue from "primevue/config";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper, DOMWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter, RouterView } from "vue-router";
@@ -10,7 +11,7 @@ import * as media from "../../services/media";
 import { ApiError } from "../../services/http";
 import { signInForTest } from "../../test/session";
 import { useSessionStore } from "../../stores/session";
-import { appRoot, bodyButton, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+import { appRoot, bodyButton, bodyFind, bodyGet, chooseOption, dropdownTrigger, openOptions, topModalLayer } from "../../test/dom";
 import { chooseFile } from "../../test/files";
 import { stubMatchMedia } from "../../test/media";
 import { openModalCount } from "../../app/modalStack";
@@ -44,7 +45,7 @@ async function open(props: Partial<InstanceType<typeof MediaPanel>["$props"]> = 
   const selected = ref({ access, ...props });
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/media", component: { components: { MediaPanel }, setup: () => ({ selected }), template: "<MediaPanel v-bind='selected' />" } }, { path: "/away", component: { template: "<p>다른 화면</p>" } }] });
   await router.push("/media"); await router.isReady();
-  const wrapper = mount({ components: { RouterView }, template: "<RouterView />" }, { attachTo: appRoot(), global: { plugins: [pinia, router] } }); mounted.push(wrapper); await flushPromises();
+  const wrapper = mount({ components: { RouterView }, template: "<RouterView />" }, { attachTo: appRoot(), global: { plugins: [PrimeVue, pinia, router] } }); mounted.push(wrapper); await flushPromises();
   return { wrapper, router, pinia, auth, selected, panel: () => wrapper.getComponent(MediaPanel) };
 }
 // 테스트 하네스(계획 공통 절): 좌우 발도장이 등록된 목록으로 엽니다. 대화상자가 Teleport되므로 open()은 attachTo: appRoot()입니다(R1·R7).
@@ -284,7 +285,21 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
   it("limits public types, exposes only selected ready IDs and blocks pending attachments", async () => {
     const asset = syntheticMediaAsset({ source: "QUESTIONNAIRE" }); api.listMedia.mockResolvedValue(syntheticMediaList([asset]));
     const { wrapper, panel, selected } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
-    expect(wrapper.find('option[value="FOOTPRINT"]').exists()).toBe(false); expect(wrapper.find(".media-slots").exists()).toBe(false);
+    const mediaType = wrapper.get('[data-test="media-type"]');
+    const types = await openOptions(mediaType);
+    expect(types.findAll('[role="option"]').map(option => option.attributes("aria-label"))).toEqual(["전체 발 사진", "발톱 사진"]);
+    await chooseOption(mediaType, "발톱 사진");
+    const side = wrapper.get('[data-test="media-laterality"]');
+    const toe = wrapper.get('[data-test="media-toe-number"]');
+    expect(dropdownTrigger(toe).attributes("aria-disabled")).toBe("true");
+    await chooseOption(side, "오른쪽");
+    await chooseOption(toe, "R3");
+    await chooseOption(side, "왼쪽");
+    expect(dropdownTrigger(toe).text()).toBe("미지정");
+    selected.value = { ...selected.value, disabled: true }; await flushPromises();
+    for (const control of [mediaType, side, toe]) expect(dropdownTrigger(control).attributes("aria-disabled")).toBe("true");
+    selected.value = { ...selected.value, disabled: false }; await flushPromises();
+    expect(wrapper.find(".media-slots").exists()).toBe(false);
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [asset.id], unresolved: false });
     await wrapper.get('.media-card input[type="checkbox"]').setValue(false); expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [] });
     selected.value = { ...selected.value }; await flushPromises(); expect(api.listMedia).toHaveBeenCalledOnce();
@@ -434,7 +449,7 @@ describe("Task 13 카드 작업 화면", () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset(), patient]));
     const { wrapper, selected } = await open();
     expect(wrapper.find(`[data-media-id="${patient.id}"]`).exists()).toBe(false);
-    expect(wrapper.text()).toContain("환자 첨부 사진은 ② 사전답변에서 확인");
+    expect(wrapper.text()).toContain("고객 첨부 사진은 ② 사전답변에서 확인");
     selected.value = { access, readonlyIds: [patient.id] }; await flushPromises();
     expect(wrapper.find(`[data-media-id="${patient.id}"]`).exists()).toBe(true);
     expect(wrapper.findAll('input[type="file"]')).toHaveLength(0);
@@ -473,7 +488,8 @@ describe("Task 13 카드 연결·기존 요청 수명", () => {
     await chooseFile(wrapper.get(`[data-media-id="${nail.id}"] [data-test="replace-input"]`));
     expect(api.prepareMediaUpload.mock.calls[0]?.[1]).toEqual({mediaType:'NAIL_PHOTO',laterality:'RIGHT',toeNumber:4,replaceAssetId:nail.id});
     const card=wrapper.get('[data-slot="NAIL_PHOTO"]');
-    await card.get('[data-test="laterality"]').setValue('LEFT');await card.get('[data-test="toe-number"]').setValue('2');
+    await chooseOption(card.get('[data-test="laterality"]'), "왼쪽");
+    await chooseOption(card.get('[data-test="toe-number"]'), "L2");
     await chooseFile(card.get('[data-test="upload-input"]'));
     await chooseFile(card.get('[data-test="upload-input"]'));
     expect(api.prepareMediaUpload.mock.calls.slice(1).map(c=>c[1])).toEqual(Array(2).fill({mediaType:'NAIL_PHOTO',laterality:'LEFT',toeNumber:2,replaceAssetId:null}));
@@ -570,7 +586,7 @@ it("검증 거부 이력 카드는 빈 좌우 칸의 선택자와 겹치지 않�
   api.listMedia.mockResolvedValue(syntheticMediaList([rejected]));const {wrapper}=await open();
   expect(wrapper.findAll('[data-slot="FOOTPRINT-LEFT"]')).toHaveLength(1);
   const card=wrapper.get(`[data-media-id="${rejected.id}"]`);expect(card.text()).toContain('파일 검증 거부');
-  expect(card.findAll('input,button,textarea,select')).toHaveLength(0);
+  expect(card.findAll('input,button,textarea,[role="combobox"]')).toHaveLength(0);
 });
 it.each(['consultation','session','unmount'] as const)("받은 좌우 이미지도 %s 경계에서 모두 해제한다",async boundary=>{
   let count=0;vi.mocked(URL.createObjectURL).mockImplementation(()=>`blob:loaded-${++count}`);api.fetchMediaBlob.mockResolvedValue(new Blob(['image']));
@@ -607,7 +623,7 @@ describe("Task 13 P2 제출 사진의 별도 품질 기록", () => {
     const original = asset(); api.listMedia.mockResolvedValue(syntheticMediaList([original]));
     const { wrapper } = await open({ readonlyIds: [original.id], allowSubmittedAssessment: true }, role);
     expect(button(wrapper, '품질 확인 기록 저장')).toBeDefined();
-    const card = wrapper.get('.media-card'); await card.get('select').setValue('UNUSABLE');
+    const card = wrapper.get('.media-card'); await chooseOption(card, "사용 불가");
     await button(wrapper,'품질 확인 기록 저장').trigger('click'); expect(api.assessMedia).not.toHaveBeenCalled();
     await card.get('textarea').setValue('합성 흐림');
     api.assessMedia.mockResolvedValue({ ...original, assessment: { version: 1, quality: 'UNUSABLE', reason: '합성 흐림', recordedAt: '2026-10-30T00:00:00Z' } });
@@ -635,7 +651,7 @@ describe("Task 13 P2 제출 사진의 별도 품질 기록", () => {
     await bodyButton('계속 작성').trigger('click');
     api.assessMedia.mockRejectedValue(new ApiError(status,status===409?'VERSION_CONFLICT':'INTERNAL_ERROR'));
     await button(wrapper,'품질 확인 기록 저장').trigger('click');await flushPromises();
-    expect(wrapper.get('.media-card select').attributes('disabled')).toBeDefined();
+    expect(dropdownTrigger(wrapper.get(".media-card")).attributes("aria-disabled")).toBe("true");
     const latest={...original,assessment:{version:7,quality:'USABLE' as const,reason:'다른 개정',recordedAt:null}};
     api.listMedia.mockResolvedValue(syntheticMediaList([latest]));
     await button(wrapper,'파일 목록 다시 확인').trigger('click');await flushPromises();
@@ -658,8 +674,8 @@ it.each(['session','consultation'] as const)("제출 사진 품질 요청도 %s 
   const original=syntheticMediaAsset({source:'QUESTIONNAIRE'});api.listMedia.mockResolvedValue(syntheticMediaList([original]));
   const gate=deferred<MediaAsset>();api.assessMedia.mockReturnValue(gate.promise);
   const {wrapper,selected,pinia,auth}=await open({readonlyIds:[original.id],allowSubmittedAssessment:true});
-  await wrapper.get('.media-card select').setValue('USABLE');await button(wrapper,'품질 확인 기록 저장').trigger('click');await flushPromises();
-  expect(wrapper.get('.media-card select').attributes('disabled')).toBeDefined();
+  await chooseOption(wrapper.get(".media-card"), "사용 가능");await button(wrapper,'품질 확인 기록 저장').trigger('click');await flushPromises();
+  expect(dropdownTrigger(wrapper.get(".media-card")).attributes("aria-disabled")).toBe("true");
   api.listMedia.mockResolvedValue(syntheticMediaList());
   if(boundary==='session') useSessionStore(pinia).expire('ACCOUNT_DISABLED',auth.stored()!.accessToken);
   else selected.value={access:{kind:'staff',consultationId:'00000000-0000-4000-8000-000000000199'},readonlyIds:[original.id],allowSubmittedAssessment:true};
@@ -672,5 +688,5 @@ it("품질 허용 연결에서도 재조회한 서버 canEdit=false는 편집을
   await wrapper.get('.media-card textarea').setValue('합성 미저장 메모');
   api.listMedia.mockResolvedValue(syntheticMediaList([original],false));await button(wrapper,'파일 목록 다시 확인').trigger('click');await flushPromises();
   expect(button(wrapper,'품질 확인 기록 저장')).toBeUndefined();expect(api.assessMedia).not.toHaveBeenCalled();
-  expect(wrapper.findAll('input,select,textarea')).toHaveLength(0);expect(JSON.stringify(original)).toBe(before);
+  expect(wrapper.findAll('input,[role="combobox"],textarea')).toHaveLength(0);expect(JSON.stringify(original)).toBe(before);
 });

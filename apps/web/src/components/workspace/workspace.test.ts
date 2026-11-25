@@ -3,7 +3,7 @@ import type { ConsultationWorkResponse } from "@outfoot/contracts";
 import { flushPromises } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../services/http";
-import { bodyButton, bodyFind, bodyGet } from "../../test/dom";
+import { bodyButton, bodyFind, bodyGet, chooseOption, dropdownTrigger } from "../../test/dom";
 import { workFixture } from "../../test/workFixtures";
 import { stepStatusText } from "./StepRail.vue";
 import { button, deferred, mountWorkspace, savedWork } from "./workspaceTest";   // 신규 하네스: 가짜 getConsultationWork/getWorkSteps/saveConsultationVisit + 실제 앱 라우터
@@ -118,11 +118,11 @@ describe("상담 작업 공간", () => {
   it("휴대폰 단계 선택에서 이동을 취소하면 선택값과 편집 입력이 현재 단계에 남는다", async () => {
     const { wrapper, router } = await mountWorkspace({ route: "visit" });
     await wrapper.get('#visit-V02').setValue("아직 저장하지 않은 합성 입력");
-    const select = wrapper.get<HTMLSelectElement>('[data-test="step-select"]');
-    await select.setValue("capture"); await flushPromises();
+    const select = wrapper.get('[data-test="step-select"]');
+    await chooseOption(select, "4 발도장·사진 촬영 · 미등록 (4/6)"); await flushPromises();
     await bodyButton("계속 작성").trigger("click"); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-visit");
-    expect(select.element.value).toBe("visit");
+    expect(dropdownTrigger(select).text()).toContain("3 방문상담");
     expect(wrapper.get<HTMLTextAreaElement>('#visit-V02').element.value).toBe("아직 저장하지 않은 합성 입력");
   });
   // 최종 검토 R2: 최초 방문 화면에서 바로 떠나는 경우만이 아니라, 다른 단계에서 방문상담으로 이동한 뒤의 편집기를 검사합니다.
@@ -193,7 +193,7 @@ describe("상담 작업 공간", () => {
     expect(wrapper.get('[data-test="step-bar"]').classes()).toEqual(expect.arrayContaining(["narrow-only", "desktop-only"]));
     const select = wrapper.get('[data-test="step-select"]');
     expect(select.classes()).toContain("mobile-only");
-    await select.setValue("capture"); await flushPromises();
+    await chooseOption(select, "4 발도장·사진 촬영 · 미등록 (4/6)"); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-media");
   });
   // 실제 가시성·배치·소수 경계 폭은 jsdom이 아니라 Task 23 브라우저 확인에서 검증합니다.

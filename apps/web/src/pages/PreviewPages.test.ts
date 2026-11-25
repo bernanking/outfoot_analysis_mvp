@@ -2,13 +2,14 @@ import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import { createMemoryHistory } from "vue-router";
+import PrimeVue from "primevue/config";
 import AdminPage from "./PreviewAdminPage.vue";
 import ConsultationWorkPage from "./ConsultationWorkPage.vue";
 import PatientsPage from "./PatientsPage.vue";
 import { createAppRouter } from "../router";
 import { installFakeAdminApi } from "../test/adminApi";
 import { signInForTest } from "../test/session";
-import { appRoot, bodyButton, bodyFind, bodyGet } from "../test/dom";
+import { appRoot, bodyButton, bodyFind, bodyGet, chooseOption } from "../test/dom";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -22,7 +23,7 @@ async function open(component: Parameters<typeof mount>[0], path: string, role: 
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount(component, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
+  const wrapper = mount(component, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } });
   mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router };
@@ -47,10 +48,10 @@ describe("T04A preview review fixes", () => {
     await flushPromises();
     expect(bodyFind('[role="dialog"]')).toBeNull();
     expect((wrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe("");
-    await wrapper.findAll("tbody tr").find((row) => row.text().includes("합성 환자 가 · 1회"))!.get("button.text-button").trigger("click");
+    await wrapper.findAll("tbody tr").find((row) => row.text().includes("합성 고객 가 · 1회"))!.get("button.text-button").trigger("click");
     const confirm = bodyGet('[role="dialog"]');
     expect(confirm.text()).toContain("상담 삭제 확인");
-    expect(confirm.text()).toContain("합성 환자 가");
+    expect(confirm.text()).toContain("합성 고객 가");
     expect(confirm.text()).toContain("1회 · 2026-09-23");
     await router.push("/admin/users");
     await flushPromises();
@@ -68,10 +69,10 @@ describe("T04A preview review fixes", () => {
     await router.push("/preview/admin/records/consultations");
     await flushPromises();
     expect(wrapper.findAll("tbody tr")).toHaveLength(9);
-    await wrapper.get("select").setValue("DELETED");
+    await chooseOption(wrapper.get('#preview-admin-deletion'), "삭제됨");
     expect(wrapper.findAll("tbody tr")).toHaveLength(1);
     const deletedRow = wrapper.get("tbody tr");
-    expect(deletedRow.text()).toContain("합성 환자 가 · 2회");
+    expect(deletedRow.text()).toContain("합성 고객 가 · 2회");
     expect(deletedRow.text()).toContain("삭제됨 · 예시");
     expect(deletedRow.text()).toContain("합성 중복 접수 정리 예시");
     expect(deletedRow.find("button").text()).toBe("삭제 정보 보기");
@@ -86,10 +87,10 @@ describe("T04A preview review fixes", () => {
     await flushPromises();
     expect(bodyFind('[role="dialog"]')).toBeNull();
     expect(appRoot().hasAttribute("inert")).toBe(false);
-    await wrapper.get("select").setValue("ACTIVE");
+    await chooseOption(wrapper.get('#preview-admin-deletion'), "일반");
     expect(wrapper.findAll("tbody tr")).toHaveLength(8);
     expect(wrapper.text()).not.toContain("합성 중복 접수 정리 예시");
-    await wrapper.get("select").setValue("ALL");
+    await chooseOption(wrapper.get('#preview-admin-deletion'), "전체");
     expect(wrapper.findAll("tbody tr")).toHaveLength(9);
     expect(wrapper.text()).toContain("합성 중복 접수 정리 예시");
   });
@@ -98,10 +99,10 @@ describe("T04A preview review fixes", () => {
 
   it("shows unsubmitted type as unselected in the work header and questionnaire", async () => {
     const work = await open(ConsultationWorkPage, "/consultations/c-101/questionnaire");
-    const typeTerm = work.wrapper.findAll("dt").find((item) => item.text() === "환자 선택 유형")!;
-    expect(typeTerm.element.nextElementSibling?.textContent).toBe("환자 미선택");
-    expect(work.wrapper.get(".page-heading").text()).toContain("환자 미선택");
-    expect(work.wrapper.get(".summary-panel").text()).toContain("환자 미선택");
+    const typeTerm = work.wrapper.findAll("dt").find((item) => item.text() === "고객 선택 유형")!;
+    expect(typeTerm.element.nextElementSibling?.textContent).toBe("고객 미선택");
+    expect(work.wrapper.get(".page-heading").text()).toContain("고객 미선택");
+    expect(work.wrapper.get(".summary-panel").text()).toContain("고객 미선택");
   });
 
   it("uses current user for read-only and editable consultation states", async () => {
@@ -131,7 +132,7 @@ describe("T04A preview review fixes", () => {
     expect(analysis.wrapper.text()).toContain("발도장 분석 방식 준비 중");
     expect(analysis.wrapper.text()).toContain("측정값 없음");
     expect(analysis.wrapper.text()).not.toMatch(/\d+(\.\d+)?\s?(mm|점|%)/);
-    await analysis.wrapper.get(".run-history select").setValue("STRUCTURE");
+    await chooseOption(analysis.wrapper.get('.run-history [role="combobox"]'), "완료 구조 예시");
     expect(analysis.wrapper.text()).toContain("측정값 없음");
     const result = await open(ConsultationWorkPage, "/consultations/c-101/result");
     expect(result.wrapper.text()).toContain("현재 승인된 AI 결과는 없습니다");
@@ -145,13 +146,13 @@ describe("T04B registration, intake, and admin flows", () => {
 
   it("keeps the intake return path for registration opened from intake and says it returns to intake with the new patient", async () => {
     const { wrapper } = await open(PatientsPage, "/patients/new?from=intake");
-    expect(wrapper.text()).toContain("등록을 마치면 상담 접수로 돌아가 이 환자를 선택합니다");
-    expect(wrapper.get(".action-bar .primary-button").text()).toBe("환자 등록");
+    expect(wrapper.text()).toContain("등록을 마치면 상담 접수로 돌아가 이 고객을 선택합니다");
+    expect(wrapper.get(".action-bar .primary-button").text()).toBe("고객 등록");
     expect(wrapper.get(".action-bar a").attributes("href")).toBe("/consultations/new");
-    await wrapper.get('input[value="AGE"]').setValue(true);
-    expect(wrapper.text()).toContain("현재 나이");
+    expect(wrapper.find("#register-birth-year").exists()).toBe(true);
+    expect(wrapper.find('input[value="AGE"]').exists()).toBe(false);
     const general = await open(PatientsPage, "/patients/new");
-    expect(general.wrapper.get(".action-bar .primary-button").text()).toContain("환자 등록");
+    expect(general.wrapper.get(".action-bar .primary-button").text()).toContain("고객 등록");
     expect(general.wrapper.get(".action-bar a").attributes("href")).toBe("/patients");
   });
 

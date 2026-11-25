@@ -150,7 +150,7 @@ export function useConsultationWork(consultationId: string) {
       work.value = result.work;
       currentness.value = "CURRENT";
       resetDraft(true);
-      message.value = { title: result.changed ? "방문 기록을 저장했습니다" : "현재 저장 기록을 확인했습니다", body: "환자 원답은 보존하고 방문 확인값을 별도 개정 기록으로 보관합니다.", tone: "success" };
+      message.value = { title: result.changed ? "방문 기록을 저장했습니다" : "현재 저장 기록을 확인했습니다", body: "고객 원답은 보존하고 방문 확인값을 별도 개정 기록으로 보관합니다.", tone: "success" };
     } catch (error) {
       if (disposed || !await guard.settleLeave() || disposed || accessError()) return;
       if (outcomeUnknown(error) || retrying) {

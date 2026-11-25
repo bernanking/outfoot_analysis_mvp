@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
-import { closeModal, isTopModal, modalHost, modalLayerAttrs, modalTabStops, openModal, restoreFocus } from "../../app/modalStack";
+import { closeModal, isModalEscape, isTopModal, modalHost, modalLayerAttrs, modalTabStops, openModal, restoreFocus } from "../../app/modalStack";
 defineOptions({ inheritAttrs: false });   // Teleport 루트에는 속성이 상속되지 않으므로 패널(section)에 붙입니다
 const props = withDefaults(defineProps<{ open: boolean; title: string; side?: "right" | "bottom" }>(), { side: "right" });
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
@@ -18,7 +18,7 @@ const layerAttrs = computed(() => modalLayerAttrs(id));   // 재검토 N1: Telep
 function close(): void { if (isTop.value) emit("update:open", false); }
 function onKeydown(event: KeyboardEvent): void {
   if (!isTop.value) return;
-  if (event.key === "Escape") { event.preventDefault(); emit("update:open", false); return; }
+  if (isModalEscape(event)) { event.preventDefault(); close(); return; }
   if (event.key !== "Tab") return;
   const items = modalTabStops(panel.value);
   if (!items.length) { event.preventDefault(); return; }
@@ -36,7 +36,7 @@ onUnmounted(() => { void restoreFocus(closeModal(id)); });   // 열린 채 사�
   <Teleport :to="host">
     <div v-if="open" class="modal-layer" v-bind="layerAttrs">
       <div class="side-panel-backdrop" @click.self="close">
-        <section ref="panel" class="side-panel" :class="`side-panel--${side}`" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" v-bind="$attrs" @keydown="onKeydown">
+        <section ref="panel" class="side-panel" :class="`side-panel--${side}`" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" v-bind="$attrs" @keydown.capture="onKeydown">
           <header class="side-panel-header"><h2>{{ title }}</h2><button class="secondary-button" type="button" @click="close">닫기</button></header>
           <div class="side-panel-body"><slot /></div>
         </section>

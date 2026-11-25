@@ -1,3 +1,4 @@
+import PrimeVue from "primevue/config";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory } from "vue-router";
@@ -7,7 +8,7 @@ import { createAppRouter } from "../../router";
 import { installFakePublicQuestionnaireApi, syntheticQuestionnaireToken } from "../../test/publicQuestionnaireApi";
 import { syntheticMediaAsset, syntheticMediaList, syntheticUploadBody } from "../media/mediaTest";
 import * as media from "../../services/media";
-import { appRoot, bodyFind, bodyGet } from "../../test/dom";
+import { appRoot, bodyFind, bodyGet, chooseOption, closeOptionList, dropdownTrigger, openOptions } from "../../test/dom";
 import { ApiError } from "../../services/http";
 import type { MediaListResponse } from "@outfoot/contracts";
 
@@ -20,12 +21,19 @@ const button = (wrapper: VueWrapper, label: string) => wrapper.findAll("button")
 async function click(wrapper: VueWrapper, label: string) { await button(wrapper, label).trigger("click"); await flushPromises(); }
 async function open() {
   const pinia = createPinia(); setActivePinia(pinia); const router = createAppRouter(createMemoryHistory()); await router.push(`/q#${syntheticQuestionnaireToken}`); await router.isReady();
-  const wrapper = mount(QuestionnairePage, { attachTo: appRoot(), global: { plugins: [pinia, router] } }); mounted.push(wrapper); await flushPromises(); return wrapper;
+  const wrapper = mount(QuestionnairePage, { attachTo: appRoot(), global: { plugins: [PrimeVue, pinia, router] } }); mounted.push(wrapper); await flushPromises(); return wrapper;
 }
 async function fillStep(wrapper: VueWrapper) {
   for (let pass = 0; pass < 3; pass++) {
     for (const group of wrapper.findAll("fieldset[data-field-id]")) { const inputs = group.findAll("input"); if (!inputs.some(input => (input.element as HTMLInputElement).checked)) await inputs[0]!.setValue(true); }
-    for (const select of wrapper.findAll("label[data-field-id] select")) { const element = select.element as HTMLSelectElement; if (element.value === "" && element.options.length > 1) await select.setValue(element.options[1]!.value); }
+    for (const select of wrapper.findAll('.ui-select-field[data-field-id]')) {
+      if (dropdownTrigger(select).attributes("aria-disabled") === "true") continue;
+      const list = await openOptions(select);
+      const choices = list.findAll('[role="option"]');
+      const firstAnswer = choices[1]?.attributes("aria-label");
+      if (choices[0]?.attributes("aria-selected") === "true" && firstAnswer) await chooseOption(select, firstAnswer);
+      else await closeOptionList(select);
+    }
     for (const area of wrapper.findAll("label[data-field-id] textarea")) if (!(area.element as HTMLTextAreaElement).value) await area.setValue("합성 답변");
     await flushPromises();
   }

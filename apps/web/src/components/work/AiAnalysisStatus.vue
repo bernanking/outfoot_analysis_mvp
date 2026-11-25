@@ -40,5 +40,5 @@ const reasons = { HUMAN_REVIEW_REQUIRED: "시술자 검토 필요", STRUCTURE_IN
   </div>
 </template>
 <style scoped>
-.ai-draft { overflow-wrap: anywhere; } small { display: block; color: var(--color-text-secondary); }
+.ai-draft { overflow-wrap: anywhere; } small { display: block; color: var(--color-muted); }
 </style>

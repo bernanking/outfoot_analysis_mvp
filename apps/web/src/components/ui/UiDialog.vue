@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeMount, onMounted, onUnmounted, ref, useId } from "vue";
-import { closeModal, isTopModal, modalHost, modalLayerAttrs, modalTabStops, openModal, restoreFocus } from "../../app/modalStack";
+import { closeModal, isModalEscape, isTopModal, modalHost, modalLayerAttrs, modalTabStops, openModal, restoreFocus } from "../../app/modalStack";
 
 // 영향이 큰 작업의 대상 확인 화면입니다. 열리면 제목으로 포커스를 옮기고, Tab을 대화상자 안에 가두며,
 // Esc·바깥 클릭·닫기로 닫힌 뒤에는 연 버튼으로 포커스를 돌려줍니다.
@@ -21,7 +21,7 @@ const focusable = (): HTMLElement[] => modalTabStops(panel.value);
 
 function onKeydown(event: KeyboardEvent): void {
   if (!isTop.value) return;
-  if (event.key === "Escape") {
+  if (isModalEscape(event)) {
     event.preventDefault();
     emit("close");
     return;
@@ -45,7 +45,7 @@ onUnmounted(() => { void restoreFocus(closeModal(id)); });
   <Teleport :to="host">
     <div class="modal-layer" v-bind="layerAttrs">
       <div class="dialog-backdrop" @click.self="onBackdrop">
-        <div ref="panel" class="dialog-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" v-bind="$attrs" @keydown="onKeydown">
+        <div ref="panel" class="dialog-panel" role="dialog" aria-modal="true" :aria-labelledby="titleId" v-bind="$attrs" @keydown.capture="onKeydown">
           <h2 :id="titleId" ref="heading" tabindex="-1">{{ title }}</h2>
           <slot />
         </div>

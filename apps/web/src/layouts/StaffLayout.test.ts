@@ -35,20 +35,19 @@ async function mountLayout(path = "/consultations", role: StaffRole = "PRACTITIO
 }
 
 describe("staff layout with a signed-in session", () => {
-  it.each(["PRACTITIONER", "ADMIN"] as const)("%s 메뉴를 신규 접수·홈·상담·환자 순으로 보이고 관리자만 관리 3개를 본다", async (role) => {
+  it.each(["PRACTITIONER", "ADMIN"] as const)("%s 메뉴를 상담·고객 순으로 보이고 관리자만 관리 3개를 본다", async (role) => {
     const { wrapper } = await mountLayout("/home", role);
-    expect(wrapper.get(".side-nav-new").text()).toBe("+ 신규 접수");
-    expect(wrapper.get(".side-nav-new").attributes("href")).toBe("/consultations/new");
+    expect(wrapper.find('.sidebar a[href="/consultations/new"]').exists()).toBe(false);
     expect(wrapper.findAll(".side-nav .nav-text").map(link => link.text())).toEqual(role === "ADMIN"
-      ? ["홈", "상담", "환자", "사용자", "상담 기록", "감사 기록"] : ["홈", "상담", "환자"]);
-    expect(wrapper.findAll(".nav-heading").map(item => item.text())).toEqual(role === "ADMIN" ? ["관리"] : []);
-    expect(wrapper.get('.brand').attributes('href')).toBe('/home');
+      ? ["상담", "고객", "사용자", "상담 기록", "감사 기록"] : ["상담", "고객"]);
+    expect(wrapper.find(".nav-heading").exists()).toBe(false);
+    expect(wrapper.get(".brand--sidebar").attributes()).toMatchObject({ href: "/consultations", "aria-label": "OUTFOOT 상담" });
   });
 
-  it("접힌 메뉴의 7개 링크는 서로 다른 그림과 이름 툴팁을 제공한다", async () => {
+  it("사이드바의 5개 링크는 서로 다른 그림과 이름 툴팁을 제공한다", async () => {
     const { wrapper } = await mountLayout("/consultations/00000000-0000-4000-8000-000000000102/visit", "ADMIN");
     const links = wrapper.findAll(".nav-link");
-    expect(links.map(link => link.attributes("title"))).toEqual(["신규 접수", "홈", "상담", "환자", "사용자", "상담 기록", "감사 기록"]);
+    expect(links.map(link => link.attributes("title"))).toEqual(["상담", "고객", "사용자", "상담 기록", "감사 기록"]);
     const drawings = links.map(link => {
       const icon = link.get("svg.nav-icon");
       expect(icon.attributes("aria-hidden")).toBe("true");
@@ -57,38 +56,36 @@ describe("staff layout with a signed-in session", () => {
       expect(icon.text()).toBe("");
       return icon.element.innerHTML;
     });
-    expect(new Set(drawings).size).toBe(7);
+    expect(new Set(drawings).size).toBe(5);
   });
 
   it("촬영 전용 경로는 사이드바·메뉴 토글 없이 계정 머리만 두고 다른 경로에서 메뉴를 복구한다", async () => {
     const { wrapper, router } = await mountLayout("/capture/00000000-0000-4000-8000-000000000102");
     expect(router.currentRoute.value.name).toBe("capture");
     expect(wrapper.classes()).toContain("staff-layout--capture");
-    expect(wrapper.classes()).not.toContain("staff-layout--rail");
-    expect(wrapper.classes()).not.toContain("staff-layout--compact");
     expect(wrapper.find(".sidebar").exists()).toBe(false); expect(wrapper.find(".menu-toggle").exists()).toBe(false);
     expect(wrapper.find(".preview-badge").exists()).toBe(false); expect(wrapper.get(".current-user").text()).toContain("시술자 김");
     expect(wrapper.get(".logout-link").text()).toBe("로그아웃");
     await router.push("/patients"); await flushPromises();
     expect(wrapper.find(".sidebar").exists()).toBe(true); expect(wrapper.find(".menu-toggle").exists()).toBe(true);
   });
-  it("uses the rail only on actual workspace routes and labels its icons", async () => {
+  it("uses the same sidebar on consultation and patient routes with no width toggle", async () => {
     const { wrapper, router } = await mountLayout("/consultations/00000000-0000-4000-8000-000000000102/visit");
-    expect(wrapper.classes()).toContain("staff-layout--rail");
+    expect(wrapper.classes()).toEqual(["staff-layout"]);
     expect(wrapper.find(".sidebar-compact-toggle").exists()).toBe(false);
     for (const link of wrapper.findAll(".nav-link")) {
       expect(link.attributes("aria-label")).toBeTruthy(); expect(link.find('[aria-hidden="true"]').exists()).toBe(true);
     }
     await router.push("/patients"); await flushPromises();
-    expect(wrapper.classes()).not.toContain("staff-layout--rail");
-    expect(wrapper.find(".sidebar-compact-toggle").exists()).toBe(true);
+    expect(wrapper.classes()).toEqual(["staff-layout"]);
+    expect(wrapper.find(".sidebar-compact-toggle").exists()).toBe(false);
   });
   it.each([
-    ["/home", "/home"],
+    ["/home", "/consultations"],
     ["/consultations/c-103/visit", "/consultations"],
     ["/consultations/c-101/print", "/consultations"],
     ["/patients/00000000-0000-4000-8000-0000000000a1", "/patients"],
-    ["/consultations/new", "/consultations/new"],
+    ["/consultations/new", "/consultations"],
     ["/patients/new", "/patients"],
   ])("keeps the parent menu active on %s", async (path, activeHref) => {
     const { wrapper } = await mountLayout(path);
@@ -103,11 +100,11 @@ describe("staff layout with a signed-in session", () => {
     expect(wrapper.get(".organization-name").text()).toBe("OUTFOOT 합성 기관");
     expect(wrapper.find("#preview-role").exists()).toBe(false);
     expect(wrapper.find(".topbar-user details.preview-tools").exists()).toBe(false);
-    // Task 5: 개발용 연결 표시를 없앱니다. 합성 시안 경로(c-101)에서만 ‘시안’ 배지 하나를 남기고, 메뉴 하단에는 로그아웃만 둡니다.
+    // Task 5: 개발용 연결 표시를 없애고 합성 시안 경로(c-101)에서만 ‘시안’ 배지 하나를 남깁니다.
     expect(wrapper.get(".preview-badge").text()).toBe("시안");
     expect(wrapper.find(".desktop-preview-badge").exists()).toBe(false);
     expect(wrapper.find(".mobile-preview-badge").exists()).toBe(false);
-    expect(wrapper.get(".sidebar-foot").text()).toBe("로그아웃");
+    expect(wrapper.get(".sidebar-logout").text()).toBe("로그아웃");
   });
 
   it("shows no badge on connected screens and a single ‘시안’ badge only on synthetic preview routes", async () => {
@@ -123,7 +120,7 @@ describe("staff layout with a signed-in session", () => {
     expect(patients.wrapper.get(".preview-badge").text()).toBe("시안");
     const admin = await mountLayout("/admin/users", "ADMIN");
     expect(admin.wrapper.find(".preview-badge").exists()).toBe(false);
-    expect(admin.wrapper.get(".sidebar-foot").text()).toBe("로그아웃");
+    expect(admin.wrapper.get(".sidebar-logout").text()).toBe("로그아웃");
     await admin.router.push("/admin/records/audit");
     await flushPromises();
     expect(admin.wrapper.find(".preview-badge").exists()).toBe(false);
@@ -132,15 +129,11 @@ describe("staff layout with a signed-in session", () => {
     expect(admin.wrapper.get(".preview-badge").text()).toBe("시안");
   });
 
-  it("shows the synthetic review banner once at the top only when the public setting is true", async () => {
+  it("keeps the workspace free of the environment banner in the local review build", async () => {
     vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "true");
-    const on = await mountLayout("/patients");
-    expect(on.wrapper.findAll(".environment-banner")).toHaveLength(1);
-    expect(on.wrapper.element.firstElementChild?.classList.contains("environment-banner")).toBe(true);
-    expect(on.wrapper.get(".environment-banner").text()).toBe("합성 데이터 검수 환경 · 실제 환자 정보를 입력하지 마세요");
-    vi.stubEnv("VITE_SYNTHETIC_ENVIRONMENT", "false");
-    const off = await mountLayout("/patients");
-    expect(off.wrapper.find(".environment-banner").exists()).toBe(false);
+    const { wrapper } = await mountLayout("/patients");
+    expect(wrapper.find(".environment-banner").exists()).toBe(false);
+    expect(wrapper.get(".current-user").text()).toContain("시술자");
   });
 
   it("shows operations links only when /me says ADMIN", async () => {
@@ -161,22 +154,35 @@ describe("staff layout with a signed-in session", () => {
     expect(signOut).toHaveBeenCalledTimes(1);
     expect(useSessionStore().status).toBe("anonymous");
     expect(useSessionStore().notice).toBe("SIGNED_OUT");
-    expect(router.currentRoute.value.name).toBe("login");
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("login"));
   });
 
-  it("메뉴를 열면 신규 접수에 초점을 두고 Escape로 토글에 돌려준다", async () => {
+  it("메뉴를 열면 상담에 초점을 두고 Escape로 토글에 돌려준다", async () => {
     const { wrapper } = await mountLayout();
     const toggle = wrapper.get<HTMLButtonElement>(".menu-toggle");
     await toggle.trigger("click");
     await flushPromises();
 
-    expect(document.activeElement).toBe(wrapper.get('a[href="/consultations/new"].side-nav-new').element);
+    expect(document.activeElement).toBe(wrapper.get('.side-nav a[href="/consultations"]').element);
     expect(wrapper.get(".staff-content").attributes("inert")).toBeDefined();
 
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await flushPromises();
     expect(document.activeElement).toBe(toggle.element);
     expect(wrapper.get(".staff-content").attributes("inert")).toBeUndefined();
+  });
+
+  it("모바일 메뉴 바깥을 누르면 메뉴를 닫고 초점을 돌려준다", async () => {
+    const { wrapper } = await mountLayout();
+    const toggle = wrapper.get(".menu-toggle");
+    await toggle.trigger("click");
+    expect(wrapper.find('button[aria-label="메뉴 닫기"]').exists()).toBe(false);
+    await wrapper.get(".mobile-scrim").trigger("click");
+    await flushPromises();
+    expect(toggle.attributes("aria-expanded")).toBe("false");
+    expect(wrapper.find(".mobile-scrim").exists()).toBe(false);
+    expect(wrapper.get(".staff-content").attributes("inert")).toBeUndefined();
+    expect(document.activeElement).toBe(toggle.element);
   });
 
   it("closes the menu and releases inert when the current route link is clicked", async () => {
@@ -196,8 +202,7 @@ describe("staff layout with a signed-in session", () => {
   it("leaves an administrator page when the /me role changes to practitioner", async () => {
     const { router } = await mountLayout("/admin/users", "ADMIN");
     useSessionStore().$patch({ me: syntheticMe("PRACTITIONER") });
-    await flushPromises();
-    expect(router.currentRoute.value.path).toBe("/403");
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/403"));
   });
 });
 

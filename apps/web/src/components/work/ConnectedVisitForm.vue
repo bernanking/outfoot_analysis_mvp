@@ -187,7 +187,7 @@ function sourceLabel(field: QuestionnaireField): string {
   const scope = definition.value?.questions.find(question => question.id === field.question)?.scope;
   const type = scope === "nail" ? "NAIL" : scope === "pain" ? "PAIN_INSOLE" : null;
   if (type && !selectedTypes.value.includes(type)) return "추가 유형의 방문 답변";
-  return props.submission.answers[field.id] === undefined ? "환자 원답(미응답)" : "환자 원답";
+  return props.submission.answers[field.id] === undefined ? "고객 원답(미응답)" : "고객 원답";
 }
 function fieldError(id: string): string | undefined { return props.errors[`fields.${id}`] ?? props.errors[id]; }
 </script>
@@ -198,8 +198,8 @@ function fieldError(id: string): string | undefined { return props.errors[`field
     <UiNotice v-if="!definition" title="제출 당시 정의를 찾을 수 없어 입력할 수 없습니다" tone="warning">질문지 버전 {{ submission.definitionVersion }}을 지원하는 앱에서 확인해 주세요. 원답의 문항 의미를 확인할 수 없어 원답 해석과 방문 입력을 표시하지 않습니다.</UiNotice>
     <div v-else class="visit-form page-stack">
       <fieldset class="surface-card form-stack visit-fields visit-types" :disabled="disabled" aria-labelledby="visit-types-title">
-        <div class="visit-types-heading"><h2 id="visit-types-title">상담 유형 확인</h2><p>환자 원선택: {{ concernText(selectedTypes) }}</p></div>
-        <p class="field-help">환자 선택은 해제할 수 없습니다. 추가 유형의 질문은 방문에서 별도로 기록하고 원답에 합치지 않습니다.</p>
+        <div class="visit-types-heading"><h2 id="visit-types-title">상담 유형 확인</h2><p>고객 원선택: {{ concernText(selectedTypes) }}</p></div>
+        <p class="field-help">고객 선택은 해제할 수 없습니다. 추가 유형의 질문은 방문에서 별도로 기록하고 원답에 합치지 않습니다.</p>
         <div class="choice-grid"><label v-for="type in (['NAIL', 'PAIN_INSOLE'] as const)" :key="type" class="checkbox-row"><input type="checkbox" :value="type" :checked="draft.confirmedTypes.includes(type)" :disabled="disabled || selectedTypes.includes(type)" @change="toggleType(type)"> {{ type === 'NAIL' ? '발톱' : '통증·인솔' }}</label></div>
         <p v-if="errors.confirmedTypes" class="field-error">{{ errors.confirmedTypes }}</p>
       </fieldset>
@@ -211,7 +211,7 @@ function fieldError(id: string): string | undefined { return props.errors[`field
       <section v-for="group in groups" :id="group.key === 'safety' ? 'visit-safety' : `visit-${group.key}`" :key="group.key" class="surface-card form-stack visit-section" :aria-labelledby="`visit-section-${group.key}`">
         <h2 :id="`visit-section-${group.key}`">{{ group.title }}</h2>
         <fieldset class="form-stack visit-fields visit-fields--group" :disabled="disabled && group.key !== 'safety'" :aria-labelledby="`visit-section-${group.key}`">
-          <div v-if="group.key === 'today'" class="visit-source-context"><p class="readonly-answer"><strong>환자 주호소 원문</strong><br>{{ submission.answers.C02 ?? '미응답' }}</p><p>사전 불편점수: {{ submission.answers.C04 ?? '미응답' }} / 10</p></div>
+          <div v-if="group.key === 'today'" class="visit-source-context"><p class="readonly-answer"><strong>고객 주호소 원문</strong><br>{{ submission.answers.C02 ?? '미응답' }}</p><p>사전 불편점수: {{ submission.answers.C04 ?? '미응답' }} / 10</p></div>
           <template v-if="group.key === 'safety'">
             <p class="field-help">원답과 다른 확인값에는 정정 이유를 기록합니다. 주의신호를 확인하면 메모도 남깁니다. 항목별 확인자·확인시각은 서버가 기록하고 변경 없는 확인은 유지합니다. 개정 저장자는 별도로 표시합니다.</p>
             <p class="confirmation-progress" data-test="confirmation-progress" role="status" aria-live="polite">입력 미확인 {{ unconfirmedCount }}/{{ confirmationFields.length }} · 주의 필수 확인 {{ requiredDone }}/{{ draftCautions.length }}</p>

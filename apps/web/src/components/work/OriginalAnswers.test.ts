@@ -1,13 +1,14 @@
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
+import PrimeVue from "primevue/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConsultationSubmission, VisitRecord } from "@outfoot/contracts";
 import { currentQuestionnaire, validateAnswers } from "@outfoot/questionnaire-definitions";
 import OriginalAnswers from "./OriginalAnswers.vue";
 import { workFixture, workId, workTime } from "../../test/workFixtures";
 import { signInForTest, syntheticMe } from "../../test/session";
-import { appRoot } from "../../test/dom";
+import { appRoot, chooseOption } from "../../test/dom";
 import { assessMedia, listMedia } from "../../services/media";
 import { syntheticMediaAsset, syntheticMediaList } from "../media/mediaTest";
 
@@ -35,7 +36,7 @@ async function mountAnswers(original = submission(), stored: VisitRecord | null 
   const pinia = createPinia(); setActivePinia(pinia); await signInForTest(pinia);
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
   await router.push(`${base}/questionnaire`); await router.isReady();
-  const wrapper = mount(OriginalAnswers, { props: { submission: original, visit: stored, base }, attachTo: appRoot(), global: { plugins: [pinia, router] } });
+  const wrapper = mount(OriginalAnswers, { props: { submission: original, visit: stored, base }, attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } });
   mounted.push(wrapper); await flushPromises(); return wrapper;
 }
 beforeEach(() => {
@@ -90,20 +91,20 @@ describe("사전답변 읽기 전용 재구성", () => {
   it("보이는 칸만 묶음별로 접고 첫 묶음만 펼치며 코드와 버전은 보조 정보로 둔다", async () => {
     const wrapper = await mountAnswers(); const groups = wrapper.findAll<HTMLDetailsElement>("details.answer-group");
     // 이 합성 응답에서 상세 조건은 닫힘: 공통13, 발톱13(N05 제외·N01_REP 포함), 통증17(P12 세 칸).
-    expect(groups.map(group => group.get("summary").text())).toEqual(["공통 답변 13", "발톱 답변 13", "통증·인솔 답변 17", "환자 첨부 사진 2"]);
+    expect(groups.map(group => group.get("summary").text())).toEqual(["공통 답변 13", "발톱 답변 13", "통증·인솔 답변 17", "고객 첨부 사진 2"]);
     expect(groups.map(group => group.element.open)).toEqual([true, false, false, false]);
     expect(wrapper.get('[data-field-id="C04"] .original-value').text()).toBe("0");
     expect(wrapper.get('[data-field-id="C04"] dt .field-code').text()).toBe("C04");
     expect(wrapper.get('details[data-tech]').element.hasAttribute("open")).toBe(false);
     expect(wrapper.get('details[data-tech]').text()).toContain(currentQuestionnaire.version);
     expect(wrapper.text()).toContain("원답은 수정하지 않습니다");
-    expect(groups.slice(0, 3).flatMap(group => group.findAll('input, textarea, select'))).toHaveLength(0);
+    expect(groups.slice(0, 3).flatMap(group => group.findAll('input, textarea, [role="combobox"]'))).toHaveLength(0);
   });
   it("첨부 ID의 원본 변경은 막고 품질 기록만 별도로 연결한다", async () => {
     const wrapper = await mountAnswers();
     expect(wrapper.findAll("details.answer-group")).toHaveLength(4);
     const photos = wrapper.findAll("details.answer-group").at(-1)!;
-    expect(photos.get("summary").text()).toBe("환자 첨부 사진 2");
+    expect(photos.get("summary").text()).toBe("고객 첨부 사진 2");
     expect(listMedia).toHaveBeenCalledWith({ kind: "staff", consultationId: workId });
     expect(photos.findAll(".media-card")).toHaveLength(2);
     expect(photos.findAll("button").filter(button => button.text() === "사진 보기")).toHaveLength(2);
@@ -151,8 +152,8 @@ it("②에서 제출 원본은 그대로 두고 허용된 품질 개정만 저�
   vi.mocked(assessMedia).mockResolvedValue(updated);
   const wrapper = await mountAnswers(original);
   const card = wrapper.get(`[data-media-id="${asset.id}"]`);
-  expect(card.find('select').exists()).toBe(true);
-  await card.get('select').setValue('USABLE'); await card.get('textarea').setValue('합성 품질 확인');
+  await chooseOption(card.get('[role="combobox"]'), '사용 가능');
+  await card.get('textarea').setValue('합성 품질 확인');
   vi.mocked(listMedia).mockResolvedValue(syntheticMediaList([updated]));
   await card.findAll('button').find(button => button.text() === '품질 확인 기록 저장')!.trigger('click'); await flushPromises();
   expect(assessMedia).toHaveBeenCalledWith(asset.id, { version: 0, quality: 'USABLE', reason: '합성 품질 확인' });

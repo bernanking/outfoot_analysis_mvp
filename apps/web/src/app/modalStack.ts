@@ -52,13 +52,19 @@ export async function restoreFocus(closed: ClosedModal | null): Promise<void> {
 }
 export const isTopModal = (id: symbol): boolean => stack.value.at(-1)?.id === id;
 export const openModalCount = (): number => stack.value.length;
+
+export function isModalEscape(event: KeyboardEvent): boolean {
+  return event.key === "Escape" && !(event.target instanceof Element &&
+    event.target.closest('[role="combobox"][aria-expanded="true"], [role="listbox"]'));
+}
+
 /** 세 모달의 공통 Tab 후보. 닫힌 details는 첫 summary(그 안의 조작 요소 포함)만 보입니다.
  * 중첩 details는 모든 조상을 확인하므로 바깥이 닫혔다면 안쪽 summary도 제외합니다.
  * 실제 CSS 배치와 브라우저의 Tab 이동은 Task23 4단계에서 별도 검수합니다. */
 export function modalTabStops(panel: HTMLElement | null): HTMLElement[] {
   const selector = "a[href], button, input, select, textarea, summary, [tabindex]";
   return [...(panel?.querySelectorAll<HTMLElement>(selector) ?? [])].filter(element => {
-    if (element.matches(":disabled, input[type='hidden']") || element.closest("[hidden], [inert]")) return false;
+    if (element.matches(":disabled, input[type='hidden']") || element.closest("[hidden], [inert], [aria-hidden='true']")) return false;
     if (element.hasAttribute("tabindex") && element.tabIndex < 0) return false;
     if (element.tagName === "SUMMARY" && (element.parentElement?.tagName !== "DETAILS" || element.parentElement.querySelector(":scope > summary") !== element)) return false;
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {

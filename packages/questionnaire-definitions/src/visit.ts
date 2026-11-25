@@ -17,7 +17,7 @@ export const visitFields: readonly VisitField[] = [
   f("V03", "사전 이후 변화", "single", true, ["호전", "동일", "악화", "새 증상", "모름", "미확인"]), f("V03_NOTE", "변화 메모"),
   f("V04", "현재 불편점수", "score", true), f("V06", "생활·업무·운동"),
   f("V07", "주사용 신발 종류·착화", "text", true), f("V07_SIZE", "신발 사이즈(mm)", "integer"), f("V07_PRESSURE", "압박·마모"),
-  f("V08", "이전 진료·관리 반응", "text", false, undefined, { help: "환자 전달 정보로 기록합니다." }),
+  f("V08", "이전 진료·관리 반응", "text", false, undefined, { help: "고객 전달 정보로 기록합니다." }),
   f("V09_FACT", "현장 관찰 사실"), f("V09_JUDGEMENT", "시술자 판단"),
   f("V10", "오늘 진행 결정", "single", true, ["관리 검토", "추가확인", "의료기관 우선", "보류"]),
   f("V10_REASON", "진행 결정 이유"), f("V10_SAFETY", "안전 안내"),
@@ -87,7 +87,7 @@ export function validateVisitPayload(payload: VisitInput, submission: SubmittedA
   const definition = definitionByVersion(submission.definitionVersion);
   if (!definition) return { valid: false, fieldErrors: { definitionVersion: "이 질문지 버전은 확인할 수 없습니다." } };
   const originalTypes = (submission.answers.C01 ?? []) as readonly ConcernType[];
-  if (!originalTypes.every((t) => payload.confirmedTypes.includes(t))) error("confirmedTypes", "환자가 선택한 유형은 해제할 수 없습니다.");
+  if (!originalTypes.every((t) => payload.confirmedTypes.includes(t))) error("confirmedTypes", "고객이 선택한 유형은 해제할 수 없습니다.");
   const complete = payload.completionState === "COMPLETE";
   for (const [key, value] of Object.entries(payload.fields)) {
     const field = visitFields.find((f) => f.id === key);

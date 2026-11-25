@@ -1,3 +1,4 @@
+import PrimeVue from "primevue/config";
 import { createPinia } from "pinia";
 import { flushPromises,mount } from "@vue/test-utils";
 import { createMemoryHistory,createRouter } from "vue-router";
@@ -9,7 +10,7 @@ import { useSessionStore } from "../../stores/session";
 import { auditSearchSchema } from "@outfoot/contracts";
 import { ApiError } from "../../services/http";
 import AdminRecordsPanel from "./AdminRecordsPanel.vue";
-import { appRoot, bodyButton, bodyFind, bodyGet } from "../../test/dom";
+import { appRoot, bodyButton, bodyFind, bodyGet, chooseOption } from "../../test/dom";
 const api=vi.hoisted(()=>({search:vi.fn(),audit:vi.fn(),history:vi.fn(),remove:vi.fn(),logins:vi.fn(),users:vi.fn()}));
 vi.mock("../../services/adminRecords",()=>({searchAdminRecords:api.search,searchAuditRecords:api.audit,getAdminHistory:api.history,deleteConsultation:api.remove,listRecentLogins:api.logins}));
 vi.mock("../../services/adminUsers",async original=>({...await original<object>(),listAdminUsers:api.users}));
@@ -18,7 +19,7 @@ const record={id,patientId:id,patientName:"T16 합성 고객",sequence:1,practit
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.splice(0).forEach(w => w.unmount()); document.body.innerHTML = ""; });
 beforeEach(()=>{vi.resetAllMocks();api.users.mockResolvedValue({users:[{id,displayName:"합성 관리자",status:"ACTIVE"}]});api.search.mockResolvedValue({records:[record],nextCursor:null});api.audit.mockResolvedValue({records:[],nextCursor:null,authenticationCoverage:"SUCCESS_ONLY"});api.history.mockResolvedValue({record,items:[],nextCursor:null});});
-async function open(pinia=createPinia()){if(useSessionStore(pinia).status!=="authenticated")await signInForTest(pinia,"ADMIN");const router=createRouter({history:createMemoryHistory(),routes:[{path:"/:pathMatch(.*)*",component:{template:"<div />"}}]});await router.push('/admin/records/consultations');const w=mount(AdminRecordsPanel,{attachTo:appRoot(),props:{mode:"records"},global:{plugins:[pinia,router]}});mounted.push(w);await flushPromises();return{w,pinia,session:useSessionStore(pinia)};}
+async function open(pinia=createPinia()){if(useSessionStore(pinia).status!=="authenticated")await signInForTest(pinia,"ADMIN");const router=createRouter({history:createMemoryHistory(),routes:[{path:"/:pathMatch(.*)*",component:{template:"<div />"}}]});await router.push('/admin/records/consultations');const w=mount(AdminRecordsPanel,{attachTo:appRoot(),props:{mode:"records"},global:{plugins:[pinia,router,PrimeVue]}});mounted.push(w);await flushPromises();return{w,pinia,session:useSessionStore(pinia)};}
 describe("T16 실제 API 관리자 화면",()=>{
  it("실패 수집 범위·미확인 행위자를 표시하고 로그아웃 시 제거",async()=>{
   api.audit.mockResolvedValue({records:[{id,occurredAt:record.createdAt,actorType:'UNVERIFIED',actorId:null,actorName:null,action:'LOGIN_FAILED',entityType:'APP_USER',entityId:id,consultationId:null,result:'FAILED',requestId:null,source:'AUTH_HOOK',summary:[]}],nextCursor:null,authenticationCoverage:'PASSWORD_FAILURES',passwordFailureCollection:{runtimeStatus:'UNVERIFIED',lastCollectedAt:record.createdAt}});
@@ -45,7 +46,7 @@ it("uses PC tables, inline filters and separate open/menu actions", async () => 
  const { w } = await open();
  expect(w.find(".data-list").exists()).toBe(true); expect(w.find(".record-cards").exists()).toBe(false);
  expect(w.findAll('.filter-chips input').map(i => i.attributes('value'))).toEqual(['ALL','ACTIVE','DELETED']);
- expect(w.find('details.filter-more select').exists()).toBe(true);
+ expect(w.find('details.filter-more [role="combobox"]').exists()).toBe(true);
  expect(w.get('tbody a').text()).toBe('상담 열기'); expect(w.get('tbody details summary').text()).toBe('⋯');
  expect(w.find('tbody .row-link').exists()).toBe(false);
  await w.get('tbody details button').trigger('click'); await flushPromises(); expect(bodyGet('.side-panel').text()).toContain('상담 개정 이력');
@@ -86,7 +87,7 @@ it("discards a late page when filters change during its load", async () => {
 });
 it.each([0,503])("locks cancellation, Escape and reason while outcome is unknown (%s)", async status => {
  const { w } = await open(); await w.get('[data-test="delete-open"]').trigger('click');
- const dialog=bodyGet('[role="alertdialog"]'); expect(dialog.text()).toContain('환자'); expect(dialog.text()).toContain('상담일');
+ const dialog=bodyGet('[role="alertdialog"]'); expect(dialog.text()).toContain('고객'); expect(dialog.text()).toContain('상담일');
  expect(bodyGet('[data-test="confirm"]').attributes('disabled')).toBeDefined(); await dialog.get('textarea').setValue('합성 중복');
  api.remove.mockRejectedValueOnce(new ApiError(status,status?'INTERNAL_ERROR':'NETWORK_ERROR')); await bodyGet('[data-test="confirm"]').trigger('click'); await flushPromises();
  expect(bodyButton('취소').attributes('disabled')).toBeDefined(); expect(dialog.get('textarea').attributes('disabled')).toBeDefined();
@@ -170,9 +171,11 @@ it('P3-1: deletion success reloads applied conditions without submitting drafts'
 });
 it('P3-1: audit chips keep applied actor/result/dates until filter apply', async () => {
  const {w}=await open();await w.setProps({mode:'audit'});await flushPromises();
- const selects=w.findAll('details.filter-more select');await selects[0].setValue(id);await selects[1].setValue('FAILED');await w.findAll('input[type="date"]')[0].setValue('2026-11-01');
+ await w.get('details.filter-more summary').trigger('click');
+ const actor=w.get('#admin-audit-actor'),result=w.get('#admin-audit-result');
+ await chooseOption(actor,'합성 관리자 · 사용 중');await chooseOption(result,'실패');await w.findAll('input[type="date"]')[0].setValue('2026-11-01');
  await w.get('input[value="LOGIN_FAILED"]').setValue();await flushPromises();expect(api.audit.mock.lastCall?.[0]).toEqual({cursor:null,action:'LOGIN_FAILED'});expect(w.get('details.filter-more summary').text()).toContain('(0)');
  await w.get('details.filter-more button[type="submit"]').trigger('click');await flushPromises();expect(api.audit.mock.lastCall?.[0]).toEqual({cursor:null,action:'LOGIN_FAILED',actorId:id,result:'FAILED',from:'2026-11-01'});expect(w.get('details.filter-more summary').text()).toContain('(3)');
- await selects[0].setValue('');await selects[1].setValue('SUCCEEDED');await w.findAll('input[type="date"]')[0].setValue('2026-11-02');await w.get('input[value="ACCOUNT"]').setValue();await flushPromises();
+ await chooseOption(actor,'전체');await chooseOption(result,'성공');await w.findAll('input[type="date"]')[0].setValue('2026-11-02');await w.get('input[value="ACCOUNT"]').setValue();await flushPromises();
  expect(api.audit.mock.lastCall?.[0]).toEqual({cursor:null,actorType:'STAFF',entityType:'APP_USER',actorId:id,result:'FAILED',from:'2026-11-01'});expect(w.get('details.filter-more summary').text()).toContain('(3)');
 });

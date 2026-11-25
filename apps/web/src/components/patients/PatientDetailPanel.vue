@@ -7,12 +7,13 @@ import DataList from "../lists/DataList.vue";
 import { defaultStepFor, workSteps } from "../../app/workSteps";
 import UiBreadcrumb from "../ui/UiBreadcrumb.vue";
 import UiNotice from "../ui/UiNotice.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import DuplicateCandidates from "./DuplicateCandidates.vue";
 import LeaveGuardDialog from "./LeaveGuardDialog.vue";
 import PatientForm from "./PatientForm.vue";
 import { draftChanged, draftFromDetail, readDraft, type PatientDraft } from "./patientDraft";
-import { ageText, concernText, consultationStatusLabel, consultationStatusTone, decisionLabel, formatDate, formatDateTime, phoneText, sexLabel } from "./patientFormat";
+import { addressText, ageText, concernText, consultationStatusLabel, consultationStatusTone, decisionLabel, formatDate, formatDateTime, phoneText, sexLabel } from "./patientFormat";
 import { ApiError } from "../../services/http";
 import { getPatient, listPatientConsultations, updatePatient } from "../../services/patients";
 import { useSessionStore } from "../../stores/session";
@@ -38,7 +39,10 @@ const historyState = ref<"loading" | "ready" | "error">("loading");
  * 이 화면은 환자 ID로 새로 만들어지므로(PatientsPage :key) 다른 환자로 이동하면 "전체"로 돌아갑니다.
  */
 const statusFilter = ref<"ALL" | ConsultationStatus>("ALL");
-const statusOptions = consultationStatusSchema.options;
+const statusOptions: ReadonlyArray<{ value: "ALL" | ConsultationStatus; label: string }> = [
+  { value: "ALL", label: "전체" },
+  ...consultationStatusSchema.options.map((value) => ({ value, label: consultationStatusLabel[value] })),
+];
 const visibleConsultations = computed(() => (statusFilter.value === "ALL" ? consultations.value : consultations.value.filter((item) => item.status === statusFilter.value)));
 const historyCount = computed(() => (statusFilter.value === "ALL"
   ? `전체 ${consultations.value.length}회`
@@ -96,7 +100,7 @@ function errorText(error: unknown): string {
   if (!(error instanceof ApiError)) return "요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
   if (error.code === "NETWORK_ERROR") return "서버 응답을 받지 못했습니다. 잠시 후 다시 시도해 주세요.";
   if (error.code === "INVALID_RESPONSE") return "서버 응답 형식이 올바르지 않습니다.";
-  if (error.code === "CONFIG_INVALID") return "환자 기능의 서버 설정이 필요합니다. 운영 담당자에게 확인을 요청해 주세요.";
+  if (error.code === "CONFIG_INVALID") return "고객 기능의 서버 설정이 필요합니다. 운영 담당자에게 확인을 요청해 주세요.";
   return error.message;
 }
 
@@ -133,7 +137,7 @@ async function loadHistory(): Promise<void> {
 }
 
 onMounted(() => {
-  if (usePatientListStore().takeNotice(props.patientId) === "CREATED") pageMessage.value = { tone: "success", title: "환자를 등록했습니다", body: "'새 상담 접수'로 이 환자의 상담을 시작할 수 있습니다." };
+  if (usePatientListStore().takeNotice(props.patientId) === "CREATED") pageMessage.value = { tone: "success", title: "고객을 등록했습니다", body: "'새 상담 접수'로 이 고객의 상담을 시작할 수 있습니다." };
   void loadPatient();
   void loadHistory();
 });
@@ -178,7 +182,7 @@ async function showLatest(): Promise<void> {
     if (disposed || accessHandled(error)) return;
     if (error instanceof ApiError && error.code === "NOT_FOUND") {
       gone.value = true;
-      editMessage.value = { tone: "danger", title: "환자를 찾을 수 없습니다", body: "삭제되었거나 접근할 수 없는 환자입니다. 저장 결과를 확인할 수 없으니 환자 목록에서 다시 확인해 주세요." };
+      editMessage.value = { tone: "danger", title: "고객을 찾을 수 없습니다", body: "삭제되었거나 접근할 수 없는 고객입니다. 저장 결과를 확인할 수 없으니 고객 목록에서 다시 확인해 주세요." };
       return;
     }
     latestFailed.value = true;
@@ -203,11 +207,11 @@ async function save(): Promise<void> {
   errors.value = localErrors;
   if (!fields) return;
   if (overLimit.value) {
-    editMessage.value = { tone: "danger", title: "같은 번호 후보를 모두 확인할 수 없어 저장할 수 없습니다", body: `바꾼 번호로 등록된 다른 환자가 ${candidateTotal.value}명입니다. 전화번호를 확인하거나 운영 담당자에게 문의해 주세요.` };
+    editMessage.value = { tone: "danger", title: "같은 번호 후보를 모두 확인할 수 없어 저장할 수 없습니다", body: `바꾼 번호로 등록된 다른 고객이 ${candidateTotal.value}명입니다. 전화번호를 확인하거나 운영 담당자에게 문의해 주세요.` };
     return;
   }
   if (candidates.value && !acknowledged.value) {
-    editMessage.value = { tone: "warning", title: "중복 후보를 먼저 확인해 주세요", body: "같은 사람이면 저장하지 말고 기존 환자를 확인하고, 다른 사람이면 확인란을 선택한 뒤 다시 저장해 주세요." };
+    editMessage.value = { tone: "warning", title: "중복 후보를 먼저 확인해 주세요", body: "같은 사람이면 저장하지 말고 기존 고객을 확인하고, 다른 사람이면 확인란을 선택한 뒤 다시 저장해 주세요." };
     return;
   }
   saving.value = true;
@@ -219,7 +223,7 @@ async function save(): Promise<void> {
     currentness.value = "CURRENT";
     cancelEdit();
     pageMessage.value = result.changed
-      ? { tone: "success", title: "환자 정보를 저장했습니다", body: "변경 내용이 기록되었습니다." }
+      ? { tone: "success", title: "고객 정보를 저장했습니다", body: "변경 내용이 기록되었습니다." }
       : { tone: "info", title: "바뀐 내용이 없습니다", body: "저장된 값과 같아 변경하지 않았습니다." };
   } catch (error) {
     if (disposed || accessHandled(error)) return;
@@ -233,13 +237,13 @@ async function save(): Promise<void> {
       candidateTotal.value = error.duplicateCandidateTotal;
       candidatesForPhone.value = draft.value?.phone.trim() ?? "";
       acknowledged.value = false;
-      editMessage.value = { tone: "warning", title: "아직 저장하지 않았습니다", body: "바꾼 전화번호로 등록된 다른 환자가 있습니다. 아래 후보를 확인해 주세요." };
+      editMessage.value = { tone: "warning", title: "아직 저장하지 않았습니다", body: "바꾼 전화번호로 등록된 다른 고객이 있습니다. 아래 후보를 확인해 주세요." };
     } else if (error.code === "VALIDATION_ERROR") {
       errors.value = { ...error.fieldErrors };
       editMessage.value = { tone: "danger", title: "입력값을 확인해 주세요", body: error.fieldErrors.version ?? error.fieldErrors._unknown ?? "표시된 항목을 고친 뒤 다시 저장해 주세요." };
     } else if (error.code === "NOT_FOUND") {
       gone.value = true;
-      editMessage.value = { tone: "danger", title: "환자를 찾을 수 없습니다", body: "삭제되었거나 접근할 수 없는 환자입니다. 환자 목록에서 다시 확인해 주세요." };
+      editMessage.value = { tone: "danger", title: "고객을 찾을 수 없습니다", body: "삭제되었거나 접근할 수 없는 고객입니다. 고객 목록에서 다시 확인해 주세요." };
     } else if (error.code === "NETWORK_ERROR" || error.code === "INVALID_RESPONSE" || (error.status >= 500 && error.code !== "CONFIG_INVALID")) {
       editMessage.value = { tone: "danger", title: "저장 결과를 확인하지 못했습니다", body: "저장됐을 수 있습니다. 입력은 그대로 두었습니다. 아래 현재 저장값과 비교해, 이미 반영됐으면 수정을 취소하고 아니면 현재 값으로 다시 시작해 주세요." };
       await showLatest();
@@ -260,30 +264,30 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
 <template>
   <div class="page-stack">
     <template v-if="loadState === 'loading'">
-      <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '환자 관리', to: '/patients' }, { label: '환자 상세' }]" /><h1>환자 상세</h1></div></div>
-      <UiNotice live title="불러오는 중">환자 정보를 불러오고 있습니다.</UiNotice>
+      <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '고객 관리', to: '/patients' }, { label: '고객 상세' }]" /><h1>고객 상세</h1></div></div>
+      <UiNotice live title="불러오는 중">고객 정보를 불러오고 있습니다.</UiNotice>
     </template>
 
     <template v-else-if="loadState === 'not-found'">
-      <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '환자 관리', to: '/patients' }, { label: '환자 상세' }]" /><h1>환자를 찾을 수 없습니다</h1></div></div>
-      <div class="empty-panel"><strong>환자를 찾을 수 없습니다</strong><p>삭제되었거나 다른 기관의 환자이거나 주소가 올바르지 않습니다.</p><RouterLink class="secondary-link" to="/patients">환자 목록으로</RouterLink></div>
+      <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '고객 관리', to: '/patients' }, { label: '고객 상세' }]" /><h1>고객을 찾을 수 없습니다</h1></div></div>
+      <div class="empty-panel"><strong>고객을 찾을 수 없습니다</strong><p>삭제되었거나 다른 기관의 고객이거나 주소가 올바르지 않습니다.</p><RouterLink class="secondary-link" to="/patients">고객 목록으로</RouterLink></div>
     </template>
 
     <template v-else-if="loadState === 'error'">
-      <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '환자 관리', to: '/patients' }, { label: '환자 상세' }]" /><h1>환자 상세</h1></div></div>
-      <UiNotice live tone="danger" title="환자 정보를 불러오지 못했습니다">{{ loadError }}</UiNotice>
-      <div class="action-row"><button class="secondary-button" type="button" @click="loadState = 'loading'; loadPatient(); loadHistory()">다시 시도</button><RouterLink class="text-link" to="/patients">환자 목록으로</RouterLink></div>
+      <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '고객 관리', to: '/patients' }, { label: '고객 상세' }]" /><h1>고객 상세</h1></div></div>
+      <UiNotice live tone="danger" title="고객 정보를 불러오지 못했습니다">{{ loadError }}</UiNotice>
+      <div class="action-row"><button class="secondary-button" type="button" @click="loadState = 'loading'; loadPatient(); loadHistory()">다시 시도</button><RouterLink class="text-link" to="/patients">고객 목록으로</RouterLink></div>
     </template>
 
     <template v-else-if="patient">
       <div class="page-heading">
         <div>
-          <UiBreadcrumb :items="[{ label: '환자 관리', to: '/patients' }, { label: patient.name }]" />
+          <UiBreadcrumb :items="[{ label: '고객 관리', to: '/patients' }, { label: patient.name }]" />
           <h1>{{ patient.name }}</h1>
           <p class="muted">{{ phoneText(patient.phone) }} · {{ sexLabel(patient.sex) }} · {{ ageText(patient) }}</p>
         </div>
         <div class="heading-actions">
-          <RouterLink class="quiet-link" to="/patients">환자 목록으로</RouterLink>
+          <RouterLink class="quiet-link" to="/patients">고객 목록으로</RouterLink>
           <RouterLink class="primary-link" :to="`/consultations/new?patientId=${patient.id}`">새 상담 접수</RouterLink>
         </div>
       </div>
@@ -311,6 +315,10 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
                 <template v-else>전화번호 확인 불가 <small class="muted">(저장된 값을 읽지 못함 · 운영 담당자 확인 필요)</small></template>
               </dd>
             </div>
+            <div v-if="patient.address">
+              <dt>주소</dt>
+              <dd>{{ addressText(patient.address) }}</dd>
+            </div>
             <div><dt>성별</dt><dd>{{ sexLabel(patient.sex) }}</dd></div>
             <div><dt>{{ patient.birthYear !== null ? '출생연도' : '나이' }}</dt><dd>{{ ageText(patient) }}</dd></div>
             <div><dt>등록일</dt><dd>{{ formatDate(patient.createdAt) }}</dd></div>
@@ -319,7 +327,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
         </template>
         <form v-else-if="draft" class="form-stack" novalidate @submit.prevent="save">
           <p v-if="patient.phone.status === 'NOT_PROVIDED'" class="field-help">저장된 전화번호가 없습니다. 저장하려면 전화번호를 입력해 주세요(필수, 제안).</p>
-          <p v-else-if="patient.phone.status === 'UNREADABLE'" class="field-help">저장된 전화번호를 읽을 수 없습니다. 번호를 다시 입력해 저장하면 새로 암호화해 저장합니다(같은 번호여도 저장됨). 여러 환자에서 같은 문제가 보이면 운영 담당자에게 알려 주세요.</p>
+          <p v-else-if="patient.phone.status === 'UNREADABLE'" class="field-help">저장된 전화번호를 읽을 수 없습니다. 번호를 다시 입력해 저장하면 새로 암호화해 저장합니다(같은 번호여도 저장됨). 여러 고객에서 같은 문제가 보이면 운영 담당자에게 알려 주세요.</p>
           <PatientForm v-model="draft" id-prefix="edit" :errors="errors" :disabled="saving" age-label="등록 시 나이" :age-help="`등록일(${formatDate(patient.createdAt)}) 기준 나이입니다.`" />
           <DuplicateCandidates v-if="candidates" v-model:acknowledged="acknowledged" :candidates="candidates" :total="candidateTotal" :disabled="saving" action-label="저장" />
           <UiNotice v-if="editMessage" live :title="editMessage.title" :tone="editMessage.tone">{{ editMessage.body }}</UiNotice>
@@ -350,12 +358,13 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
         <div v-else-if="consultations.length === 0" class="empty-panel"><strong>상담 이력이 없습니다</strong><p>새 상담을 접수하면 첫 회차가 만들어집니다.</p><RouterLink class="secondary-link" :to="`/consultations/new?patientId=${patient.id}`">새 상담 접수</RouterLink></div>
         <template v-else>
           <div class="filter-bar filter-bar--short">
-            <label for="history-status-filter">진행 상태
-              <select id="history-status-filter" v-model="statusFilter" aria-describedby="history-count">
-                <option value="ALL">전체</option>
-                <option v-for="status in statusOptions" :key="status" :value="status">{{ consultationStatusLabel[status] }}</option>
-              </select>
-            </label>
+            <UiSelect
+              id="history-status-filter"
+              v-model="statusFilter"
+              label="진행 상태"
+              :options="statusOptions"
+              described-by="history-count"
+            />
           </div>
           <div v-if="visibleConsultations.length === 0" class="empty-panel">
             <strong>{{ statusFilter === 'ALL' ? '' : consultationStatusLabel[statusFilter] }} 상태의 회차가 없습니다</strong>
@@ -365,11 +374,11 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
           <DataList v-else :rows="visibleConsultations" :columns="historyColumns" :row-to="historyTo" :next-action="historyAction" label="상담 회차">
             <template #cell-round="{ row }">
               <strong>{{ row.sequence }}회</strong><small class="num">{{ formatDate(row.createdAt) }}</small>
-              <span class="list-tablet-detail">{{ concernText(row.concernTypes.patientSelected) || '환자 미선택' }}<span v-if="row.concernTypes.practitionerConfirmed.length"> · 시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</span></span>
+              <span class="list-tablet-detail">{{ concernText(row.concernTypes.patientSelected) || '고객 미선택' }}<span v-if="row.concernTypes.practitionerConfirmed.length"> · 시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</span></span>
               <span class="list-tablet-detail">결론 {{ row.finalDecision ? decisionLabel[row.finalDecision] : '미확정' }}</span>
             </template>
             <template #cell-type="{ row }">
-              {{ concernText(row.concernTypes.patientSelected) || '환자 미선택' }}
+              {{ concernText(row.concernTypes.patientSelected) || '고객 미선택' }}
               <small v-if="row.concernTypes.practitionerConfirmed.length">시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</small>
             </template>
             <template #cell-status="{ row }">
@@ -381,7 +390,7 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
             <template #cell-safety="{ row }">{{ safetySummary(row) }}</template>
             <template #card="{ row }">
               <div class="record-card-head"><strong>{{ row.sequence }}회 · {{ formatDate(row.createdAt) }}</strong><UiStatusBadge :label="consultationStatusLabel[row.status]" :tone="consultationStatusTone[row.status]" /></div>
-              <p>{{ concernText(row.concernTypes.patientSelected) || '환자 미선택' }}<span v-if="row.concernTypes.practitionerConfirmed.length"> · 시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</span></p>
+              <p>{{ concernText(row.concernTypes.patientSelected) || '고객 미선택' }}<span v-if="row.concernTypes.practitionerConfirmed.length"> · 시술자 확인: {{ concernText(row.concernTypes.practitionerConfirmed) }}</span></p>
               <p class="muted">{{ row.practitioner.displayName }} · {{ isMine(row) ? '내 담당 · ' : '' }}{{ row.canEdit ? '수정 가능' : '조회 전용' }}</p>
               <p>결론 {{ row.finalDecision ? decisionLabel[row.finalDecision] : '미확정' }} · {{ safetySummary(row) }}</p>
             </template>
@@ -392,8 +401,8 @@ const isMine = (item: PatientConsultation) => item.practitioner.id === session.m
 
     <LeaveGuardDialog
       v-if="guard.pending.value" :pending="guard.pending.value"
-      unsaved-title="저장하지 않은 변경이 있습니다" unsaved-text="환자 정보에서 바꾼 내용이 아직 저장되지 않았습니다. 자동으로 저장되지 않습니다."
-      busy-text="이동한 뒤에는 이 환자 상세를 다시 열어 저장값을 확인할 수 있습니다."
+      unsaved-title="저장하지 않은 변경이 있습니다" unsaved-text="고객 정보에서 바꾼 내용이 아직 저장되지 않았습니다. 자동으로 저장되지 않습니다."
+      busy-text="이동한 뒤에는 이 고객 상세를 다시 열어 저장값을 확인할 수 있습니다."
       @stay="guard.stay()" @leave="guard.pending.value?.reason === 'UNSAVED' ? guard.leave(cancelEdit) : guard.leave()"
     />
   </div>

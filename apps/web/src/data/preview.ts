@@ -57,14 +57,14 @@ const closedVisitRecord: PreviewVisitRecord = {
   decision: "보류", decisionReason: "합성 예시 · 보류 사유", decisionSafety: "합성 예시 · 안전 안내",
 };
 
-// 합성 시안 환자. ID는 supabase/seed.sql의 합성 환자 ID와 같습니다(이름도 같음). T05부터 환자 화면은 실제 API로 연결되어,
+// 합성 시안 고객. ID는 supabase/seed.sql의 합성 환자 ID와 같습니다. T05부터 고객 화면은 실제 API로 연결되어,
 // 합성 상담 화면의 환자 링크가 로컬 seed 환자 상세로 열립니다. 전화번호 등 아래 값은 시안 표시용이며 실제 DB 값이 아닙니다.
 export const patients: PreviewPatient[] = [
-  { id: "00000000-0000-4000-8000-0000000000a1", name: "합성 환자 가", phone: "010-****-1201", birth: "1984", sex: "여성", registered: "2026-09-01" },
-  { id: "00000000-0000-4000-8000-0000000000a2", name: "합성 환자 나", phone: "010-****-5402", birth: "1972", sex: "남성", registered: "2026-08-20" },
-  { id: "00000000-0000-4000-8000-0000000000a3", name: "합성 환자 다", phone: "010-****-7833", birth: "1990", sex: "여성", registered: "2026-08-02" },
-  { id: "00000000-0000-4000-8000-0000000000a4", name: "합성 환자 라", phone: "010-****-2364", birth: "1968", sex: "남성", registered: "2026-07-17" },
-  { id: "00000000-0000-4000-8000-0000000000a5", name: "합성 환자 마", phone: "010-****-8555", birth: "1987", sex: "여성", registered: "2026-07-01" },
+  { id: "00000000-0000-4000-8000-0000000000a1", name: "합성 고객 가", phone: "010-****-1201", birth: "1984", sex: "여성", registered: "2026-09-01" },
+  { id: "00000000-0000-4000-8000-0000000000a2", name: "합성 고객 나", phone: "010-****-5402", birth: "1972", sex: "남성", registered: "2026-08-20" },
+  { id: "00000000-0000-4000-8000-0000000000a3", name: "합성 고객 다", phone: "010-****-7833", birth: "1990", sex: "여성", registered: "2026-08-02" },
+  { id: "00000000-0000-4000-8000-0000000000a4", name: "합성 고객 라", phone: "010-****-2364", birth: "1968", sex: "남성", registered: "2026-07-17" },
+  { id: "00000000-0000-4000-8000-0000000000a5", name: "합성 고객 마", phone: "010-****-8555", birth: "1987", sex: "여성", registered: "2026-07-01" },
 ];
 
 export const consultations: PreviewConsultation[] = [
@@ -82,7 +82,7 @@ export const consultations: PreviewConsultation[] = [
 export const patientFor = (consultation: PreviewConsultation) => patients.find((patient) => patient.id === consultation.patientId)!;
 export const consultationFor = (id: unknown) => consultations.find((item) => item.id === id);
 export const patientById = (id: unknown) => patients.find((item) => item.id === id);
-export const typeLabel = (types: ConcernType[]) => types.length === 0 ? "환자 미선택" : types.length === 2 ? "발톱 + 통증·인솔" : types[0] === "NAIL" ? "발톱" : "통증·인솔";
+export const typeLabel = (types: ConcernType[]) => types.length === 0 ? "고객 미선택" : types.length === 2 ? "발톱 + 통증·인솔" : types[0] === "NAIL" ? "발톱" : "통증·인솔";
 export const statusLabel: Record<ConsultationStatus, string> = {
   INTAKE: "접수",
   QUESTIONNAIRE: "사전질문",

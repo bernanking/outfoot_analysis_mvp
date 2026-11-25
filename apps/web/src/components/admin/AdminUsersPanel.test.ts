@@ -1,3 +1,4 @@
+import PrimeVue from "primevue/config";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, DOMWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +8,7 @@ import { createAppRouter, installSessionRedirect } from "../../router";
 import { useSessionStore } from "../../stores/session";
 import { installFakeAdminApi, seedAdminUsers } from "../../test/adminApi";
 import { signInForTest, syntheticMe } from "../../test/session";
-import { appRoot, bodyFind, bodyGet, topModalLayer } from "../../test/dom";
+import { appRoot, bodyFind, bodyGet, chooseOption, closeOptionList, openOptions, topModalLayer } from "../../test/dom";
 
 vi.mock("../../services/consultations", () => ({ searchConsultations: vi.fn(async () => ({ mode: "ALL", consultations: [], nextCursor: null })) }));
 
@@ -34,7 +35,7 @@ async function openUsers(options: Parameters<typeof installFakeAdminApi>[0] = {}
   stops.push(installSessionRedirect(router));
   await router.push("/admin/users");
   await router.isReady();
-  const wrapper = mount(AdminPage, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
+  const wrapper = mount(AdminPage, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } });
   mounted.push(wrapper);
   await flushPromises();
   return { wrapper, router, api, session: useSessionStore(pinia) };
@@ -100,18 +101,31 @@ describe("사용자 목록: 실제 API 연결", () => {
   it("ends the session and returns to login when a change is refused because the caller was deactivated", async () => {
     const { wrapper, router, api, session } = await openUsers();
     const dialog = await openAccount(wrapper, "시술자 김");
-    await dialog.get("select").setValue("ADMIN");
+    await chooseOption(dialog.get('[role="combobox"]'), "관리자");
     await button(wrapper, "역할 변경").trigger("click");
     api.failNext("PATCH", "/admin/users/", { status: 403, code: "ACCOUNT_DISABLED" });
     await button(wrapper, "관리자로 변경 확정").trigger("click");
     await flushPromises();
     expect(session.status).toBe("anonymous");
     expect(session.notice).toBe("DISABLED");
-    expect(router.currentRoute.value.name).toBe("login");
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("login"));
   });
 });
 
 describe("사용자 등록", () => {
+  it("closes the role dropdown before the registration dialog on Escape", async () => {
+    const { wrapper } = await openUsers();
+    await button(wrapper, "사용자 등록").trigger("click");
+    const dialog = bodyGet('[role="dialog"]');
+    const role = dialog.get("#admin-create-role");
+    const options = await openOptions(role);
+    expect(dialog.element.contains(options.element)).toBe(true);
+    await closeOptionList(role);
+    expect(document.body.contains(dialog.element)).toBe(true);
+    await role.trigger("keydown", { key: "Escape", code: "Escape" });
+    expect(bodyFind('[role="dialog"]')).toBeNull();
+  });
+
   it("validates on the client, shows the normalized id, and never sends organization or role grounds", async () => {
     const { wrapper, api } = await openUsers();
     await button(wrapper, "사용자 등록").trigger("click");
@@ -123,7 +137,7 @@ describe("사용자 등록", () => {
     expect(api.adminRequests().filter((request) => request.method === "POST")).toHaveLength(0);
     await dialog.findAll("input")[1].setValue("  New.Staff ");
     expect(dialog.text()).toContain("저장될 아이디: new.staff");
-    await dialog.get("select").setValue("ADMIN");
+    await chooseOption(dialog.get('[role="combobox"]'), "관리자");
     await dialog.get("form").trigger("submit");
     await flushPromises();
     const post = api.adminRequests().find((request) => request.method === "POST")!;
@@ -289,7 +303,7 @@ describe("계정 상태·역할·비밀번호", () => {
     const dialog = await openAccount(wrapper, "시술자 이");
     // 다른 관리자가 그사이 비밀번호를 초기화해 버전이 올라간 상황(화면은 아직 이전 버전)
     api.state.users = api.state.users.map((user) => user.loginId === "practitioner.lee" ? { ...user, passwordChangeRequired: true, version: 3 } : user);
-    await dialog.get("select").setValue("ADMIN");
+    await chooseOption(dialog.get('[role="combobox"]'), "관리자");
     await button(wrapper, "역할 변경").trigger("click");
     await button(wrapper, "관리자로 변경 확정").trigger("click");
     await flushPromises();
@@ -298,7 +312,7 @@ describe("계정 상태·역할·비밀번호", () => {
     expect(rowFor(wrapper, "시술자 이").text()).toContain("임시 비밀번호");
     expect(rowFor(wrapper, "시술자 이").text()).toContain("시술자");
     // 다시 불러온 최신 버전으로 재시도하면 반영
-    await dialog.get("select").setValue("ADMIN");
+    await chooseOption(dialog.get('[role="combobox"]'), "관리자");
     await button(wrapper, "역할 변경").trigger("click");
     await button(wrapper, "관리자로 변경 확정").trigger("click");
     await flushPromises();
@@ -329,7 +343,7 @@ describe("계정 상태·역할·비밀번호", () => {
     expect(dialog.text()).toContain("본인 계정의 상태·역할·비밀번호는 이 화면에서 바꿀 수 없습니다");
     expect(button(wrapper, "계정 사용 중지").attributes("disabled")).toBeDefined();
     expect(button(wrapper, "비밀번호 초기화").attributes("disabled")).toBeDefined();
-    expect(dialog.get("select").attributes("disabled")).toBeDefined();
+    expect(dialog.get('[role="combobox"]').attributes("aria-disabled")).toBe("true");
   });
 
   it("resumes or cancels an unfinished creation", async () => {

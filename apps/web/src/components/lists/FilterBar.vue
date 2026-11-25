@@ -8,7 +8,7 @@ import { useMediaQuery } from "../../app/useMediaQuery";
 const props = withDefaults(defineProps<{
   query: string; chip?: string; chips?: Array<{ value: string; label: string }>;
   moreCount?: number; moreLayout?: "responsive" | "inline";
-  id?: string; label?: string; error?: string; busy?: boolean;
+  id?: string; label?: string; placeholder?: string; searchLabelHidden?: boolean; error?: string; busy?: boolean;
   help?: string; chipLegend?: string; showSearch?: boolean; disabled?: boolean; maxLength?: number;
 }>(), { chips: () => [], chip: undefined, id: undefined, error: undefined, moreCount: 0, moreLayout: "responsive", label: "이름 또는 전화번호", help: "이름은 일부만, 전화번호는 전체 번호로 찾습니다(뒤 네 자리 검색 없음).", chipLegend: "진행 상태", showSearch: true, disabled: false, maxLength: 60 });
 const emit = defineEmits<{ "update:query": [value: string]; "update:chip": [value: string]; submit: [source: "search" | "chip"] }>();
@@ -40,12 +40,14 @@ watch(panelMode, () => {
   <form class="filter-bar list-filter" role="search" @submit.prevent="emit('submit', 'search')">
     <fieldset class="list-filter-fields" :disabled="disabled">
       <legend class="sr-only">목록 조건</legend>
-      <div v-if="showSearch" class="list-filter-search">
-        <UiField :id="inputId" :label="label" :error="error" :help="error ? undefined : help">
-          <template #default="field"><input :id="field.id" :value="query" type="search" :maxlength="maxLength" autocomplete="off" :aria-invalid="field.invalid" :aria-describedby="field.describedBy" @input="emit('update:query', ($event.target as HTMLInputElement).value)"></template>
+      <div v-if="showSearch" class="list-filter-search" :class="{ 'list-filter-search--label-hidden': searchLabelHidden, 'list-filter-search--with-action': slots.searchAction }">
+        <UiField :id="inputId" :label="label" :label-hidden="searchLabelHidden" :error="error" :help="error ? undefined : help">
+          <template #default="field"><input :id="field.id" :value="query" type="search" :placeholder="placeholder" :maxlength="maxLength" autocomplete="off" :aria-invalid="field.invalid" :aria-describedby="field.describedBy" @input="emit('update:query', ($event.target as HTMLInputElement).value)"></template>
         </UiField>
         <button class="secondary-button" type="submit" :disabled="busy">검색</button>
+        <div v-if="slots.searchAction" class="list-filter-search-action"><slot name="searchAction" /></div>
       </div>
+      <div v-if="slots.searchFilters" class="list-filter-search-options"><slot name="searchFilters" /></div>
       <div v-if="chips.length" class="filter-chips">
         <UiChoiceGroup :id="`${inputId}-status`" :model-value="chip" :options="chips" :legend="chipLegend" @update:model-value="choose" />
       </div>
@@ -63,9 +65,67 @@ watch(panelMode, () => {
 <style scoped>
 .filter-bar.list-filter { display: flex; flex-direction: column; gap: 16px; }
 .list-filter-fields { display: flex; flex-direction: column; gap: 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
-.list-filter-search { display: flex; align-items: flex-start; gap: 12px; }
-.list-filter-search > .ui-field { flex: 1; min-width: 0; }
-.list-filter-search > button { margin-top: 27px; flex-shrink: 0; }
+.list-filter-search { --search-input-row: 2; --search-label-height: var(--space-5); display: flex; align-items: flex-start; gap: 12px; }
+.list-filter-search--label-hidden { --search-input-row: 1; --search-label-height: 0px; }
+.list-filter-search > .ui-field { flex: 1; min-width: 0; display: grid; }
+.list-filter-search--with-action { column-gap: clamp(var(--space-1), 2vw, var(--space-3)); }
+.list-filter-search-action {
+  flex-shrink: 0;
+  margin-block-start: var(--search-label-height);
+}
+.list-filter-search :deep(.label-row:not(.sr-only)) {
+  display: block;
+  min-height: var(--space-5);
+  color: var(--color-ink-soft);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+.list-filter-search :deep(input) {
+  grid-area: var(--search-input-row) / 1;
+  padding-inline-start: calc(var(--space-5) + var(--space-3));
+  border-radius: var(--radius-pill);
+}
+.list-filter-search > .ui-field::before,
+.list-filter-search > .ui-field::after {
+  grid-area: var(--search-input-row) / 1;
+  align-self: center;
+  justify-self: start;
+  z-index: 1;
+  color: var(--color-ink-soft);
+  pointer-events: none;
+  content: "" / "";
+}
+.list-filter-search > .ui-field::before {
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  margin-inline-start: var(--space-3);
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  transform: translateY(-2px);
+}
+.list-filter-search > .ui-field::after {
+  width: 7px;
+  height: 2px;
+  margin-inline-start: 21px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: translateY(4px) rotate(45deg);
+}
+.list-filter-search :deep(input[aria-invalid="true"]) {
+  border-color: var(--color-danger);
+}
+.list-filter-search :deep(.field-help),
+.list-filter-search :deep(.field-error) { margin-top: var(--space-1); }
+.list-filter-search > button { margin-top: var(--search-label-height); flex-shrink: 0; }
+.list-filter-search > button:not(:disabled) {
+  border-color: transparent;
+  background: var(--color-selected);
+  color: var(--color-brand-hover);
+}
+.list-filter-search > button:hover:not(:disabled) {
+  background: var(--color-selected-hover);
+}
 .filter-more summary { width: fit-content; min-height: 44px; padding: 10px 0; color: var(--color-brand); cursor: pointer; font-weight: 600; }
 .filter-more-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 16px; padding-block: 12px; }
 .filter-more-fields :deep(label) { display: grid; align-content: start; gap: 6px; font-weight: 600; }

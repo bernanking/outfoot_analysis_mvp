@@ -54,7 +54,7 @@ const fieldMessages: Record<string, string> = {
   scope: "작업함 조회 범위를 선택해 주세요.",
   queue: "작업함 묶음을 확인해 주세요.",
   practitionerId: "담당 시술자를 선택해 주세요. 사용 중인 같은 기관 시술자만 지정할 수 있습니다.",
-  expectedSequence: "회차 정보가 없습니다. 환자를 다시 선택해 주세요.",
+  expectedSequence: "회차 정보가 없습니다. 고객을 다시 선택해 주세요.",
   requestKey: "접수 요청 정보가 올바르지 않습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.",
   version: "화면의 버전 정보가 없습니다. 상담을 새로 고친 뒤 다시 시도해 주세요.",
   expectedOpenLinkId: "링크 상태 정보가 올바르지 않습니다. 상담을 새로 고친 뒤 다시 시도해 주세요.",
@@ -183,7 +183,7 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
       const after = input.cursor ? decodeListCursor(input.cursor, fieldMessages.cursor) : undefined;
       let mode: ConsultationSearchResponse["mode"] = "ALL";
       const filter: ConsultationSearchFilter = { organizationId: principal.organizationId, after, limit: limit + 1 };
-      if (raw !== "" && looksLikePhone(raw)) {
+      if (raw !== "" && input.queryMode !== "NAME" && looksLikePhone(raw)) {
         const phone = normalizePatientPhone(raw);
         if (phone === null) {
           throw new RouteError(400, "VALIDATION_ERROR", {

@@ -11,6 +11,7 @@ import { formatDateTime } from '../patients/patientFormat';
 import DataList from '../lists/DataList.vue';
 import FilterBar from '../lists/FilterBar.vue';
 import UiSidePanel from '../ui/UiSidePanel.vue';
+import UiSelect from '../ui/UiSelect.vue';
 import UiConfirmDialog from '../ui/UiConfirmDialog.vue';
 import UiField from '../ui/UiField.vue';
 import { adminLabel } from './adminLabels';
@@ -20,6 +21,19 @@ const records=ref<AdminRecord[]>([]),audits=ref<AuditRecord[]>([]),history=ref<A
 const busy=ref(false),fresh=ref(false),error=ref(''),notice=ref(''),reason=ref(''),next=ref<AuditSearch['cursor']>(null),coverage=ref('');
 const loading=ref(false),auditChip=ref('STAFF');
 const staff=ref<AdminUser[]>([]),staffError=ref(false);
+const allOption = { value: '', label: '전체' };
+const staffOptions = computed(() => [
+ allOption,
+ ...staff.value.map((user) => ({ value: user.id, label: `${user.displayName} · ${adminLabel(user.status)}` })),
+]);
+const statusOptions = [
+ allOption,
+ ...consultationStatusSchema.options.map((value) => ({ value, label: adminLabel(value) })),
+];
+const resultOptions = [
+ allOption,
+ ...['SUCCEEDED', 'FAILED', 'OUTCOME_UNKNOWN', 'REQUESTED'].map((value) => ({ value, label: adminLabel(value) })),
+];
 const lastFailureCollectedAt=ref<string|null>(null);
 async function loadStaff(g:number){try{const r=await listAdminUsers();if(valid(g)){staff.value=r.users;staffError.value=false;}}catch{if(valid(g)){staff.value=[];staffError.value=true;}}}
 const filters=reactive({query:'',practitionerId:'',status:'',deletion:'ALL',from:'',to:'',nail:false,pain:false,actorId:'',actorType:'',action:'',entityType:'',result:''});
@@ -28,6 +42,7 @@ const appliedFilters = ref({ ...filters });
 let generation=0,disposed=false;
 const allowed=computed(()=>session.status==='authenticated'&&session.isAdmin);
 const pending=computed(()=>Object.values(requests.pending));
+const filtersDisabled = computed(() => (busy.value && !loading.value) || pending.value.length > 0);
 function valid(g:number){return !disposed&&generation===g&&allowed.value;}
 async function fail(cause:unknown,g:number){if(!valid(g))return;fresh.value=false;
  error.value=cause instanceof ApiError&&cause.code==='VERSION_CONFLICT'?'다른 변경이 먼저 반영됐습니다. 다시 조회하고 대상과 사유를 확인해 주세요.':cause instanceof ApiError&&cause.code==='INVALID_STATE'?'이미 삭제되었거나 처리할 수 없는 상담입니다. 다시 조회해 주세요.':'기록을 조회하지 못했습니다. 최신 상태를 다시 확인해 주세요.';
@@ -131,18 +146,18 @@ onUnmounted(()=>{disposed=true;generation++;});
       <div v-for="p in pending" :key="p.record.id" class="pending-note"><strong>삭제 결과 확인 필요 · {{ p.record.patientName }} {{ p.record.sequence }}회</strong><button v-if="!selected" data-test="delete-recover" class="secondary-button" :disabled="busy" @click="remove(p.record.id)">같은 요청으로 결과 확인</button></div>
       <FilterBar
         v-model:query="filters.query" :chip="mode === 'records' ? filters.deletion : auditChip" :chips="mode === 'records' ? recordChips : auditChips"
-        :show-search="mode === 'records'" label="환자 이름" help="환자 이름의 일부로 찾습니다." :max-length="80" :chip-legend="mode === 'records' ? '삭제 여부' : '기록 분류'"
-        more-layout="inline" :more-count="moreCount" :disabled="(busy && !loading) || pending.length > 0" @update:chip="chooseChip" @submit="submit"
+        :show-search="mode === 'records'" label="고객 이름" help="고객 이름의 일부로 찾습니다." :max-length="80" :chip-legend="mode === 'records' ? '삭제 여부' : '기록 분류'"
+        more-layout="inline" :more-count="moreCount" :disabled="filtersDisabled" @update:chip="chooseChip" @submit="submit"
       >
         <template #more>
           <template v-if="mode === 'records'">
-            <label>담당자<select v-model="filters.practitionerId"><option value="">전체</option><option v-for="u in staff" :key="u.id" :value="u.id">{{ u.displayName }} · {{ adminLabel(u.status) }}</option></select></label>
-            <label>상담 상태<select v-model="filters.status"><option value="">전체</option><option v-for="s in consultationStatusSchema.options" :key="s" :value="s">{{ adminLabel(s) }}</option></select></label>
+            <UiSelect id="admin-record-practitioner" v-model="filters.practitionerId" label="담당자" :options="staffOptions" :disabled="filtersDisabled" />
+            <UiSelect id="admin-record-status" v-model="filters.status" label="상담 상태" :options="statusOptions" :disabled="filtersDisabled" />
             <div role="group" aria-label="상담 유형"><label><input v-model="filters.nail" type="checkbox">발톱</label><label><input v-model="filters.pain" type="checkbox">통증·인솔</label></div>
           </template>
           <template v-else>
-            <label>행위자(시술자·관리자)<select v-model="filters.actorId"><option value="">전체</option><option v-for="u in staff" :key="u.id" :value="u.id">{{ u.displayName }} · {{ adminLabel(u.status) }}</option></select></label>
-            <label>결과<select v-model="filters.result"><option value="">전체</option><option value="SUCCEEDED">{{ adminLabel('SUCCEEDED') }}</option><option value="FAILED">{{ adminLabel('FAILED') }}</option><option value="OUTCOME_UNKNOWN">{{ adminLabel('OUTCOME_UNKNOWN') }}</option><option value="REQUESTED">{{ adminLabel('REQUESTED') }}</option></select></label>
+            <UiSelect id="admin-audit-actor" v-model="filters.actorId" label="행위자(시술자·관리자)" :options="staffOptions" :disabled="filtersDisabled" />
+            <UiSelect id="admin-audit-result" v-model="filters.result" label="결과" :options="resultOptions" :disabled="filtersDisabled" />
           </template>
           <label>시작일<input v-model="filters.from" type="date"></label><label>종료일<input v-model="filters.to" type="date"></label>
           <button class="secondary-button" type="submit">필터 적용</button>
@@ -159,7 +174,7 @@ onUnmounted(()=>{disposed=true;generation++;});
       <p v-if="fresh && !count">조건에 맞는 기록이 없습니다.</p>
       <DataList
         v-if="mode === 'records' && records.length" :rows="records" :cards="false" label="상담 기록"
-        :columns="[{ key: 'patient', label: '환자·회차·유형' }, { key: 'status', label: '담당자·상태·결론' }, { key: 'date', label: '상담일·최근 수정' }, { key: 'deletion', label: '삭제 정보' }, { key: 'actions', label: '행동' }]"
+        :columns="[{ key: 'patient', label: '고객·회차·유형' }, { key: 'status', label: '담당자·상태·결론' }, { key: 'date', label: '상담일·최근 수정' }, { key: 'deletion', label: '삭제 정보' }, { key: 'actions', label: '행동' }]"
       >
         <template #primary="{ row: r }">{{ r.patientName }} · {{ r.sequence }}회<small>{{ r.concernTypes.map(adminLabel).join(' · ') }}</small></template>
         <template #cell-status="{ row: r }">{{ r.practitionerName }}<small>{{ adminLabel(r.status) }} · {{ r.finalDecision ? adminLabel(r.finalDecision) : '미확정' }}</small></template>
@@ -195,10 +210,10 @@ onUnmounted(()=>{disposed=true;generation++;});
         <p>기록은 조회 전용입니다. 원답·확인값·분석 작업·확정 개정을 구분합니다.</p><AdminHistoryView :items="history.items" />
         <button v-if="history.nextCursor" class="secondary-button" :disabled="busy" @click="openHistory(history.record.id, history.nextCursor)">다음 이력 페이지</button>
       </UiSidePanel>
-      <UiSidePanel v-if="selectedAudit" :open="true" title="감사 기록 상세" @update:open="selectedAudit=null"><p>{{ adminLabel(selectedAudit.action) }} · {{ adminLabel(selectedAudit.result) }} · {{ selectedAudit.source }}</p><section v-if="selectedAudit.archive" data-test="archive-detail"><p>과거 합성 기록 · 전체 원본 로그의 사본이 아닙니다. 최근 로그인에 반영하지 않습니다.</p><p>원본 {{ selectedAudit.archive.sourceSystem }} / {{ selectedAudit.archive.stream }} · {{ selectedAudit.archive.sourceInstance }}</p><p>원본 사건 {{ selectedAudit.archive.originalEventId }}</p><p>발생시각 {{ formatDateTime(selectedAudit.occurredAt) }} · 수입시각 {{ formatDateTime(selectedAudit.archive.importedAt) }}</p><p>당시 수집 범위: {{ selectedAudit.archive.coverage }} · 당시 확인된 기관 귀속</p></section><p v-if="selectedAudit.action==='LOGIN_FAILED'">인증 서버가 확인한 대상 계정이며 로그인 시도 행위자는 미확인입니다. 이 사건은 비밀번호 불일치이며 수집기 오류를 뜻하지 않습니다.</p><p>대상 {{ selectedAudit.entityId }} · 요청 {{ selectedAudit.requestId??'수집 없음' }}</p><dl><template v-for="s in selectedAudit.summary" :key="s.label"><dt>{{ adminLabel(s.label) }}</dt><dd>{{ adminLabel(s.value) }}</dd></template></dl><button v-if="selectedAudit.consultationId" class="secondary-button" @click="openAuditHistory(selectedAudit)">해당 원본·개정 확인</button><RouterLink v-else-if="selectedAudit.entityType==='APP_USER'" to="/admin/users">사용자 관리</RouterLink><RouterLink v-else-if="selectedAudit.entityType==='PATIENT'" :to="`/patients/${selectedAudit.entityId}`">환자 상세</RouterLink></UiSidePanel>
+      <UiSidePanel v-if="selectedAudit" :open="true" title="감사 기록 상세" @update:open="selectedAudit=null"><p>{{ adminLabel(selectedAudit.action) }} · {{ adminLabel(selectedAudit.result) }} · {{ selectedAudit.source }}</p><section v-if="selectedAudit.archive" data-test="archive-detail"><p>과거 합성 기록 · 전체 원본 로그의 사본이 아닙니다. 최근 로그인에 반영하지 않습니다.</p><p>원본 {{ selectedAudit.archive.sourceSystem }} / {{ selectedAudit.archive.stream }} · {{ selectedAudit.archive.sourceInstance }}</p><p>원본 사건 {{ selectedAudit.archive.originalEventId }}</p><p>발생시각 {{ formatDateTime(selectedAudit.occurredAt) }} · 수입시각 {{ formatDateTime(selectedAudit.archive.importedAt) }}</p><p>당시 수집 범위: {{ selectedAudit.archive.coverage }} · 당시 확인된 기관 귀속</p></section><p v-if="selectedAudit.action==='LOGIN_FAILED'">인증 서버가 확인한 대상 계정이며 로그인 시도 행위자는 미확인입니다. 이 사건은 비밀번호 불일치이며 수집기 오류를 뜻하지 않습니다.</p><p>대상 {{ selectedAudit.entityId }} · 요청 {{ selectedAudit.requestId??'수집 없음' }}</p><dl><template v-for="s in selectedAudit.summary" :key="s.label"><dt>{{ adminLabel(s.label) }}</dt><dd>{{ adminLabel(s.value) }}</dd></template></dl><button v-if="selectedAudit.consultationId" class="secondary-button" @click="openAuditHistory(selectedAudit)">해당 원본·개정 확인</button><RouterLink v-else-if="selectedAudit.entityType==='APP_USER'" to="/admin/users">사용자 관리</RouterLink><RouterLink v-else-if="selectedAudit.entityType==='PATIENT'" :to="`/patients/${selectedAudit.entityId}`">고객 상세</RouterLink></UiSidePanel>
       <UiConfirmDialog
         v-if="selected" title="상담 삭제 확인" confirm-label="상담 삭제" :busy="busy" :cancel-disabled="!!requests.pending[selected.id]"
-        :confirm-disabled="!reason.trim() || !fresh || !!requests.pending[selected.id]" :target="[{ label: '환자', value: selected.patientName }, { label: '회차', value: `${selected.sequence}회` }, { label: '상담일', value: formatDateTime(selected.createdAt) }]"
+        :confirm-disabled="!reason.trim() || !fresh || !!requests.pending[selected.id]" :target="[{ label: '고객', value: selected.patientName }, { label: '회차', value: `${selected.sequence}회` }, { label: '상담일', value: formatDateTime(selected.createdAt) }]"
         @cancel="!busy && !requests.pending[selected.id] && (selected = null)" @confirm="remove()"
       >
         <p>연결된 질문지·파일·분석·최종본은 일반 업무 화면에서 숨겨지고 원본과 개정은 보존됩니다. 논리삭제는 개인정보의 실제 파기나 백업 삭제가 아닙니다.</p>

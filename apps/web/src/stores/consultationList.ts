@@ -2,10 +2,14 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import type { ConsultationStatusFilter, ConsultationSearchRequest } from "@outfoot/contracts";
 
+export type ConsultationHistoryFilters = Required<Pick<ConsultationSearchRequest, "query" | "status" | "assignee" | "concernType" | "safety">>;
+
 // 상담 목록의 검색어·조건 기억(T06). 환자 이름·전화번호가 브라우저 주소·방문 기록·정적 호스팅 요청 기록에 남지 않도록 URL에 넣지 않고
 // 이 탭의 메모리에만 둡니다(새로 고침하면 사라짐). 로그인 세션이 끝나면 지웁니다(다음 사용자에게 남지 않게).
 export const useConsultationListStore = defineStore("consultationList", () => {
   const query = ref("");
+  const draftQuery = ref<string | null>(null);
+  const historyRequest = ref<ConsultationHistoryFilters | null>(null);
   const status = ref<ConsultationStatusFilter>("ALL");
   /** ALL · MINE · 담당자 ID */
   const assignee = ref<string>("ALL");
@@ -20,11 +24,13 @@ export const useConsultationListStore = defineStore("consultationList", () => {
   }
   function reset(): void {
     query.value = "";
+    draftQuery.value = null;
+    historyRequest.value = null;
     status.value = "ALL";
     assignee.value = "ALL";
     concernType.value = "ALL";
     safety.value = "ALL";
     pendingNotice.value = null;
   }
-  return { query, status, assignee, concernType, safety, pendingNotice, takeNotice, reset };
+  return { query, draftQuery, historyRequest, status, assignee, concernType, safety, pendingNotice, takeNotice, reset };
 });

@@ -4,6 +4,7 @@ import { RouterLink } from "vue-router";
 import { questionnaireLinkTtlHours, type ConsultationAssigneesResponse, type ConsultationDetail } from "@outfoot/contracts";
 import UiDialog from "../ui/UiDialog.vue";
 import UiNotice from "../ui/UiNotice.vue";
+import UiSelect from "../ui/UiSelect.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
 import { consultationStatusLabel, formatDateTime, phoneText } from "../patients/patientFormat";
@@ -37,6 +38,18 @@ const copyState = ref<"idle" | "copied" | "failed">("idle");
 const busy = ref<"issue" | "revoke" | "reassign" | null>(null);
 const confirm = ref<"reissue" | "revoke" | null>(null);
 const assignees = ref<ConsultationAssigneesResponse["assignees"]>([]);
+const assigneeOptions = computed(() => {
+  const practitioner = consultation.value?.practitioner;
+  if (!practitioner) return [];
+  const options = assignees.value.map((person) => ({
+    value: person.id,
+    label: person.id === practitioner.id ? `${person.displayName}(현재)` : person.displayName,
+  }));
+  if (!options.some((option) => option.value === practitioner.id)) {
+    options.unshift({ value: practitioner.id, label: `${practitionerText(practitioner)}(현재)` });
+  }
+  return options;
+});
 /** 담당자 후보 목록 상태(관리자만 불러옴). 실패를 "지정할 시술자 없음"으로 보이지 않도록 빈 목록(ready)과 구분합니다(2026-10-06 검토 보완). */
 const assigneeState = ref<"idle" | "loading" | "ready" | "error">("idle");
 const assigneeError = ref("");
@@ -54,11 +67,11 @@ const permissions = computed(() => consultation.value?.permissions ?? { canEdit:
 const openLinkId = computed(() => (link.value && (link.value.state === "ACTIVE" || link.value.state === "EXPIRED") ? link.value.id : null));
 const issuedNow = computed(() => (issued.value && link.value?.id === issued.value.linkId && link.value.state === "ACTIVE" ? issued.value : null));
 const linkGuide = computed(() => {
-  if (!link.value) return "아직 질문지 링크가 없습니다. 링크를 발급해 환자에게 전달합니다.";
-  if (link.value.state === "ACTIVE") return issuedNow.value ? "링크를 복사해 환자에게 전달합니다." : "유효한 링크가 있습니다. 링크 원문은 발급 직후에만 볼 수 있어, 다시 전달하려면 재발급해 주세요(이전 링크는 폐기됩니다).";
+  if (!link.value) return "아직 질문지 링크가 없습니다. 링크를 발급해 고객에게 전달합니다.";
+  if (link.value.state === "ACTIVE") return issuedNow.value ? "링크를 복사해 고객에게 전달합니다." : "유효한 링크가 있습니다. 링크 원문은 발급 직후에만 볼 수 있어, 다시 전달하려면 재발급해 주세요(이전 링크는 폐기됩니다).";
   if (link.value.state === "EXPIRED") return "기존 링크는 유효 시간이 지나 사용할 수 없습니다. 새 링크를 발급해 전달합니다.";
   if (link.value.state === "REVOKED") return "기존 링크는 폐기되어 사용할 수 없습니다. 필요하면 새 링크를 발급합니다.";
-  return "환자가 질문지를 제출했습니다. 제출된 링크로는 다시 제출할 수 없습니다.";
+  return "고객이 질문지를 제출했습니다. 제출된 링크로는 다시 제출할 수 없습니다.";
 });
 /** 링크를 다룰 수 없는 이유(서버가 준 권한·단계로 설명). */
 const linkLockedReason = computed(() => {
@@ -125,7 +138,7 @@ async function issue(): Promise<void> {
     consultation.value = result.consultation;
     currentness.value = "CURRENT";
     issued.value = result.consultation.questionnaireLink ? { linkId: result.consultation.questionnaireLink.id, url: questionnaireLinkUrl(result.token) } : null;
-    linkMessage.value = { tone: "success", title: expected ? "새 링크를 발급했습니다" : "질문지 링크를 발급했습니다", body: expected ? "이전 링크는 폐기되어 더는 쓸 수 없습니다. 아래 링크를 복사해 환자에게 전달해 주세요." : "아래 링크를 복사해 환자에게 전달해 주세요." };
+    linkMessage.value = { tone: "success", title: expected ? "새 링크를 발급했습니다" : "질문지 링크를 발급했습니다", body: expected ? "이전 링크는 폐기되어 더는 쓸 수 없습니다. 아래 링크를 복사해 고객에게 전달해 주세요." : "아래 링크를 복사해 고객에게 전달해 주세요." };
   } catch (error) {
     if (disposed) return;
     if (!(await guard.settleLeave()) || disposed || sessionEnded(error)) return;
@@ -217,7 +230,7 @@ async function copyLink(): Promise<void> {
 
 onMounted(async () => {
   const notice = useConsultationListStore().takeNotice(props.consultationId);
-  if (notice === "CREATED") pageMessage.value = { tone: "success", title: "상담을 접수했습니다", body: "질문지 링크를 발급해 환자에게 전달할 수 있습니다." };
+  if (notice === "CREATED") pageMessage.value = { tone: "success", title: "상담을 접수했습니다", body: "질문지 링크를 발급해 고객에게 전달할 수 있습니다." };
   if (notice === "REPLAYED") pageMessage.value = { tone: "info", title: "이미 접수된 상담입니다", body: "앞선 접수 요청이 처리되어 있어 새 회차를 만들지 않고 그 상담을 열었습니다." };
   await load();
 });
@@ -262,7 +275,7 @@ onMounted(async () => {
             </label>
             <div class="action-row">
               <button class="primary-button" type="button" @click="copyLink">링크 복사</button>
-              <span v-if="copyState === 'copied'" class="muted" role="status">복사했습니다. 환자에게 직접 전달해 주세요.</span>
+              <span v-if="copyState === 'copied'" class="muted" role="status">복사했습니다. 고객에게 직접 전달해 주세요.</span>
               <span v-else-if="copyState === 'failed'" class="field-error" role="alert">자동으로 복사하지 못했습니다. 위 칸을 선택해 직접 복사해 주세요.</span>
             </div>
             <p class="field-help">이 링크 원문은 지금만 표시됩니다. 화면을 떠나거나 새로 고치면 다시 볼 수 없으니, 다시 전달하려면 재발급해 주세요.</p>
@@ -281,17 +294,19 @@ onMounted(async () => {
           </div>
           <p v-else-if="linkLockedReason" class="field-help">{{ linkLockedReason }}</p>
           <p class="muted">링크는 {{ questionnaireLinkTtlHours }}시간 동안 한 번 제출할 수 있습니다. 재발급하면 이전 링크는 쓸 수 없습니다. 링크는 직접 전달해 주세요.</p>
-          <p class="field-help">발급한 링크에서 환자가 사전질문을 작성·제출할 수 있습니다. 제출한 원답은 상담 작업에서 확인합니다.</p>
+          <p class="field-help">발급한 링크에서 고객이 사전질문을 작성·제출할 수 있습니다. 제출한 원답은 상담 작업에서 확인합니다.</p>
         </section>
         <section v-if="permissions.canReassign" class="surface-card form-stack" aria-labelledby="intake-assignee-title">
           <h2 id="intake-assignee-title">담당자 변경</h2>
           <form v-if="permissions.canReassign" class="filter-bar filter-bar--short" @submit.prevent="reassign">
-            <label for="intake-reassign">담당자 변경(관리자)
-              <select id="intake-reassign" v-model="assigneeChoice" :disabled="busy !== null || currentness !== 'CURRENT' || assigneeState !== 'ready'" aria-describedby="intake-reassign-state">
-                <option v-if="!assignees.some((item) => item.id === consultation!.practitioner.id)" :value="consultation.practitioner.id">{{ practitionerText(consultation.practitioner) }}(현재)</option>
-                <option v-for="person in assignees" :key="person.id" :value="person.id">{{ person.displayName }}{{ person.id === consultation.practitioner.id ? '(현재)' : '' }}</option>
-              </select>
-            </label>
+            <UiSelect
+              id="intake-reassign"
+              v-model="assigneeChoice"
+              label="담당자 변경(관리자)"
+              :options="assigneeOptions"
+              :disabled="busy !== null || currentness !== 'CURRENT' || assigneeState !== 'ready'"
+              described-by="intake-reassign-state"
+            />
             <div class="action-row"><button class="secondary-button" type="submit" :disabled="busy !== null || currentness !== 'CURRENT' || assigneeState !== 'ready' || assigneeChoice === consultation.practitioner.id">{{ busy === 'reassign' ? '바꾸는 중…' : '담당자 변경' }}</button></div>
           </form>
           <div v-if="permissions.canReassign" id="intake-reassign-state">
@@ -310,7 +325,7 @@ onMounted(async () => {
       <section class="surface-card form-stack" aria-labelledby="intake-summary-title">
         <h2 id="intake-summary-title">상담 요약</h2>
         <dl class="detail-grid">
-          <div><dt>환자</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patient.id}`">{{ consultation.patient.name }}</RouterLink> <small class="muted">{{ phoneText(consultation.patient.phone) }}</small></dd></div>
+          <div><dt>고객</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patient.id}`">{{ consultation.patient.name }}</RouterLink> <small class="muted">{{ phoneText(consultation.patient.phone) }}</small></dd></div>
           <div><dt>회차</dt><dd>{{ consultation.sequence }}회</dd></div>
           <div><dt>담당자</dt><dd>{{ practitionerText(consultation.practitioner) }}</dd></div>
           <div><dt>접수</dt><dd>{{ formatDateTime(consultation.createdAt) }}</dd></div>
@@ -323,7 +338,7 @@ onMounted(async () => {
     </template>
 
     <UiDialog v-if="confirm === 'reissue'" title="링크를 재발급할까요?" @close="confirm = null">
-      <p>새 링크를 만들면 지금 링크는 즉시 폐기되어 환자가 열 수 없습니다. 이미 전달한 링크가 있다면 새 링크를 다시 전달해 주세요.</p>
+      <p>새 링크를 만들면 지금 링크는 즉시 폐기되어 고객이 열 수 없습니다. 이미 전달한 링크가 있다면 새 링크를 다시 전달해 주세요.</p>
       <div class="action-bar">
         <button class="secondary-button" type="button" @click="confirm = null">취소</button>
         <button class="primary-button" type="button" @click="issue">재발급</button>

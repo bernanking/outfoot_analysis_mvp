@@ -240,9 +240,8 @@ export const patientPaths = {
   consultations: (patientId: string) => `/patients/${encodeURIComponent(patientId)}/consultations`,
 } as const;
 
-// 전화번호 정규화(P31): NFKC → 공백·하이픈·마침표·괄호 제거 → 국가번호 +82는 0으로(+82 뒤의 0은 하나 무시) → 국내 번호만 허용.
-// 허용: 02로 시작하면 9~10자리, 그 밖의 0으로 시작하는 번호는 10~11자리(휴대전화·지역번호·070 등). 해외 번호·대표번호(1588 등)는 받지 않습니다.
-// 저장·중복 확인·검색은 정규화한 숫자열 기준이며, 원문 입력 형태는 저장하지 않습니다.
+// 국내 번호는 기존 숫자열을 유지합니다. 해외 번호는 +와 국가번호를 포함하는 숫자열로 저장합니다.
+// 검색·중복 확인도 같은 정규화 규칙을 사용합니다.
 const phoneCharacters = /^[0-9+\-().\s]+$/;
 const domesticPhone = /^(?:02\d{7,8}|0[13-9]\d{8,9})$/;
 
@@ -252,13 +251,19 @@ export function looksLikePhone(raw: string): boolean {
   return text.length > 0 && phoneCharacters.test(text) && /\d/.test(text);
 }
 
-/** 정규화한 국내 전화번호(숫자만) 또는 형식이 맞지 않으면 null. 값은 오류 메시지에 넣지 않습니다. */
+/** 정규화한 전화번호 또는 형식이 맞지 않으면 null. 값은 오류 메시지에 넣지 않습니다. */
 export function normalizePatientPhone(raw: string): string | null {
   const text = raw.normalize("NFKC").trim();
   if (!phoneCharacters.test(text)) return null;
   let digits = text.replace(/[\s\-().]/g, "");
   if (digits.startsWith("+82")) digits = `0${digits.slice(3).replace(/^0/, "")}`;
-  return domesticPhone.test(digits) ? digits : null;
+  return domesticPhone.test(digits) || /^\+[1-9]\d{6,14}$/.test(digits) ? digits : null;
+}
+
+/** 고객 검색용 뒤 네 자리. 전체 번호 입력·저장에는 적용하지 않습니다. */
+export function normalizePatientPhoneTail(raw: string): string | null {
+  const text = raw.normalize("NFKC").trim();
+  return /^\d{4}$/.test(text) ? text : null;
 }
 
 function phoneGroups(digits: string): [string, string, string] {
@@ -268,11 +273,12 @@ function phoneGroups(digits: string): [string, string, string] {
 
 /** 화면 표시 형식(예: 010-1234-5678, 02-123-4567). 정규화한 번호만 넣습니다. */
 export function formatPatientPhone(digits: string): string {
-  return phoneGroups(digits).join("-");
+  return digits.startsWith("+") ? digits : phoneGroups(digits).join("-");
 }
 
 /** 마스킹 표시(예: 010-****-5678). 가운데 자리 수를 드러내지 않도록 항상 별 4개입니다. */
 export function maskPatientPhone(digits: string): string {
+  if (digits.startsWith("+")) return `+****-${digits.slice(-4)}`;
   const [head, , tail] = phoneGroups(digits);
   return `${head}-****-${tail}`;
 }
@@ -283,7 +289,7 @@ export const patientNameSchema = z.string().max(200).transform((value) => value.
 export const patientPhoneInputSchema = z.string().max(40).transform((value, context) => {
   const normalized = normalizePatientPhone(value);
   if (normalized === null) {
-    context.addIssue({ code: "custom", message: "국내 전화번호 형식이 아닙니다." });
+    context.addIssue({ code: "custom", message: "전화번호 형식을 확인해 주세요." });
     return z.NEVER;
   }
   return normalized;
@@ -308,10 +314,33 @@ export const patientDuplicateCandidateLimit = 50;
 /** 사용자가 중복이 아니라고 확인한 후보 환자 ID. 서버는 후보 전체 중 이 목록에 없는 후보가 하나라도 있으면 저장하지 않습니다. */
 export const acknowledgedDuplicateIdsSchema = z.array(z.uuid()).max(patientDuplicateCandidateLimit);
 
+const requiredAddressLine = z.string().trim().min(1).max(160);
+const optionalAddressLine = requiredAddressLine.optional();
+
+export const patientAddressSchema = z.discriminatedUnion("residence", [
+  z.strictObject({
+    residence: z.literal("DOMESTIC"),
+    postalCode: z.string().trim().regex(/^\d{5}$/).optional(),
+    addressLine1: requiredAddressLine,
+    addressLine2: optionalAddressLine,
+  }),
+  z.strictObject({
+    residence: z.literal("OVERSEAS"),
+    country: z.string().regex(/^[A-Z]{2}$/).refine((value) => value !== "KR"),
+    postalCode: z.string().trim().min(1).max(20).optional(),
+    city: requiredAddressLine,
+    region: optionalAddressLine,
+    addressLine1: requiredAddressLine,
+    addressLine2: optionalAddressLine,
+  }),
+]);
+export type PatientAddress = z.infer<typeof patientAddressSchema>;
+
 /** POST /patients. 전화번호는 필수(구현 제안). 같은 번호 환자가 있으면 409 PATIENT_DUPLICATE_CANDIDATES. */
 export const patientCreateRequestSchema = z.strictObject({
   name: patientNameSchema,
   phone: patientPhoneInputSchema,
+  address: patientAddressSchema.optional(),
   sex: patientSexSchema.nullable().default(null),
   birthYear: patientBirthYearSchema.nullable().default(null),
   ageAtRegistration: patientAgeSchema.nullable().default(null),
@@ -335,7 +364,7 @@ export const patientUpdateRequestSchema = z.strictObject({
 export type PatientUpdateRequest = z.input<typeof patientUpdateRequestSchema>;
 
 export const patientSearchLimitDefault = 20;
-/** POST /patients/search. query가 비면 전체(최근 등록순), 전화번호 형식이면 전체 번호 일치, 그 밖은 이름 부분 일치. cursor는 앞 응답의 nextCursor. */
+/** POST /patients/search. query가 비면 전체(최근 등록순), 전화번호는 전체 또는 뒤 네 자리 일치, 그 밖은 이름 부분 일치. cursor는 앞 응답의 nextCursor. */
 export const patientSearchRequestSchema = z.strictObject({
   query: z.string().max(60).optional(),
   cursor: z.string().min(1).max(200).optional(),
@@ -382,6 +411,7 @@ export const patientDetailSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1),
   phone: patientPhoneDetailSchema,
+  address: patientAddressSchema.optional(),
   sex: patientSexSchema.nullable(),
   birthYear: z.int().nullable(),
   ageAtRegistration: z.int().nullable(),
@@ -552,12 +582,13 @@ export type ConsultationAssigneesResponse = z.infer<typeof consultationAssignees
 export const consultationStatusFilterSchema = z.union([z.enum(["ALL", "OPEN", "CLOSED"]), consultationStatusSchema]);
 export type ConsultationStatusFilter = z.infer<typeof consultationStatusFilterSchema>;
 /**
- * POST /consultations/search. query는 환자 이름(부분 일치) 또는 전화번호(전체 번호 일치, 뒤 네 자리 검색 없음 P32와 같음).
+ * POST /consultations/search. query는 고객 이름(부분 일치) 또는 전화번호(전체 일치)다. queryMode가 NAME이면 이름만 검색한다.
  * assignee: ALL·MINE(요청자 담당)·담당자 ID. 최근 접수순 커서.
  */
 export const consultationSearchRequestSchema = z.strictObject({
   queue: workQueueKeySchema.optional(),
   query: z.string().max(60).optional(),
+  queryMode: z.literal("NAME").optional(),
   status: consultationStatusFilterSchema.optional(),
   assignee: z.union([z.enum(["ALL", "MINE"]), z.uuid()]).optional(),
   concernType: z.enum(["ALL", "NAIL", "PAIN_INSOLE"]).optional(),

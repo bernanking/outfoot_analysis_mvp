@@ -1,11 +1,12 @@
 import { createPinia, setActivePinia, type Pinia } from "pinia";
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import PrimeVue from "primevue/config";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, RouterView } from "vue-router";
 import { createAppRouter } from "../router";
 import { signInForTest } from "../test/session";
 import { useWorkDraftStore } from "../stores/workDraft";
-import { appRoot, bodyFind, bodyGet } from "../test/dom";
+import { appRoot, bodyFind, bodyGet, chooseOption } from "../test/dom";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => { mounted.forEach((wrapper) => wrapper.unmount()); mounted.length = 0; document.body.innerHTML = ""; });
@@ -18,7 +19,7 @@ async function openApp(path: string, options: { role?: "PRACTITIONER" | "ADMIN";
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: appRoot(), global: { plugins: [pinia, router] } });
+  const wrapper = mount({ components: { RouterView }, template: "<main><RouterView /></main>" }, { attachTo: appRoot(), global: { plugins: [pinia, router, PrimeVue] } });
   mounted.push(wrapper);
   return { wrapper, router, pinia };
 }
@@ -69,10 +70,10 @@ describe("R3 · discard and leave", () => {
     const { wrapper } = await openApp("/consultations/c-104/visit");
     await field(wrapper, "오늘 가장 먼저 다룰 불편과 목표").setValue("합성 주호소");
     await wrapper.get('input[name="visit-change"][value="악화"]').setValue(true);
-    await wrapper.get('select[aria-labelledby="safety-C05-name safety-C05-value-label"]').setValue("있음");
+    await chooseOption(wrapper.get('[role="combobox"][aria-labelledby="safety-C05-name safety-C05-value-label"]'), "있음");
     await wrapper.get('input[type="checkbox"][value="두께"]').setValue(true);
     await wrapper.get('input[name="visit-decision"][value="보류"]').setValue(true);
-    await field(wrapper, "환자에게 전달할 안전 안내").setValue("합성 안내");
+    await field(wrapper, "고객에게 전달할 안전 안내").setValue("합성 안내");
     await wrapper.get('input[type="checkbox"][value="NAIL"]').setValue(false);
     expect(saveStatus(wrapper)).toBe("저장하지 않은 변경 있음");
 
@@ -81,10 +82,10 @@ describe("R3 · discard and leave", () => {
     // c-104는 저장된 방문 기록(합성 예시)이 있으므로 빈 값이 아니라 저장값으로 돌아갑니다.
     expect(field(wrapper, "오늘 가장 먼저 다룰 불편과 목표").element.value).toBe("합성 예시 · 오늘 주호소");
     expect((wrapper.get('input[name="visit-change"][value="악화"]').element as HTMLInputElement).checked).toBe(false);
-    expect((wrapper.get('select[aria-labelledby="safety-C05-name safety-C05-value-label"]').element as HTMLSelectElement).value).toBe("없음");
+    expect(wrapper.get('[role="combobox"][aria-labelledby="safety-C05-name safety-C05-value-label"]').text()).toBe("없음");
     expect((wrapper.get('input[type="checkbox"][value="NAIL"]').element as HTMLInputElement).checked).toBe(true);
     expect((wrapper.get('input[type="checkbox"][value="두께"]').element as HTMLInputElement).checked).toBe(false);
-    expect(wrapper.find('[placeholder="환자에게 전달할 안전 안내"]').exists()).toBe(false);
+    expect(wrapper.find('[placeholder="고객에게 전달할 안전 안내"]').exists()).toBe(false);
   });
 
   it("confirms before leaving, keeps values on 계속 작성, and discards on 저장하지 않고 이동", async () => {
@@ -102,8 +103,7 @@ describe("R3 · discard and leave", () => {
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/consultations/c-102/visit");
     await dialogButton(wrapper, "저장하지 않고 이동").trigger("click");
-    await flushPromises();
-    expect(router.currentRoute.value.path).toBe("/consultations");
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/consultations"));
 
     // 작업 화면을 떠난 뒤에는 이전 화면의 가드가 다른 이동을 막지 않습니다.
     await router.push("/patients");
@@ -119,7 +119,7 @@ describe("R3 · discard and leave", () => {
 describe("R7 · practitioner-confirmed type", () => {
   it("adds confirmed types without changing the patient's selection and shows matching observations", async () => {
     const { wrapper, router } = await openApp("/consultations/c-101/visit");
-    expect(wrapper.get('[data-testid="patient-types"]').text()).toBe("환자 미선택");
+    expect(wrapper.get('[data-testid="patient-types"]').text()).toBe("고객 미선택");
     expect(wrapper.get('[data-testid="confirmed-types"]').text()).toBe("미확인");
     expect(observe(wrapper)).not.toContain("NV01");
 
@@ -134,8 +134,8 @@ describe("R7 · practitioner-confirmed type", () => {
     expect(observe(wrapper)).toContain("PV01");
     // 사진·발도장 탭 상태도 본문과 같은 확인 유형 기준으로 바뀝니다.
     expect(wrapper.findAll(".work-tabs a").find((tab) => tab.text().startsWith("사진·발도장"))!.get(".tab-progress").text()).toBe("미등록");
-    expect(wrapper.get('[data-testid="patient-types"]').text()).toBe("환자 미선택");
-    expect(wrapper.get(".page-heading").text()).toContain("환자 미선택");
+    expect(wrapper.get('[data-testid="patient-types"]').text()).toBe("고객 미선택");
+    expect(wrapper.get(".page-heading").text()).toContain("고객 미선택");
 
     // 탭 이동만으로 사라지지 않고, 이동 전에 저장 여부를 묻습니다.
     await router.push("/consultations/c-101/media");
@@ -158,6 +158,10 @@ describe("R7 · practitioner-confirmed type", () => {
 
     const readonly = await openApp("/consultations/c-103/visit");
     expect(readonly.wrapper.get("fieldset.visit-form").attributes("disabled")).toBeDefined();
+    const score = readonly.wrapper.get('#visit-today-title ~ .field-grid [role="combobox"]');
+    expect(score.attributes("aria-disabled")).toBe("true");
+    await score.trigger("click");
+    expect(score.attributes("aria-expanded")).toBe("false");
     const deleted = await openApp("/consultations/c-106-deleted/visit", { role: "ADMIN" });
     expect(deleted.wrapper.get("fieldset.visit-form").attributes("disabled")).toBeDefined();
   });
@@ -167,7 +171,7 @@ describe("V3 · safety confirmation inputs have distinct names", () => {
   it("links each confirmation value and memo to its question", async () => {
     const { wrapper } = await openApp("/consultations/c-102/visit");
     const nameOf = (element: Element) => (element.getAttribute("aria-labelledby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent?.trim()).join(" ");
-    const values = wrapper.findAll("#visit-safety select").map((select) => nameOf(select.element));
+    const values = wrapper.findAll('#visit-safety [role="combobox"]').map((select) => nameOf(select.element));
     const memos = wrapper.findAll("#visit-safety input").map((input) => nameOf(input.element));
     expect(values).toEqual(["출혈·고름·상처·심한 붓기·열감 확인값", "갑작스러운 색·온도 변화 또는 체중부하 어려움 확인값", "진단·치료 중 건강상태 확인값"]);
     expect(memos).toEqual(["출혈·고름·상처·심한 붓기·열감 확인 메모", "갑작스러운 색·온도 변화 또는 체중부하 어려움 확인 메모", "진단·치료 중 건강상태 확인 메모"]);

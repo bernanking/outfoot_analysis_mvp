@@ -43,13 +43,13 @@ export const draftChanged = (draft: PatientDraft, initial: PatientDraft) => !sam
 const integer = (text: string) => (/^\d{1,4}$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
 
 /** 초안을 요청 값으로 바꿉니다. 항목별 안내(입력값 원문 없음)가 있으면 fields는 null입니다. */
-export function readDraft(draft: PatientDraft): { fields: PatientFields | null; errors: Record<string, string> } {
+export function readDraft(draft: PatientDraft, normalizePhone = normalizePatientPhone): { fields: PatientFields | null; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   const name = patientNameSchema.safeParse(draft.name);
   if (!name.success) errors.name = "이름을 1~50자로 입력해 주세요.";
-  const phone = normalizePatientPhone(draft.phone);
+  const phone = normalizePhone(draft.phone);
   if (draft.phone.trim() === "") errors.phone = "전화번호를 입력해 주세요.";
-  else if (phone === null) errors.phone = "국내 전화번호 형식이 아닙니다(예: 010-1234-5678, 02-123-4567).";
+  else if (phone === null) errors.phone = "전화번호 형식을 확인해 주세요.";
   let birthYear: number | null = null;
   let ageAtRegistration: number | null = null;
   if (draft.ageMode === "BIRTH_YEAR" && draft.birthYear.trim() !== "") {

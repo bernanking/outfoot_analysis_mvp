@@ -1,13 +1,21 @@
 <script setup lang="ts">
-import { onUnmounted,ref,watch } from "vue";
+import { computed,onUnmounted,ref,watch } from "vue";
 import { RouterLink,useRoute } from "vue-router";
 import type { FinalReportPrint,FinalPrintIndex } from "@outfoot/contracts";
 import { getFinalPrint,listFinalPrint } from "../../services/finalReports";
 import { useSessionStore } from "../../stores/session";
 import { consultationErrorText } from "../consultations/consultationFormat";
 import { formatDateTime,concernText } from "../patients/patientFormat";
+import UiSelect from "../ui/UiSelect.vue";
 const props=defineProps<{consultationId:string}>(),route=useRoute(),session=useSessionStore();
 const report=ref<FinalReportPrint|null>(null),index=ref<FinalPrintIndex|null>(null),selected=ref(""),busy=ref(false),error=ref("");
+const revisionOptions = computed(() => {
+ const revisions = index.value;
+ return revisions?.revisions.map(revision => ({
+  value: revision.id,
+  label: `개정 ${revision.revision} · ${revision.id === revisions.currentRevisionId ? "현재 확정본" : "이전 개정"}`,
+ })) ?? [];
+});
 let generation=0,disposed=false;
 const labels={CARE_PLANNED:"관리 검토",NEEDS_MORE_INFO:"추가 확인 필요",REFER_MEDICAL:"의료기관 우선",ON_HOLD:"보류"};
 async function load(){const g=++generation,id=props.consultationId;report.value=null;error.value="";busy.value=true;
@@ -28,7 +36,7 @@ onUnmounted(()=>{disposed=true;generation++;});
       <RouterLink class="secondary-link" :to="`/consultations/${consultationId}/result`">최종결과로 돌아가기</RouterLink>
       <p v-if="error" role="alert">조회 실패 · {{ error }} 인쇄할 최신 문서를 확인하지 못했습니다.</p>
       <p v-if="busy" role="status">확정본 확인 중…</p>
-      <select v-if="index?.revisions.length" v-model="selected" aria-label="인쇄 개정 선택" :disabled="busy" @change="load"><option v-for="r in index.revisions" :key="r.id" :value="r.id">개정 {{ r.revision }} · {{ r.id===index.currentRevisionId?'현재 확정본':'이전 개정' }}</option></select>
+      <UiSelect v-if="revisionOptions.length" v-model="selected" aria-label="인쇄 개정 선택" :options="revisionOptions" :disabled="busy" @change="load" />
       <div class="action-row"><button class="primary-button" :disabled="!report||busy||!!error" @click="print">고객 안내 인쇄</button><button class="secondary-button" :disabled="busy" @click="load">다시 조회</button></div>
       <p v-if="!busy&&!error&&!report">인쇄할 확정본이 없습니다.</p>
     </div>

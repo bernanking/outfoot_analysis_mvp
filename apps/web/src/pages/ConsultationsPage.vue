@@ -1,9 +1,36 @@
 <script setup lang="ts">
+import { RouterLink } from "vue-router";
 import ConsultationListPanel from "../components/consultations/ConsultationListPanel.vue";
+import AdminAttentionCard from "../components/admin/AdminAttentionCard.vue";
+import { useSessionStore } from "../stores/session";
 
-// 상담 관리(S02). T06부터 실제 API에 연결된 상담 목록입니다(2026-09-22~10-05의 합성 시안 목록을 대체).
+const session = useSessionStore();
 </script>
 
 <template>
-  <ConsultationListPanel />
+  <div class="page-stack">
+    <section class="surface-card consultation-worklist" aria-labelledby="consultation-title">
+      <div class="consultation-heading">
+        <h1 id="consultation-title">상담현황</h1>
+        <div class="consultation-actions">
+          <RouterLink class="secondary-link" to="/patients/new">신규 고객</RouterLink>
+          <RouterLink class="primary-link" to="/consultations/new">신규 상담</RouterLink>
+        </div>
+      </div>
+      <ConsultationListPanel />
+    </section>
+    <AdminAttentionCard v-if="session.isAdmin" />
+  </div>
 </template>
+
+<style scoped>
+.consultation-worklist { padding: 24px; min-width: 0; }
+.consultation-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-4); }
+#consultation-title { margin: 0; font-size: var(--text-page-title); font-weight: 700; }
+.consultation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+.consultation-actions a { white-space: nowrap; }
+@media (width < 768px) {
+  .consultation-worklist { padding: 16px; }
+  .consultation-actions a { padding-inline: var(--space-2); }
+}
+</style>

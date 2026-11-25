@@ -1,5 +1,6 @@
 import { createPinia } from "pinia";
 import { mount,flushPromises } from "@vue/test-utils";
+import PrimeVue from "primevue/config";
 import { createMemoryHistory,createRouter } from "vue-router";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
 import { signInForTest } from "../../test/session";
@@ -15,7 +16,7 @@ const response=()=>({consultationId:id,version:3,canEdit:true,mockEligible:true,
 const wrappers:ReturnType<typeof mount>[]=[];
 beforeEach(()=>{vi.clearAllMocks();vi.mocked(listFinalReports).mockResolvedValue(response());vi.mocked(listAiJobs).mockResolvedValue({version:3,canRequest:true,mockEligible:true,jobs:[]});});
 afterEach(()=>{wrappers.forEach(w=>w.unmount());wrappers.length=0;document.body.innerHTML="";vi.unstubAllGlobals();vi.unstubAllEnvs();});
-async function open(){const pinia=createPinia(),auth=await signInForTest(pinia);const router=createRouter({history:createMemoryHistory(),routes:[{path:"/:pathMatch(.*)*",component:{template:"<div />"}}]});await router.push("/consultations/"+id+"/result");await router.isReady();const w=mount(FinalReportsPanel,{attachTo:appRoot(),props:{consultationId:id},global:{plugins:[pinia,router]}});wrappers.push(w);await flushPromises();return{w,pinia,auth};}
+async function open(){const pinia=createPinia(),auth=await signInForTest(pinia);const router=createRouter({history:createMemoryHistory(),routes:[{path:"/:pathMatch(.*)*",component:{template:"<div />"}}]});await router.push("/consultations/"+id+"/result");await router.isReady();const w=mount(FinalReportsPanel,{attachTo:appRoot(),props:{consultationId:id},global:{plugins:[pinia,router,PrimeVue]}});wrappers.push(w);await flushPromises();return{w,pinia,auth};}
 it("loads connected data and requires saving/review before finalization",async()=>{const{w}=await open();expect(w.text()).toContain("합성 검증");expect(w.find('[data-test="finalize"]').attributes("disabled")).toBeDefined();await w.get('input[value="ON_HOLD"]').setValue(true);await w.find('[data-test="summary"]').setValue("수정 중");expect(w.text()).toContain("저장하지 않은 변경");});
 it("failed refresh removes currentness and prevents writes without discarding edits",async()=>{const{w}=await open();await w.get('input[value="ON_HOLD"]').setValue(true);await w.find('[data-test="summary"]').setValue("유지할 초안");vi.mocked(listFinalReports).mockRejectedValue(new Error("offline"));await w.find('[data-test="refresh"]').trigger("click");await flushPromises();expect(w.text()).toContain("최신 상태 확인 실패");expect(w.find('[data-test="save"]').attributes("disabled")).toBeDefined();expect((w.find('[data-test="summary"]').element as HTMLTextAreaElement).value).toBe("유지할 초안");});
 it("rejects another consultation's response",async()=>{vi.mocked(listFinalReports).mockResolvedValue({...response(),consultationId:other});const{w}=await open();expect(w.text()).toContain("최신 상태 확인 실패");expect(w.find('[data-test="summary"]').exists()).toBe(false);});

@@ -1,3 +1,4 @@
+import PrimeVue from "primevue/config";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -5,6 +6,7 @@ import { createMemoryHistory } from "vue-router";
 import { currentQuestionnaire } from "@outfoot/questionnaire-definitions";
 import QuestionnairePage from "../../pages/QuestionnairePage.vue";
 import { createAppRouter } from "../../router";
+import { chooseOption, closeOptionList, dropdownTrigger, openOptions } from "../../test/dom";
 import { installFakePublicQuestionnaireApi, syntheticQuestionnaireToken } from "../../test/publicQuestionnaireApi";
 
 // T07 답변 회귀에서는 확인된 빈 사진 목록을 사용합니다. 목록 실패·첨부 처리는 PublicQuestionnaire.media.test.ts에서 검증합니다.
@@ -27,7 +29,7 @@ async function open(path = `/q#${syntheticQuestionnaireToken}`) {
   const router = createAppRouter(createMemoryHistory());
   await router.push(path);
   await router.isReady();
-  const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [pinia, router] } });
+  const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [PrimeVue, pinia, router] } });
   mounted.push(wrapper);
   await flushPromises();
   return wrapper;
@@ -46,9 +48,13 @@ async function fillStep(wrapper: VueWrapper) {
       if (inputs.some((input) => (input.element as HTMLInputElement).checked)) continue;
       await inputs[0].setValue(true);
     }
-    for (const select of wrapper.findAll("label[data-field-id] select")) {
-      const element = select.element as HTMLSelectElement;
-      if (element.value === "" && element.options.length > 1) await select.setValue(element.options[1].value);
+    for (const select of wrapper.findAll('.ui-select-field[data-field-id]')) {
+      if (dropdownTrigger(select).attributes("aria-disabled") === "true") continue;
+      const list = await openOptions(select);
+      const choices = list.findAll('[role="option"]');
+      const firstAnswer = choices[1]?.attributes("aria-label");
+      if (choices[0]?.attributes("aria-selected") === "true" && firstAnswer) await chooseOption(select, firstAnswer);
+      else await closeOptionList(select);
     }
     for (const area of wrapper.findAll("label[data-field-id] textarea")) {
       if ((area.element as HTMLTextAreaElement).value === "") await area.setValue("합성 답변 문구");
@@ -72,7 +78,8 @@ describe("공개 질문지 열기(T07)", () => {
     const api = installFakePublicQuestionnaireApi();
     const wrapper = await open();
     expect(wrapper.get("h1").text()).toBe("안내");
-    expect(wrapper.text()).toContain("시험 운영 중 · 안내 문구 확정 전");
+    expect(wrapper.get(".preview-pill").text()).toBe("고객 사전질문지");
+    expect(wrapper.text()).not.toContain("시험 운영 중 · 안내 문구 확정 전");
     expect(wrapper.text()).not.toContain("동의합니다");
     const [request] = api.state.requests;
     expect(request.path).toBe("/public/questionnaire/open");
@@ -90,7 +97,7 @@ describe("공개 질문지 열기(T07)", () => {
     const router = createAppRouter(createMemoryHistory());
     await router.push(`/q#${syntheticQuestionnaireToken}`);
     await router.isReady();
-    const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [pinia, router] } });
+    const wrapper = mount(QuestionnairePage, { attachTo: document.body, global: { plugins: [PrimeVue, pinia, router] } });
     mounted.push(wrapper);
     await flushPromises();
     expect(wrapper.get("h1").text()).toBe("이미 제출한 질문지입니다");
@@ -469,9 +476,10 @@ describe("Task20 공개 질문지 재배치", () => {
     expect(toes.findAll(".toe-side legend").map(item => item.text())).toEqual(["왼발", "오른발"]);
     expect(toes.findAll("input").map(item => item.attributes("value"))).toEqual(["L1","L2","L3","L4","L5","R1","R2","R3","R4","R5"]);
     await toes.get('input[value="L1"]').setValue(true); await toes.get('input[value="R2"]').setValue(true);
-    const rep = wrapper.get('[data-field-id="N01_REP"] select');
-    expect(rep.findAll("option").map(item => item.attributes("value"))).toEqual(["", "L1", "R2"]);
-    await rep.setValue("R2");
+    const rep = wrapper.get("#answer-N01_REP");
+    const choices = await openOptions(rep);
+    expect(choices.findAll('[role="option"]').map(item => item.attributes("aria-label"))).toEqual(["선택하세요", "L1 · 왼쪽 엄지", "R2 · 오른쪽 둘째"]);
+    await chooseOption(rep, "R2 · 오른쪽 둘째");
     for (let i = 0; i < 20 && button(wrapper, "다음"); i++) { await fillStep(wrapper); await click(wrapper, "다음"); }
     await click(wrapper, "제출하기");
     expect(submits(api)[0].body?.answers).toMatchObject({ N01: ["L1", "R2"], N01_REP: "R2", C04: 0 });
@@ -487,7 +495,7 @@ describe("Task20 공개 질문지 재배치", () => {
   });
   it.each([
     ["C02", "textarea", "상담 내용"], ["C03", "fieldset", "상담 내용"], ["C04", "fieldset", "상담 내용"],
-    ["N01", "fieldset", "발톱 상태"], ["N01_REP", "select", "발톱 상태"],
+    ["N01", "fieldset", "발톱 상태"], ["N01_REP", "combobox", "발톱 상태"],
   ])("서버 오류 %s를 입력과 연결하고 수정하면 해제한다", async (id, tag, heading) => {
     const api = installFakePublicQuestionnaireApi(); const wrapper = await open(); await fillAll(wrapper, "NAIL");
     api.failNext("/public/questionnaire/submit", { status: 400, code: "VALIDATION_ERROR", fieldErrors: { [id]: "합성 입력 확인" } });
@@ -496,19 +504,20 @@ describe("Task20 공개 질문지 재배치", () => {
     const section = wrapper.findAll(".review-section").find(item => item.get("h2").text() === heading)!;
     await section.get("button").trigger("click"); await flushPromises();
     const input = wrapper.get(`#answer-${id}`);
-    expect(input.element.tagName).toBe(tag.toUpperCase());
+    if (tag === "combobox") expect(input.attributes("role")).toBe("combobox");
+    else expect(input.element.tagName).toBe(tag.toUpperCase());
     expect(input.attributes("aria-invalid")).toBe("true");
     expect(input.attributes("aria-describedby")).toContain(`answer-${id}-error`);
     expect(wrapper.get(`#answer-${id}-error`).text()).toBe("합성 입력 확인");
     if (tag === "textarea") await input.setValue("합성 수정");
-    else if (tag === "select") await input.setValue("L1");
+    else if (tag === "combobox") await chooseOption(input, "선택하세요");
     else await input.findAll("input")[1].setValue(true);
     expect(wrapper.find(`#answer-${id}-error`).exists()).toBe(false);
   });
 });
 
 
-it("공통 복수 칩의 없음 배타 선택과 P02 동적 select·두 점수의 독립 값을 보존한다", async () => {
+it("공통 복수 칩의 없음 배타 선택과 P02 동적 드롭다운·두 점수의 독립 값을 보존한다", async () => {
   installFakePublicQuestionnaireApi(); const wrapper = await open();
   await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true);
   await wrapper.get('#answer-C04 input[value="0"]').setValue(true);
@@ -519,14 +528,19 @@ it("공통 복수 칩의 없음 배타 선택과 P02 동적 select·두 점수�
   await safety.get('input[value="없음"]').setValue(true);
   expect(safety.findAll("input:checked").map(item => item.attributes("value"))).toEqual(["없음"]);
   for (let i = 0; i < 20 && wrapper.get("h1").text() !== "불편 부위와 느낌"; i++) await click(wrapper, "다음");
-  const representative = wrapper.get<HTMLSelectElement>("#answer-P02");
-  expect(representative.element.tagName).toBe("SELECT");
-  expect(representative.element.disabled).toBe(true);
+  const representative = wrapper.get("#answer-P02");
+  expect(representative.attributes("role")).toBe("combobox");
+  expect(representative.attributes("aria-required")).toBe("true");
+  expect(representative.attributes("aria-disabled")).toBe("true");
   await wrapper.get('#answer-P01 input[value="왼쪽 발가락"]').setValue(true);
-  expect(representative.findAll("option").map(item => item.attributes("value"))).toEqual(["", "왼쪽 발가락"]);
-  await representative.setValue("왼쪽 발가락");
+  const choices = await openOptions(representative);
+  expect(representative.text()).toBe("선택하세요");
+  expect(choices.get('[role="option"][aria-selected="true"]').attributes("aria-label")).toBe("선택하세요");
+  expect(choices.findAll('[role="option"]').map(item => item.attributes("aria-label"))).toEqual(["선택하세요", "왼쪽 발가락"]);
+  await chooseOption(representative, "왼쪽 발가락");
   await wrapper.get('#answer-P01 input[value="왼쪽 발가락"]').setValue(false);
-  expect(representative.element.disabled).toBe(true);
+  expect(representative.attributes("aria-disabled")).toBe("true");
+  expect(representative.text()).toBe("먼저 위 질문에 답해 주세요");
   await wrapper.get('#answer-P05 input[value="8"]').setValue(true);
   for (let i = 0; i < 20 && button(wrapper, "다음"); i++) await click(wrapper, "다음");
   expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("0");

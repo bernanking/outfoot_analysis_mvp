@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import UiBreadcrumb from "../components/ui/UiBreadcrumb.vue";
 import UiDialog from "../components/ui/UiDialog.vue";
+import UiSelect from "../components/ui/UiSelect.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import AdminUsersPanel from "../components/admin/AdminUsersPanel.vue";
 import { consultationFor, consultations, patientFor, statusLabel, statusTone, typeLabel, workPath } from "../data/preview";
@@ -14,6 +15,12 @@ const sectionLabel = computed(() => section.value === "users" ? "사용자 관�
 const query = ref("");
 const selected = ref<string | null>(null);
 const deletionFilter = ref("ALL");
+const allOption = { value: "ALL", label: "전체" };
+const deletionOptions = [
+  allOption,
+  { value: "ACTIVE", label: "일반" },
+  { value: "DELETED", label: "삭제됨" },
+];
 const auditActor = ref("ALL");
 const auditAction = ref("ALL");
 const auditFrom = ref("");
@@ -30,8 +37,8 @@ const audit = [
   { id: "a-2", requestId: "req-preview-0002", time: "2026-09-22 16:40", actor: "관리자 박", action: "계정 상태 확인", targetId: "u-off", target: "시술자 최 계정", result: "성공 예시", summary: "계정 상태를 조회했습니다. 변경은 없었습니다.", path: "/admin/users" },
   { id: "a-3", requestId: "req-preview-0003", time: "2026-09-21 09:10", actor: "시술자 이", action: "질문지 상태 확인", targetId: "c-103", target: consultationName("c-103"), result: "성공 예시", summary: "질문지 제출 상태를 확인했습니다.", path: "/consultations/c-103/questionnaire" },
 ];
-const auditActors = [...new Set(audit.map((item) => item.actor))];
-const auditActions = [...new Set(audit.map((item) => item.action))];
+const auditActorOptions = [allOption, ...[...new Set(audit.map((item) => item.actor))].map((value) => ({ value, label: value }))];
+const auditActionOptions = [allOption, ...[...new Set(audit.map((item) => item.action))].map((value) => ({ value, label: value }))];
 const auditList = computed(() => audit.filter((item) => (auditActor.value === "ALL" || item.actor === auditActor.value)
   && (auditAction.value === "ALL" || item.action === auditAction.value)
   && (!auditFrom.value || item.time.slice(0, 10) >= auditFrom.value)));
@@ -47,11 +54,14 @@ const selectedAudit = computed(() => audit.find((item) => item.id === selected.v
 
     <section v-else-if="section === 'records'" class="surface-card" aria-labelledby="record-list-title">
       <h2 id="record-list-title">전체 상담 기록</h2>
-      <div class="filter-bar"><label>환자·담당자<input v-model="query" type="search"></label><label>삭제 여부<select v-model="deletionFilter"><option value="ALL">전체</option><option value="ACTIVE">일반</option><option value="DELETED">삭제됨</option></select></label></div>
+      <div class="filter-bar">
+        <label>고객·담당자<input v-model="query" type="search"></label>
+        <UiSelect id="preview-admin-deletion" v-model="deletionFilter" label="삭제 여부" :options="deletionOptions" />
+      </div>
       <div v-if="recordList.length === 0" class="empty-panel"><strong>조건에 맞는 상담 기록이 없습니다</strong></div>
       <div v-else class="table-scroll">
         <table class="data-table">
-          <thead><tr><th>환자·회차</th><th>담당자</th><th>진행 상태</th><th>최종 결론</th><th>삭제 상태</th><th>삭제 사유</th><th><span class="sr-only">행동</span></th></tr></thead>
+          <thead><tr><th>고객·회차</th><th>담당자</th><th>진행 상태</th><th>최종 결론</th><th>삭제 상태</th><th>삭제 사유</th><th><span class="sr-only">행동</span></th></tr></thead>
           <tbody>
             <tr v-for="item in recordList" :key="item.id">
               <td>{{ patientFor(item).name }} · {{ item.round }}회<small>{{ item.date }} · {{ typeLabel(item.types) }}</small></td>
@@ -66,13 +76,13 @@ const selectedAudit = computed(() => audit.find((item) => item.id === selected.v
         </table>
       </div>
       <UiDialog v-if="selectedRecord?.deleted" title="상담 삭제 정보" @close="selected = null">
-        <dl class="detail-grid dialog-target"><div><dt>환자</dt><dd>{{ patientFor(selectedRecord).name }}</dd></div><div><dt>회차·상담일</dt><dd>{{ selectedRecord.round }}회 · {{ selectedRecord.date }}</dd></div><div><dt>삭제자</dt><dd>{{ selectedRecord.deletedBy }}</dd></div><div><dt>삭제시각</dt><dd>{{ selectedRecord.deletedAt }}</dd></div></dl>
+        <dl class="detail-grid dialog-target"><div><dt>고객</dt><dd>{{ patientFor(selectedRecord).name }}</dd></div><div><dt>회차·상담일</dt><dd>{{ selectedRecord.round }}회 · {{ selectedRecord.date }}</dd></div><div><dt>삭제자</dt><dd>{{ selectedRecord.deletedBy }}</dd></div><div><dt>삭제시각</dt><dd>{{ selectedRecord.deletedAt }}</dd></div></dl>
         <p>사유: {{ selectedRecord.deletionReason }}</p>
-        <p class="muted">이미 삭제된 합성 예시입니다. 일반 상담 목록과 환자 이력에서는 보이지 않습니다.</p>
+        <p class="muted">이미 삭제된 합성 예시입니다. 일반 상담 목록과 고객 이력에서는 보이지 않습니다.</p>
         <div class="action-bar"><button class="secondary-button" type="button" @click="selected = null">닫기</button></div>
       </UiDialog>
       <UiDialog v-else-if="selectedRecord" title="상담 삭제 확인" @close="selected = null">
-        <dl class="detail-grid dialog-target"><div><dt>환자</dt><dd>{{ patientFor(selectedRecord).name }}</dd></div><div><dt>회차·상담일</dt><dd>{{ selectedRecord.round }}회 · {{ selectedRecord.date }}</dd></div><div><dt>담당자</dt><dd>{{ selectedRecord.owner }}</dd></div><div><dt>진행 상태</dt><dd>{{ statusLabel[selectedRecord.status] }}</dd></div></dl>
+        <dl class="detail-grid dialog-target"><div><dt>고객</dt><dd>{{ patientFor(selectedRecord).name }}</dd></div><div><dt>회차·상담일</dt><dd>{{ selectedRecord.round }}회 · {{ selectedRecord.date }}</dd></div><div><dt>담당자</dt><dd>{{ selectedRecord.owner }}</dd></div><div><dt>진행 상태</dt><dd>{{ statusLabel[selectedRecord.status] }}</dd></div></dl>
         <p>이 상담에 연결된 질문지 답변, 이미지, 분석, 최종본이 함께 숨겨집니다. 논리삭제이며 보유정책에 따른 실제 파기와는 다릅니다.</p>
         <label class="stacked-label"><span class="label-row">삭제 사유<span class="required-mark">필수</span></span><textarea required placeholder="기능 연결 전에는 기록되지 않습니다" /></label>
         <div class="action-bar"><button class="secondary-button" type="button" @click="selected = null">취소</button><button class="danger-button" type="button" disabled>상담 삭제</button><p class="pending-note">삭제 기능 연결 예정</p></div>
@@ -82,7 +92,11 @@ const selectedAudit = computed(() => audit.find((item) => item.id === selected.v
     <section v-else class="surface-card" aria-labelledby="audit-title">
       <h2 id="audit-title">감사 기록 예시</h2>
       <p class="muted">합성 예시입니다. 계정관리 작업의 실제 감사 기록은 서버에 저장되지만 이 화면의 조회는 아직 연결하지 않았습니다(T16). 민감 원문·비밀번호·토큰·공급자 키는 표시하지 않습니다.</p>
-      <div class="filter-bar filter-bar--short"><label>시작일<input v-model="auditFrom" type="date"></label><label>작업 종류<select v-model="auditAction"><option value="ALL">전체</option><option v-for="action in auditActions" :key="action">{{ action }}</option></select></label><label>작업자<select v-model="auditActor"><option value="ALL">전체</option><option v-for="actor in auditActors" :key="actor">{{ actor }}</option></select></label></div>
+      <div class="filter-bar filter-bar--short">
+        <label>시작일<input v-model="auditFrom" type="date"></label>
+        <UiSelect id="preview-admin-audit-action" v-model="auditAction" label="작업 종류" :options="auditActionOptions" />
+        <UiSelect id="preview-admin-audit-actor" v-model="auditActor" label="작업자" :options="auditActorOptions" />
+      </div>
       <div v-if="auditList.length === 0" class="empty-panel"><strong>조건에 맞는 감사 기록이 없습니다</strong></div>
       <div v-else class="table-scroll">
         <table class="data-table">
