@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import type { PatientSummary } from "@outfoot/contracts";
+import { patientDuplicateCandidateLimit, type PatientSummary } from "@outfoot/contracts";
 import type { CountryCode } from "libphonenumber-js/min";
 import UiNotice from "../ui/UiNotice.vue";
 import DuplicateCandidates from "./DuplicateCandidates.vue";
@@ -11,7 +11,7 @@ import { addressDraftFrom, readAddressDraft } from "./patientAddressDraft";
 import { normalizeRegistrationPhone } from "./patientCountry";
 import { draftChanged, emptyDraft, readDraft, type PatientDraft } from "./patientDraft";
 import { ApiError } from "../../services/http";
-import { createPatient } from "../../services/patients";
+import { createPatient, searchPatients } from "../../services/patients";
 import { useUnsavedGuard } from "../../composables/useUnsavedGuard";
 import { usePatientListStore } from "../../stores/patientList";
 
@@ -30,11 +30,15 @@ const addressDraft = ref(addressDraftFrom());
 const errors = ref<Record<string, string>>({});
 const message = ref<Message | null>(null);
 const submitting = ref(false);
-/** 서버가 알려 준 같은 번호 후보와, 그 후보를 받은 입력값(번호를 바꾸면 후보 확인이 무효). */
+/** 같은 전화번호 후보. 다음 검색 페이지가 있는 경우에는 정확한 총수를 알 수 없습니다. */
 const candidates = ref<readonly PatientSummary[] | null>(null);
-const candidateTotal = ref(0);
-const candidatesForPhone = ref("");
+const candidateTotal = ref<number | null>(0);
 const acknowledged = ref(false);
+const phoneCheck = ref<"idle" | "checking" | "clear" | "matches" | "error">("idle");
+const reviewDuplicates = ref(false);
+const duplicateReview = useTemplateRef<HTMLElement>("duplicateReview");
+watch(duplicateReview, (review) => { review?.focus(); });
+let checkSequence = 0;
 let disposed = false;
 onUnmounted(() => { disposed = true; });
 
@@ -42,16 +46,44 @@ const dirty = computed(() => draftChanged(draft.value, emptyDraft())
   || JSON.stringify(addressDraft.value) !== JSON.stringify(addressDraftFrom()));
 // 처리 중에도 일반 이동은 확인을 받습니다(이동해도 요청은 취소되지 않음). 결과가 오면 안내를 닫고 결과를 보여 줍니다.
 const guard = useUnsavedGuard({ isDirty: () => dirty.value, isBusy: () => submitting.value });
-const overLimit = computed(() => candidates.value !== null && candidateTotal.value > candidates.value.length);
+const overLimit = computed(() => candidates.value !== null && (candidateTotal.value === null || candidateTotal.value > candidates.value.length));
 
-// 후보를 받은 뒤 전화번호를 바꾸면 그 후보 확인은 더 이상 이 입력에 해당하지 않으므로 지웁니다(다시 등록하면 서버가 새로 확인).
 const normalizedPhone = computed(() => normalizeRegistrationPhone(draft.value.phone, phoneCountry.value));
-watch(normalizedPhone, (phone) => {
-  if (candidates.value && phone !== candidatesForPhone.value) { candidates.value = null; acknowledged.value = false; }
-});
+watch(normalizedPhone, () => {
+  if (candidates.value && message.value?.tone === "warning") message.value = null;
+  checkSequence += 1;
+  phoneCheck.value = "idle";
+  candidates.value = null;
+  candidateTotal.value = 0;
+  acknowledged.value = false;
+  reviewDuplicates.value = false;
+}, { flush: "sync" });
+
+async function checkPhone(): Promise<void> {
+  const phone = normalizedPhone.value;
+  if (!phone || submitting.value || phoneCheck.value === "checking") return;
+  const current = ++checkSequence;
+  phoneCheck.value = "checking";
+  message.value = null;
+  acknowledged.value = false;
+  reviewDuplicates.value = false;
+  try {
+    const result = await searchPatients({ query: phone, limit: patientDuplicateCandidateLimit });
+    if (disposed || current !== checkSequence) return;
+    if (result.mode !== "PHONE") {
+      phoneCheck.value = "error";
+      return;
+    }
+    candidates.value = result.patients.length > 0 ? result.patients : null;
+    candidateTotal.value = result.nextCursor === null ? result.patients.length : null;
+    phoneCheck.value = candidates.value ? "matches" : "clear";
+  } catch {
+    if (!disposed && current === checkSequence) phoneCheck.value = "error";
+  }
+}
 
 async function submit(): Promise<void> {
-  if (submitting.value) return;
+  if (submitting.value || phoneCheck.value === "checking") return;
   message.value = null;
   const { fields, errors: localErrors } = readDraft({
     ...draft.value,
@@ -62,12 +94,9 @@ async function submit(): Promise<void> {
   if (addressError) localErrors.address = addressError;
   errors.value = localErrors;
   if (!fields || addressError) return;
-  if (overLimit.value) {
-    message.value = { tone: "danger", title: "같은 번호 후보를 모두 확인할 수 없어 등록할 수 없습니다", body: `같은 번호로 등록된 고객이 ${candidateTotal.value}명입니다. 전화번호를 확인하거나 운영 담당자에게 문의해 주세요.` };
-    return;
-  }
   if (candidates.value && !acknowledged.value) {
-    message.value = { tone: "warning", title: "중복 후보를 먼저 확인해 주세요", body: "같은 사람이면 기존 고객을 열고, 다른 사람이면 확인란을 선택한 뒤 다시 등록해 주세요." };
+    reviewDuplicates.value = true;
+    if (!overLimit.value) message.value = { tone: "warning", title: "중복 후보를 먼저 확인해 주세요", body: "같은 사람이면 기존 고객을 열고, 다른 사람이면 확인란을 선택한 뒤 다시 등록해 주세요." };
     return;
   }
   submitting.value = true;
@@ -100,9 +129,10 @@ async function submit(): Promise<void> {
     } else if (error.code === "PATIENT_DUPLICATE_CANDIDATES") {
       candidates.value = error.duplicateCandidates;
       candidateTotal.value = error.duplicateCandidateTotal;
-      candidatesForPhone.value = normalizedPhone.value ?? "";
       acknowledged.value = false;
-      message.value = { tone: "warning", title: "아직 등록하지 않았습니다", body: "같은 전화번호로 등록된 고객이 있습니다. 아래 후보를 확인해 주세요." };
+      phoneCheck.value = "matches";
+      reviewDuplicates.value = true;
+      message.value = { tone: "warning", title: "아직 등록하지 않았습니다", body: "등록 전에 중복 후보를 확인해 주세요." };
     } else if (error.code === "VALIDATION_ERROR") {
       errors.value = { ...error.fieldErrors };
       message.value = { tone: "danger", title: "입력값을 확인해 주세요", body: error.fieldErrors._unknown ?? "표시된 항목을 고친 뒤 다시 등록해 주세요." };
@@ -131,13 +161,27 @@ async function submit(): Promise<void> {
     <form class="form-stack" novalidate @submit.prevent="submit">
       <section class="surface-card form-stack" aria-labelledby="patient-basic-title">
         <div class="surface-heading"><h2 id="patient-basic-title">기본정보</h2></div>
-        <PatientForm v-model="draft" v-model:phone-country="phoneCountry" v-model:address="addressDraft" id-prefix="register" :errors="errors" :disabled="submitting" />
+        <PatientForm v-model="draft" v-model:phone-country="phoneCountry" v-model:address="addressDraft" id-prefix="register" :errors="errors" :disabled="submitting">
+          <template #phoneAction>
+            <button class="secondary-button phone-check-button" type="button" aria-label="전화번호 중복 확인" :disabled="!normalizedPhone || submitting || phoneCheck === 'checking'" @click="checkPhone">확인</button>
+          </template>
+          <template #phoneCheck>
+            <span :class="{ 'sr-only': phoneCheck === 'idle', 'field-error': phoneCheck === 'matches' || phoneCheck === 'error', muted: phoneCheck === 'checking' || phoneCheck === 'clear' }" role="status">
+              <template v-if="phoneCheck === 'checking'">확인 중…</template>
+              <template v-else-if="phoneCheck === 'clear'">같은 전화번호로 등록된 고객이 없습니다.</template>
+              <template v-else-if="phoneCheck === 'matches'">동일한 전화번호로 등록된 고객이 있습니다.</template>
+              <template v-else-if="phoneCheck === 'error'">중복 여부를 확인하지 못했습니다. 다시 시도해 주세요.</template>
+            </span>
+          </template>
+        </PatientForm>
       </section>
-      <DuplicateCandidates v-if="candidates" v-model:acknowledged="acknowledged" :candidates="candidates" :total="candidateTotal" :disabled="submitting" action-label="등록" />
+      <div v-if="reviewDuplicates && candidates" ref="duplicateReview" tabindex="-1">
+        <DuplicateCandidates v-model:acknowledged="acknowledged" :candidates="candidates" :total="candidateTotal" :disabled="submitting" action-label="등록" />
+      </div>
       <UiNotice v-if="message" live :title="message.title" :tone="message.tone">{{ message.body }}</UiNotice>
       <div class="action-bar">
         <RouterLink class="secondary-link" :to="cancelPath">취소</RouterLink>
-        <button class="primary-button" type="submit" :disabled="submitting || overLimit">{{ submitting ? "등록 중…" : candidates && acknowledged ? "중복 아님 확인하고 등록" : "고객 등록" }}</button>
+        <button class="primary-button" type="submit" :disabled="submitting || phoneCheck === 'checking' || (reviewDuplicates && overLimit)">{{ submitting ? "등록 중…" : candidates && acknowledged ? "중복 아님 확인하고 등록" : "고객 등록" }}</button>
       </div>
     </form>
     <LeaveGuardDialog
@@ -148,3 +192,10 @@ async function submit(): Promise<void> {
     />
   </div>
 </template>
+
+<style scoped>
+.phone-check-button { white-space: nowrap; }
+@media (width < 400px) {
+  .phone-check-button { padding-inline: var(--space-2); }
+}
+</style>

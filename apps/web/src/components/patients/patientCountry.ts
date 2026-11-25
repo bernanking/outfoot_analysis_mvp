@@ -1,6 +1,5 @@
 import { normalizePatientPhone } from "@outfoot/contracts";
-import { getCountries, getCountryCallingCode, getExampleNumber, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
-import mobileExamples from "libphonenumber-js/mobile/examples";
+import { getCountries, getCountryCallingCode, parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js/min";
 
 const regions = new Intl.DisplayNames("ko", { type: "region" });
 const countryName = (code: CountryCode) => regions.of(code) ?? code;
@@ -10,11 +9,6 @@ export const callingCodeOptions = ["KR" as const, ...countries.filter(code => co
   return { value, label: `${countryName(value)} ${selectedLabel}`, selectedLabel };
 });
 export const overseasCountryOptions = countries.filter(code => code !== "KR").map(value => ({ value, label: countryName(value) }));
-
-export function registrationPhonePlaceholder(country: CountryCode): string | undefined {
-  const example = getExampleNumber(country, mobileExamples)?.formatNational().replace(/\D/g, "");
-  return example ? `예: ${example}` : undefined;
-}
 
 export function normalizeRegistrationPhone(value: string, country: CountryCode): string | null {
   const input = value.normalize("NFKC").trim();

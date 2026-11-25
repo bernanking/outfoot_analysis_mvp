@@ -212,6 +212,68 @@ describe("환자 목록: 실제 API 연결", () => {
 });
 
 describe("신규 환자 등록", () => {
+  it("checks an exact phone before saving and reuses acknowledgement when registering a different person", async () => {
+    const { wrapper, api, router } = await openApp("/patients/new");
+    const existingId = api.state.patients[0].id;
+    const check = () => button(wrapper, "확인");
+    expect(check().attributes("disabled")).toBeDefined();
+    await fillRegister(wrapper, { phone: "010-0000-1201" });
+    await check().trigger("click"); await flushPromises();
+    const lookup = api.patientRequests().find((item) => item.path === "/patients/search")!;
+    expect(lookup.body).toEqual({ query: "01000001201", limit: 50 });
+    expect(lookup.url).not.toContain("1201");
+    expect(api.patientRequests().some((item) => item.path === "/patients" && item.method === "POST")).toBe(false);
+    const warning = wrapper.get("#register-phone").element.closest(".stacked-label")!.querySelector('[role="status"]')!;
+    expect(warning.textContent.trim()).toBe("동일한 전화번호로 등록된 고객이 있습니다.");
+    expect(warning.classList.contains("field-error")).toBe(true);
+    expect(wrapper.find('[aria-labelledby="duplicate-title"]').exists()).toBe(false);
+    await fillRegister(wrapper, { name: "합성 가족" });
+    await submitForm(wrapper);
+    expect(api.patientRequests().some((item) => item.path === "/patients" && item.method === "POST")).toBe(false);
+    expect(wrapper.get("#patient-basic-title").element.closest("section")!.querySelector('[aria-labelledby="duplicate-title"]')).toBeNull();
+    const candidates = wrapper.get('ul[aria-label="중복 후보 고객"]');
+    expect(candidates.text()).toContain("010-****-1201");
+    expect(candidates.get("a").attributes("href")).toBe(`/patients/${existingId}/edit`);
+    await wrapper.get('section[aria-labelledby="duplicate-title"] input[type="checkbox"]').setValue(true);
+    await submitForm(wrapper);
+    const writes = api.patientRequests().filter((item) => item.path === "/patients" && item.method === "POST");
+    expect(writes).toHaveLength(1);
+    expect(writes[0].body).toMatchObject({ acknowledgedDuplicateIds: [existingId] });
+    expect(router.currentRoute.value.path).toMatch(/\/edit$/);
+  });
+
+  it("discards a late duplicate lookup after the phone changes and reports the current result", async () => {
+    const { wrapper, api } = await openApp("/patients/new");
+    await fillRegister(wrapper, { phone: "01000001201" });
+    api.holdNext("POST", "/patients/search");
+    await button(wrapper, "확인").trigger("click"); await flushPromises();
+    await fillRegister(wrapper, { phone: "01000009999" });
+    await button(wrapper, "확인").trigger("click"); await flushPromises();
+    expect(wrapper.text()).toContain("같은 전화번호로 등록된 고객이 없습니다.");
+    api.release("POST", "/patients/search"); await flushPromises();
+    expect(wrapper.find('[aria-labelledby="duplicate-title"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("같은 전화번호로 등록된 고객이 없습니다.");
+    await fillRegister(wrapper, { phone: "01000009998" });
+    expect(wrapper.text()).not.toContain("같은 전화번호로 등록된 고객이 없습니다.");
+    api.failNext("POST", "/patients/search", { status: 0, network: true });
+    await button(wrapper, "확인").trigger("click"); await flushPromises();
+    expect(wrapper.text()).toContain("중복 여부를 확인하지 못했습니다");
+    await button(wrapper, "확인").trigger("click"); await flushPromises();
+    expect(wrapper.text()).toContain("같은 전화번호로 등록된 고객이 없습니다.");
+  });
+
+  it("shows a new candidate at registration even after the earlier check found none", async () => {
+    const { wrapper, api } = await openApp("/patients/new", { patients: [] });
+    await fillRegister(wrapper, { name: "합성 신규 고객", phone: "01000001201" });
+    await button(wrapper, "확인").trigger("click"); await flushPromises();
+    expect(wrapper.text()).toContain("같은 전화번호로 등록된 고객이 없습니다.");
+    api.state.patients.push(seedFakePatients()[0]);
+    await submitForm(wrapper);
+    expect(wrapper.text()).toContain("아직 등록하지 않았습니다");
+    expect(wrapper.get('ul[aria-label="중복 후보 고객"]').text()).toContain("합성 환자 가");
+    expect(api.state.patients).toHaveLength(1);
+  });
+
   it("checks required fields locally, registers, and opens the new customer in the edit form", async () => {
     const { wrapper, api, router } = await openApp("/patients/new");
     expect(wrapper.text()).not.toContain("환자 관리는 실제 서버에 연결되어 있습니다");
@@ -244,12 +306,12 @@ describe("신규 환자 등록", () => {
     expect(wrapper.get<HTMLInputElement>("#edit-phone").element.value).toBe("01000009999");
   });
 
-  it("filters calling codes by country and keeps the national phone example separate from the input value", async () => {
+  it("filters calling codes by country and keeps the phone example separate from the input value", async () => {
     const { wrapper } = await openApp("/patients/new");
     const selector = wrapper.get("#register-calling-code");
     const phone = wrapper.get<HTMLInputElement>("#register-phone");
     expect(selector.text()).toBe("+82");
-    expect(phone.attributes("placeholder")).toBe("예: 01020000000");
+    expect(phone.attributes("placeholder")).toBe("01012345678");
     expect(phone.element.value).toBe("");
     expect(wrapper.text()).not.toContain("하이픈 없이 입력할 수 있습니다.");
 
@@ -259,7 +321,7 @@ describe("신규 환자 등록", () => {
     expect(options.findAll('[role="option"]').map(option => option.text())).toEqual(["미국 +1", "미국령 버진아일랜드 +1"]);
     await chooseOption(selector, "미국 +1");
     expect(selector.text()).toBe("+1");
-    expect(phone.attributes("placeholder")).toBe("예: 2015550123");
+    expect(phone.attributes("placeholder")).toBe("01012345678");
     expect(phone.element.value).toBe("");
 
     await openOptions(selector);
@@ -579,6 +641,15 @@ describe("검토 보완 추가 확인(2026-10-05)", () => {
     expect(section.find('input[type="checkbox"]').exists()).toBe(false);
     expect(wrapper.get(".action-bar .primary-button").attributes("disabled")).toBeDefined();
     expect(api.patientRequests().filter((item) => item.method === "POST" && item.path === "/patients")).toHaveLength(1);
+    expect(api.state.patients).toHaveLength(51);
+    await button(wrapper, "확인").trigger("click"); await flushPromises();
+    expect(wrapper.find('[aria-labelledby="duplicate-title"]').exists()).toBe(false);
+    await submitForm(wrapper);
+    const checkedSection = wrapper.get('section[aria-labelledby="duplicate-title"]');
+    expect(checkedSection.findAll("li")).toHaveLength(50);
+    expect(checkedSection.text()).toContain("50명을 넘어 이 화면에서 모두 확인할 수 없어 등록할 수 없습니다");
+    expect(checkedSection.find('input[type="checkbox"]').exists()).toBe(false);
+    expect(wrapper.get(".action-bar .primary-button").attributes("disabled")).toBeDefined();
     expect(api.state.patients).toHaveLength(51);
   });
 

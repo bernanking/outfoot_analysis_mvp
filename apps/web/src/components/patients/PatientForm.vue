@@ -2,7 +2,7 @@
 import type { CountryCode } from "libphonenumber-js/min";
 import UiSelect from "../ui/UiSelect.vue";
 import PatientAddressFields from "./PatientAddressFields.vue";
-import { callingCodeOptions, registrationPhonePlaceholder } from "./patientCountry";
+import { callingCodeOptions } from "./patientCountry";
 import type { PatientAddressDraft } from "./patientAddressDraft";
 import { sexOptions } from "./patientFormat";
 import type { PatientDraft } from "./patientDraft";
@@ -31,11 +31,13 @@ const profileSexOptions = sexOptions.filter(option => option.value === "FEMALE" 
       </label>
       <div class="stacked-label">
         <label :for="id('phone')" class="label-row">전화번호<span class="required-mark">필수</span></label>
-        <div class="registration-phone">
-          <UiSelect :id="id('calling-code')" v-model="phoneCountry" aria-label="국가번호" filter-placeholder="국가 검색" :options="callingCodeOptions" :disabled="disabled" />
-          <input :id="id('phone')" v-model="draft.phone" required inputmode="tel" autocomplete="off" maxlength="40" :disabled="disabled" :aria-invalid="Boolean(errors.phone)" :placeholder="registrationPhonePlaceholder(phoneCountry)" :aria-describedby="describedBy('phone')">
+        <div class="registration-phone" :class="{ 'registration-phone--with-action': $slots.phoneAction }">
+          <UiSelect :id="id('calling-code')" v-model="phoneCountry" class="registration-calling-code" aria-label="국가번호" filter-placeholder="국가 검색" :options="callingCodeOptions" :disabled="disabled" />
+          <input :id="id('phone')" v-model="draft.phone" required inputmode="tel" autocomplete="off" maxlength="40" placeholder="01012345678" :disabled="disabled" :aria-invalid="Boolean(errors.phone)" :aria-describedby="describedBy('phone')">
+          <slot name="phoneAction" />
         </div>
         <span v-if="errors.phone" :id="id('phone-error')" class="field-error">{{ errors.phone }}</span>
+        <slot name="phoneCheck" />
       </div>
       <PatientAddressFields v-model:residence="address.residence" v-model:domestic="address.domestic" v-model:overseas="address.overseas" :id-prefix="idPrefix" :disabled="disabled" :error="errors.address" />
       <fieldset :id="id('sex')" class="choice-fieldset" :disabled="disabled" :aria-invalid="Boolean(errors.sex)" :aria-describedby="describedBy('sex')">
@@ -67,4 +69,12 @@ const profileSexOptions = sexOptions.filter(option => option.value === "FEMALE" 
   gap: var(--space-2);
 }
 .registration-phone > input { min-width: 0; }
+.registration-calling-code :deep(.p-select-label) { white-space: nowrap; }
+.registration-phone--with-action {
+  grid-template-columns: clamp(5.5rem, 19%, 6rem) minmax(0, 1fr) max-content;
+  gap: clamp(var(--space-1), 1.5vw, var(--space-2));
+}
+@media (width < 400px) {
+  .registration-phone--with-action > input { padding-inline: var(--space-2); }
+}
 </style>

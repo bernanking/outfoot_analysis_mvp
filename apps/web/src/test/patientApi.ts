@@ -345,8 +345,9 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
         list = list.filter((item) => item.name.includes(query));
       }
       const start = typeof body?.cursor === "string" ? Number(body.cursor.replace("idx:", "")) : 0;
-      const page = list.slice(start, start + pageSize);
-      return dataResponse(200, { mode, patients: page.map(patient => ({ ...summary(patient), residence: patient.address?.residence })), nextCursor: start + pageSize < list.length ? `idx:${start + pageSize}` : null });
+      const limit = typeof body?.limit === "number" ? body.limit : pageSize;
+      const page = list.slice(start, start + limit);
+      return dataResponse(200, { mode, patients: page.map(patient => ({ ...summary(patient), residence: patient.address?.residence })), nextCursor: start + limit < list.length ? `idx:${start + limit}` : null });
     }
     if (method === "POST" && path === "/patients") {
       const parsed = patientCreateRequestSchema.safeParse(body);
