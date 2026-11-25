@@ -11,7 +11,10 @@ import {withWorkspaceLock,workspaceBusy} from './workspace.ts';
 import {confirmRecovery} from './approval.ts';
 import type {RecoveryBackend} from './recovery.ts';
 import type {RuntimeStatus} from './control.ts';
-type Options={root:string;dir:string;docker:(args:string[])=>Promise<string>;runtimeStatus:(s:State)=>Promise<RuntimeStatus|null>;stopRuntime:(s:State)=>Promise<void>;checkFiles:(s:State)=>Promise<void>;certificates:()=>Promise<Record<string,{valid:boolean}>>;prepare:()=>Promise<State>;confirm?:RecoveryBackend['confirm']};
+import {validateAdminAccessMarker} from './target-scope.ts';
+import {parseProtectedManifest} from './admin-access-protected.ts';
+import {assertProtectedTarget} from './admin-access-support.ts';
+type Options={root:string;dir:string;docker:(args:string[])=>Promise<string>;runtimeStatus:(s:State)=>Promise<RuntimeStatus|null>;stopRuntime:(s:State)=>Promise<void>;checkFiles:(s:State)=>Promise<void>;certificates:()=>Promise<Record<string,{valid:boolean;validFrom?:string;validTo?:string}>>;prepare:()=>Promise<State>;confirm?:RecoveryBackend['confirm']};
 const sha=(text:string)=>createHash('sha256').update(text).digest('hex');
 async function exists(path:string){try{await lstat(path);return true;}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return false;throw e;}}
 async function treeFingerprint(dir:string):Promise<string>{
@@ -38,13 +41,27 @@ const idPattern=/^[a-f0-9]{64}$/,namePattern=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,200}$
 function one<T>(raw:string):T{const v=JSON.parse(raw);if(!Array.isArray(v)||v.length!==1)throw Error('UI23_RECOVERY_INVENTORY');return v[0] as T;}
 export function createRecoveryTarget(o:Options):RecoveryBackend{
  const base=join(o.root,'.local');
+ const isAdmin=o.dir===join(base,'admin-access-integration');
+ const historyName=isAdmin?'admin-access-integration-history':'ui23-review-history';
  const inspect=async(ownLock:boolean):Promise<RecoverySnapshot>=>{
-  if(await realpath(o.root)!==resolve(o.root)||o.dir!==join(o.root,'.local/ui23-review'))throw Error('UI23_DIRECTORY');
+  if(await realpath(o.root)!==resolve(o.root)||!isAdmin&&o.dir!==join(base,'ui23-review'))throw Error('UI23_DIRECTORY');
   await checkDirectory(base);if(!await exists(o.dir))throw Error('UI23_RECOVERY_NO_TARGET');await checkDirectory(o.dir);
   const raw=await privateRead(join(o.dir,'state.json')),s=JSON.parse(raw) as State;validateState(s);
+  if(isAdmin){
+   validateAdminAccessMarker(JSON.parse(await privateRead(join(o.dir,'scope.json'))),{directory:o.dir,token:s.token,project:s.project});
+   assertProtectedTarget(s,parseProtectedManifest(await privateRead(join(o.dir,'protected-target.json'))));
+   for(const marker of ['runtime.json','control.sock','serve.lock'])if(await exists(join(o.dir,marker)))throw Error('UI23_RECOVERY_RUNTIME');
+  }
   const fileHash=await treeFingerprint(o.dir),warnings:string[]=[];
   try{await o.checkFiles(s);}catch(e){warnings.push(diagnostic(e).code);}
-  let certificates:'valid'|'expired'|'incomplete'='incomplete';try{const certs=Object.values(await o.certificates());if(certs.length===3)certificates=certs.every(c=>c.valid)?'valid':'expired';}catch{warnings.push('UI23_RECOVERY_CERTIFICATES');}
+  let certificates:'valid'|'expired'|'incomplete'='incomplete';try{
+   const values=await o.certificates(),certs=Object.values(values);
+   if(isAdmin){
+    const now=Date.now();
+    if(Object.keys(values).sort().join(',')!=='ca,postgres,s3'||certs.some(c=>!c.valid&&(c.validFrom===undefined||c.validTo===undefined||!Number.isFinite(Date.parse(c.validFrom))||!Number.isFinite(Date.parse(c.validTo))||Date.parse(c.validFrom)>Date.parse(c.validTo)||Date.parse(c.validFrom)>now||Date.parse(c.validTo)>now)))throw Error('UI23_RECOVERY_CERTIFICATES');
+   }
+   if(certs.length===3)certificates=certs.every(c=>c.valid)?'valid':'expired';
+  }catch{warnings.push('UI23_RECOVERY_CERTIFICATES');}
   const allIds=new Set(lines(await o.docker(['ps','-aq','--no-trunc']),idPattern)),candidates=new Set<string>();
   for(const filter of ['label=outfoot.token='+s.token,'label=com.docker.compose.project='+s.project,...volumes.map(n=>'volume='+s.project+'_'+n)])for(const id of lines(await o.docker(['ps','-aq','--no-trunc','--filter',filter]),idPattern)){if(!allIds.has(id))throw Error('UI23_RECOVERY_CHANGED');candidates.add(id);}
   for(const id of Object.values(s.containers)){if(allIds.has(id))candidates.add(id);else warnings.push('UI23_RECOVERY_RESOURCE_MISSING');}
@@ -56,11 +73,11 @@ export function createRecoveryTarget(o:Options):RecoveryBackend{
   const networkNames=new Set(lines(await o.docker(['network','ls','--format','{{.Name}}','--filter','label=outfoot.token='+s.token]),namePattern));if(allNetworks.has(s.project+'_local'))networkNames.add(s.project+'_local');
   const networks:RecoveryNetwork[]=[];for(const name of [...networkNames].sort()){if(!allNetworks.has(name))throw Error('UI23_RECOVERY_CHANGED');const n=one<RecoveryNetwork>(await o.docker(['network','inspect',name]));if(n.Name!==name)throw Error('UI23_RECOVERY_INVENTORY');networks.push(n);}
   const localTags=(await o.docker(['image','ls','--format','{{.Repository}}:{{.Tag}}'])).split('\n');const tags:Partial<Record<Service,string>>={};for(const service of services)if(localTags.includes(tag(s,service)))tags[service]=await o.docker(['image','inspect','--format','{{.Id}}',tag(s,service)]);
-  let runtime:RuntimeStatus|null=null,runtimeError=false;try{runtime=await o.runtimeStatus(s);}catch{runtimeError=true;}
+  let runtime:RuntimeStatus|null=null,runtimeError=false;try{if(!isAdmin)runtime=await o.runtimeStatus(s);}catch{runtimeError=true;}
   const locks={command:await exists(join(o.dir,'command.lock')),serve:await exists(join(o.dir,'serve.lock')),workspace:!ownLock&&await workspaceBusy(o.root)};
   // A second file pass detects edits during Docker inspection without changing the files.
   if(await treeFingerprint(o.dir)!==fileHash||await privateRead(join(o.dir,'state.json'))!==raw)throw Error('UI23_RECOVERY_CHANGED');
-  return assessRecovery(s,{stateHash:sha(raw),fileHash,containers,volumes:foundVolumes,networks,tags,runtime,runtimeError,locks,certificates,warnings});
+  return assessRecovery(s,{stateHash:sha(raw),fileHash,containers,volumes:foundVolumes,networks,tags,runtime,runtimeError,locks,certificates,warnings},isAdmin);
  };
  const stopContainers=async(snapshot:RecoverySnapshot,ids:string[])=>{
   const current=await inspect(true);if(!current.stopAllowed||current.fingerprint!==snapshot.fingerprint)throw Error('UI23_RECOVERY_CHANGED');
@@ -73,15 +90,15 @@ export function createRecoveryTarget(o:Options):RecoveryBackend{
  };
  const archive=async(snapshot:RecoverySnapshot)=>{
   const current=await inspect(true);if(!current.recreateAllowed||current.fingerprint!==snapshot.fingerprint)throw Error('UI23_RECOVERY_CHANGED');
-  const history=join(base,'ui23-review-history');try{await mkdir(history,{mode:0o700});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}await checkDirectory(history);
+  const history=join(base,historyName);try{await mkdir(history,{mode:0o700});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}await checkDirectory(history);
   const id=randomUUID(),reservation=join(history,id);await mkdir(reservation,{mode:0o700});const destination=join(reservation,'target');
   const receipt={version:1,project:current.project,fingerprint:current.fingerprint,at:new Date().toISOString(),phase:'planned',containers:current.containers,volumes:current.volumes};
   try{await privateWrite(join(reservation,'archive.json'),JSON.stringify(receipt));if(await exists(destination))throw Error('UI23_RECOVERY_ARCHIVE_EXISTS');
   await rename(o.dir,destination);
   const preserved=hash([sha(await privateRead(join(destination,'state.json'))),await treeFingerprint(destination)]);if(preserved!==current.dataFingerprint)throw Error('UI23_RECOVERY_ARCHIVE_CHANGED');
   await privateWrite(join(reservation,'archive.json'),JSON.stringify({...receipt,phase:'archived'}),true);
-  return 'ui23-review-history/'+id+'/target';
-  }catch(error){throw recoveryFailure('UI23_RECOVERY_ARCHIVE_FAILED','ui23-review-history/'+id+'/target',error);}
+  return historyName+'/'+id+'/target';
+  }catch(error){throw recoveryFailure('UI23_RECOVERY_ARCHIVE_FAILED',historyName+'/'+id+'/target',error);}
  };
  return {inspect,lock:f=>withWorkspaceLock(o.root,f),confirm:o.confirm??confirmRecovery,stopRuntime:o.stopRuntime,stopContainers,archive,prepare:o.prepare};
 }

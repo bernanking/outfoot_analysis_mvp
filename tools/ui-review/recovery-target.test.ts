@@ -26,6 +26,29 @@ it('explicit confirmation requires a TTY and the exact action/project/fingerprin
  const p={action:'recreate',project:state.project,fingerprint:'a'.repeat(64),phrase:'RECREATE target fingerprint',summary:{}} as RecoveryConfirmation;let asked=0;
  const io={isTTY:false,write:()=>{},ask:async()=>{asked++;return p.phrase;}};assert.equal(await confirmRecovery(p,io),false);assert.equal(asked,0);assert.equal(await confirmRecovery(p,{...io,isTTY:true,ask:async()=> 'yes'}),false);assert.equal(await confirmRecovery(p,{...io,isTTY:true}),true);
 });
+
+it('A recovery uses only its fixed history and blocks runtime markers, scope drift and non-expiry warnings',async()=>{
+ const root=await realpath(await mkdtemp('/tmp/ui23-A-recovery-')),dir=join(root,'.local/admin-access-integration');
+ await mkdir(dir,{recursive:true,mode:0o700});
+ const a={...state,systemId:'456'};
+ await privateWrite(join(dir,'state.json'),JSON.stringify(a));
+ await privateWrite(join(dir,'scope.json'),JSON.stringify({schema:'OUTFOOT_ADMIN_ACCESS_FIXTURE_V1',directory:dir,token:a.token,project:a.project}));
+ await privateWrite(join(dir,'protected-target.json'),JSON.stringify({token:'5991dbcf-1111-4111-8111-111111111111',project:'outfoot-ui23-5991dbcf',systemId:'123',ports:{api:62550,pg:62551,s3:62552}}));
+ let warning=false,future=false;
+ const b=createRecoveryTarget({root,dir,docker:async()=>'',runtimeStatus:async()=>{throw Error('must not inspect runtime');},stopRuntime:async()=>{throw Error('must not stop runtime');},checkFiles:async()=>{if(warning)throw Error('UI23_FILE_DRIFT');},certificates:async()=>Object.fromEntries(['ca','postgres','s3'].map(name=>[name,{valid:false,validFrom:future?'2099-01-01T00:00:00Z':'2020-01-01T00:00:00Z',validTo:future?'2099-01-08T00:00:00Z':'2020-01-08T00:00:00Z'}])),prepare:async()=>{throw Error('unused');}});
+ try{
+  assert.equal((await b.inspect(false)).recreateAllowed,true);
+  future=true;assert.equal((await b.inspect(false)).stopAllowed,false);future=false;
+  for(const marker of ['runtime.json','control.sock','serve.lock']){
+   await privateWrite(join(dir,marker),'SECRET_CANARY');
+   await assert.rejects(()=>b.inspect(false),/UI23_RECOVERY_RUNTIME/);await rm(join(dir,marker));
+  }
+  warning=true;assert.equal((await b.inspect(false)).stopAllowed,false);warning=false;
+  const snapshot=await b.inspect(false),archive=await withWorkspaceLock(root,()=>b.archive(snapshot));
+  assert.match(archive,/^admin-access-integration-history\//);
+  assert.equal(await readFile(join(root,'.local',archive,'state.json'),'utf8'),JSON.stringify(a));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
 it('recreation failure leaves both archived original and new partial files intact',async()=>{
  const f=await fixture();try{const original=await readFile(join(f.dir,'state.json'),'utf8');f.backend.prepare=async()=>{await mkdir(f.dir,{mode:0o700});await privateWrite(join(f.dir,'partial'),'new partial');throw Error('synthetic prepare failure');};await assert.rejects(()=>runRecovery('recreate',f.backend),/UI23_RECOVERY_PREPARE_FAILED/);assert.equal(await readFile(join(f.dir,'partial'),'utf8'),'new partial');const history=join(f.root,'.local/ui23-review-history'),folders=await readdir(history);assert.equal(folders.length,1);assert.equal(await readFile(join(history,folders[0],'target/state.json'),'utf8'),original);assert.equal(JSON.parse(await readFile(join(history,folders[0],'archive.json'),'utf8')).phase,'archived');assert.equal(await workspaceBusy(f.root),false);}finally{await f.clean();}
 });

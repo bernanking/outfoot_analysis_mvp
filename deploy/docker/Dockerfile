@@ -1,4 +1,5 @@
 # Fixed reviewed Node/Bookworm multi-architecture manifest; runtime tested separately.
+ARG OUTFOOT_IMAGE_TARGET=api
 FROM node:24.22.0-bookworm-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5 AS build
 WORKDIR /build
 COPY . .
@@ -29,3 +30,7 @@ COPY --from=build /build/apps/worker/dist/index.js ./index.mjs
 COPY --from=build /build/node_modules/zod ./node_modules/zod
 USER 1000:1000
 ENTRYPOINT ["node","index.mjs"]
+
+# Railway builds the final stage. Select api/worker with this non-secret build ARG;
+# explicit local --target api/worker continues to select the original stages.
+FROM ${OUTFOOT_IMAGE_TARGET} AS railway

@@ -12,3 +12,5 @@ export interface WorkspaceInfo {
 }
 export const workspaceKey: InjectionKey<WorkspaceInfo> = Symbol("workspace");
 export const visitEditorKey: InjectionKey<ConsultationWorkController> = Symbol("visitEditor");
+
+export const reloadWorkKey: InjectionKey<(event: Event) => Promise<void>> = Symbol("reloadWork");

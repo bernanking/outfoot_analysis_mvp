@@ -7,7 +7,7 @@ export type RecoveryVolume={Name:string;Driver:string;Labels?:Record<string,stri
 export type RecoveryNetwork=NetworkInspection&{Id?:string;Containers?:Record<string,unknown>};
 export type RecoveryInventory={stateHash:string;fileHash:string;containers:RecoveryContainer[];volumes:RecoveryVolume[];networks:RecoveryNetwork[];tags:Partial<Record<Service,string>>;runtime:RuntimeStatus|null;runtimeError?:boolean;locks:{command:boolean;serve:boolean;workspace:boolean};certificates:'valid'|'expired'|'incomplete';warnings:string[]};
 export const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export function assessRecovery(state:State,i:RecoveryInventory){
+export function assessRecovery(state:State,i:RecoveryInventory,strictWarnings=false){
  validateState(state);const issues:string[]=[];
  const containers:{service:Service;id:string;image:string;running:boolean}[]=[];
  for(const c of i.containers){
@@ -30,6 +30,7 @@ export function assessRecovery(state:State,i:RecoveryInventory){
  if(i.runtimeError)issues.push('UI23_RECOVERY_RUNTIME');
  if(i.locks.workspace||i.locks.command||i.locks.serve&&!i.runtime)issues.push('UI23_RECOVERY_LOCK');
  const warnings=[...new Set(i.warnings)].sort();
+ if(strictWarnings&&warnings.length)issues.push('UI23_RECOVERY_WARNINGS');
  const uniqueIssues=[...new Set(issues)].sort(),dataFingerprint=hash([i.stateHash,i.fileHash]);
  const identity=hash({dataFingerprint,containers:containers.map(({service,id,image})=>({service,id,image})),volumes:i.volumes.map(v=>({name:v.Name,createdAt:v.CreatedAt})).sort((a,b)=>a.name.localeCompare(b.name)),network:i.networks.map(n=>({name:n.Name,id:n.Id})).sort((a,b)=>a.name.localeCompare(b.name)),tags});
  const fingerprint=hash({identity,containers,runtime:i.runtime,locks:i.locks,certificates:i.certificates,warnings,issues:uniqueIssues});

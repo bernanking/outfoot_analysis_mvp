@@ -1,6 +1,7 @@
 import { isSafeRequestPath } from "./static.ts";
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { inspectIngress, isNodeLegacyPath, normalizeIngressRequest, validateIngressPolicy, type IngressPolicy } from "./ingress.ts";
 import { getRequestListener, RequestError } from "@hono/node-server";
 import { apiRoutes, mediaTransferRoutes, createApiHandler, type ApiDeps, type ApiLogEntry, type EnvReader } from "@outfoot/api-core";
 import { runtimeChecksSchema, type ApiErrorResponse } from "@outfoot/contracts";
@@ -66,21 +67,47 @@ function adapterError(error: unknown, log: NodeLog): Response {
 }
 
 /** HTTP 변환과 수명만 담당합니다. 라우팅·업무 규칙·인증 우회는 넣지 않습니다. */
-export async function startNodeServer({ handler, port, log, host = "127.0.0.1" }: { handler: Handler; port: number; log: NodeLog; host?: "127.0.0.1" | "0.0.0.0" }) {
-  const listener = getRequestListener(handler, {
+export async function startNodeServer({ handler, port, log, host = "127.0.0.1", ingress }: { handler: Handler; port: number; log: NodeLog; host?: "127.0.0.1" | "0.0.0.0"; ingress?: IngressPolicy }) {
+  const policy = ingress === undefined ? undefined : validateIngressPolicy(ingress);
+  const normalized = new WeakMap<object, string>();
+  const denied = new WeakSet<object>();
+  const listener = getRequestListener((request, { incoming }) => {
+    const url = normalized.get(incoming);
+    normalized.delete(incoming);
+    return handler(url === undefined ? request : normalizeIngressRequest(request, url));
+  }, {
     overrideGlobalObjects: false,
     autoCleanupIncoming: true,
     errorHandler: (error) => adapterError(error, log),
   });
-  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000, keepAliveTimeout: 5_000 }, (request, response) => {
-    if (!isSafeRequestPath(request.url ?? "")) {
-      const requestId = randomUUID();
-      response.writeHead(400, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-request-id": requestId });
-      response.end(JSON.stringify({ error: { code: "VALIDATION_ERROR", message: "입력값을 확인해 주세요.", requestId } }));
-      return;
+  const reject = (request: IncomingMessage, response: ServerResponse, status: 400 | 403 | 404 | 405, code: ApiErrorResponse["error"]["code"]) => {
+    denied.add(request.socket);
+    request.pause();
+    response.shouldKeepAlive = false;
+    const requestId = randomUUID();
+    const body: ApiErrorResponse = { error: { code, requestId, message: "요청을 확인해 주세요." } };
+    log({ event: "ingress_rejected", level: "info", requestId, status, code });
+    const timer = setTimeout(() => request.socket.destroy(), 1000); timer.unref();
+    request.socket.once("close", () => clearTimeout(timer));
+    response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-request-id": requestId, connection: "close" });
+    response.end(JSON.stringify(body), () => request.socket.destroy());
+  };
+  const dispatch = (request: IncomingMessage, response: ServerResponse, expectContinue = false) => {
+    if (denied.has(request.socket)) { request.socket.destroy(); return; }
+    const target = request.url ?? "";
+    if (policy) {
+      const decision = inspectIngress(request.method ?? "", target, request.rawHeaders, policy);
+      if (!decision.allowed) { reject(request, response, decision.status, decision.code); return; }
+      if (decision.url !== undefined) normalized.set(request, decision.url);
+    } else {
+      if (!isSafeRequestPath(target)) { reject(request, response, 400, "VALIDATION_ERROR"); return; }
+      if (isNodeLegacyPath(target)) { reject(request, response, 404, "NOT_FOUND"); return; }
     }
+    if (expectContinue) response.writeContinue();
     return listener(request, response);
-  });
+  };
+  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000, keepAliveTimeout: 5_000 }, (request, response) => dispatch(request, response));
+  server.on("checkContinue", (request, response) => { void dispatch(request, response, true); });
   // HTTP 파서 단계의 오류에도 rawPacket·오류 원문은 기록하지 않습니다.
   server.on("clientError", (_error, socket) => {
     if (!socket.writable) { socket.destroy(); return; }

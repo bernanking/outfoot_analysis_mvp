@@ -1,12 +1,15 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory } from "vue-router";
-import { createPinia } from "pinia";
+import { createPinia, setActivePinia } from "pinia";
+import PrimeVue from "primevue/config";
 import type { StaffRole } from "@outfoot/contracts";
 
 import { createAppRouter } from "../router";
 import { useSessionStore } from "../stores/session";
-import { signInForTest, syntheticMe } from "../test/session";
+import { meResponse, signInForTest, syntheticMe } from "../test/session";
+import { setStaffAuthForTest } from "../services/auth";
+import { createNodeStaffAuth } from "../services/nodeAuth";
 import StaffLayout from "./StaffLayout.vue";
 
 const mounted: Array<ReturnType<typeof mount>> = [];
@@ -25,7 +28,7 @@ async function mountLayout(path = "/consultations", role: StaffRole = "PRACTITIO
   await router.isReady();
   const wrapper = mount(StaffLayout, {
     attachTo: document.body,
-    global: { plugins: [pinia, router], stubs: { RouterView: true } },
+    global: { plugins: [pinia, router, PrimeVue], stubs: { RouterView: true } },
   });
   mounted.push(wrapper);
   return { wrapper, router, pinia, auth };
@@ -196,4 +199,86 @@ describe("staff layout with a signed-in session", () => {
     await flushPromises();
     expect(router.currentRoute.value.path).toBe("/403");
   });
+});
+
+describe('temporary password prompt', () => {
+  it.each(["PRACTITIONER", "ADMIN"] as const)("opens after an authenticated %s with an issued password enters the staff layout", async (role) => {
+    const { pinia } = await mountLayout("/home", role);
+    vi.stubEnv("VITE_PLATFORM", "node");
+    const session = useSessionStore(pinia);
+    session.me = { ...syntheticMe(role), user: { ...syntheticMe(role).user, passwordChangeRequired: true } };
+    await flushPromises();
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.querySelector('h2')?.textContent).toBe("비밀번호 변경");
+    expect(dialog?.querySelectorAll('input[type="password"]')).toHaveLength(3);
+    const later = [...(dialog?.querySelectorAll('button') ?? [])].find(button => button.textContent?.trim() === "나중에");
+    later?.click();
+    await flushPromises();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const reopen = document.querySelector<HTMLButtonElement>('button[data-test="change-temporary-password"]');
+    reopen?.click();
+    await flushPromises();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+});
+
+it("submits the own temporary password once and signs the staff UI out after success", async () => {
+  const pinia = createPinia();
+  setActivePinia(pinia);
+  vi.stubEnv("VITE_PLATFORM", "node");
+  const sessionId = "00000000-0000-4000-8000-000000000123";
+  const me = syntheticMe("ADMIN");
+  me.user.passwordChangeRequired = true;
+  const submitted: { session: string | null; body: unknown }[] = [];
+  const fetcher: typeof fetch = async (url, options) => {
+    const path = String(url);
+    if (path.endsWith("/auth/login")) return Response.json({ data: { ok: true } });
+    if (path.endsWith("/auth/session")) return Response.json({ data: {
+      authUserId: me.user.id, sessionId, expiresAt: "2030-01-01T00:00:00.000Z",
+      lastLoginAt: null, authenticationCoverage: "CONFIRMED_PASSWORD_MISMATCH",
+    } });
+    if (path.endsWith("/me")) return meResponse(me);
+    if (path.endsWith("/auth/change-password")) {
+      submitted.push({
+        session: new Headers(options?.headers).get("x-outfoot-session"),
+        body: JSON.parse(String(options?.body)),
+      });
+      return Response.json({ data: { ok: true } });
+    }
+    return new Response(null, { status: 404 });
+  };
+  setStaffAuthForTest(createNodeStaffAuth({ fetcher, exclusive: work => work() }));
+  vi.stubGlobal("fetch", fetcher);
+  const session = useSessionStore(pinia);
+  expect(await session.login(me.user.loginId, "synthetic-issued")).toEqual({ ok: true });
+  const router = createAppRouter(createMemoryHistory());
+  await router.push("/home");
+  await router.isReady();
+  mounted.push(mount(StaffLayout, {
+    attachTo: document.body,
+    global: { plugins: [pinia, router, PrimeVue], stubs: { RouterView: true } },
+  }));
+  await flushPromises();
+  function fill(selector: string, value: string) {
+    const field = document.querySelector<HTMLInputElement>(selector)!;
+    field.value = value;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  fill("#staff-current-password", "synthetic-issued");
+  fill("#staff-new-password", "synthetic-replacement");
+  fill("#staff-confirm-password", "synthetic-mismatch");
+  const form = document.querySelector('[role="dialog"] form')!;
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await flushPromises();
+  expect(submitted).toHaveLength(0);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("일치하지 않습니다");
+  fill("#staff-confirm-password", "synthetic-replacement");
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  await flushPromises();
+  expect(submitted).toEqual([{ session: sessionId, body: {
+    currentPassword: "synthetic-issued", newPassword: "synthetic-replacement",
+  } }]);
+  expect(session.status).toBe("anonymous");
+  expect(session.notice).toBe("PASSWORD_CHANGED");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });

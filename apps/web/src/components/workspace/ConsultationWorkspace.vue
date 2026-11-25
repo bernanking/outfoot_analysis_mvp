@@ -7,7 +7,7 @@ import { useMediaQuery } from "../../app/useMediaQuery";
 import { getWorkSteps } from "../../services/workSteps";
 import { useSessionStore } from "../../stores/session";
 import { useConsultationWork } from "./useConsultationWork";
-import { workspaceKey, visitEditorKey } from "./context";
+import { workspaceKey, visitEditorKey, reloadWorkKey } from "./context";
 import ContextBar from "./ContextBar.vue";
 import StepRail from "./StepRail.vue";
 import SummaryPanel from "./SummaryPanel.vue";
@@ -27,6 +27,10 @@ const wide = useMediaQuery("(width >= 1280px)");
 const current = computed(() => stepFromRouteName(String(route.name)));
 const intakeStep = computed(() => current.value === "intake");
 const visitStep = computed(() => current.value === "visit" || current.value === "questionnaire");
+const loadText = computed(() => {
+  const subject = visitStep.value ? "현재 저장값을" : "공통 상담 정보를";
+  return editor.loadState.value === "loading" ? `${subject} 불러오는 중입니다` : editor.loadState.value === "success" ? `${subject} 불러왔습니다` : editor.loadState.value === "failure" ? `${subject} 불러오지 못했습니다` : "";
+});
 const readOnly = computed(() => visitStep.value && (!work.value?.permissions.canSave || editor.denied.value));
 const definitionSupported = computed(() => !!editor.definition.value);
 let disposed = false; let summaryRequest = 0;
@@ -59,6 +63,7 @@ watch(work, () => { void reloadSteps(); });
 watch(() => session.status, status => { if (status !== "authenticated") { refreshQueued = false; summaryRequest++; steps.value = null; summaryOpen.value = false; stepsFailed.value = false; stepsLoading.value = false; } }, { flush: "sync" });
 provide(visitEditorKey, editor);
 provide(workspaceKey, { work, steps, stepsLoading, definitionSupported, reloadSteps, refreshWork });
+provide(reloadWorkKey, reloadFromUI);
 
 // 정보 줄의 실제 높이만 관찰합니다. 고정 크기로 기기나 권한을 추측하지 않습니다.
 const root = ref<HTMLElement | null>(null);
@@ -71,6 +76,26 @@ async function openSummary(): Promise<void> {
   target?.focus(); target?.scrollIntoView?.({ block: "nearest" });
 }
 const contextBar = ref<InstanceType<typeof ContextBar> | null>(null);
+let cancelReloadFocus: (() => void) | null = null;
+// 사용자가 누른 재조회 버튼이 성공 후 사라진 경우에만 가까운 안정적 상태로 이동합니다.
+async function reloadFromUI(event: Event): Promise<void> {
+  if (editor.reloading.value || editor.saving.value) return;
+  const trigger = event.currentTarget;
+  const path = route.fullPath;
+  let ownsFocus = trigger instanceof HTMLElement && document.activeElement === trigger;
+  const moved = (event: FocusEvent) => { ownsFocus = event.target === trigger; };
+  const pointed = (event: PointerEvent) => { if (trigger instanceof Node && event.target instanceof Node && !trigger.contains(event.target)) ownsFocus = false; };
+  const cleanup = () => { document.removeEventListener("focusin", moved); document.removeEventListener("pointerdown", pointed, true); };
+  document.addEventListener("focusin", moved);
+  document.addEventListener("pointerdown", pointed, true);
+  cancelReloadFocus = () => { ownsFocus = false; cleanup(); };
+  try {
+    await editor.load(false, true);
+    await nextTick();
+    if (disposed || route.fullPath !== path || session.status !== "authenticated" || editor.reloading.value || editor.saving.value) return;
+    if (ownsFocus && trigger instanceof HTMLElement && !trigger.isConnected && document.activeElement === document.body) contextBar.value?.focusStatus();
+  } finally { cleanup(); cancelReloadFocus = null; }
+}
 let observer: ResizeObserver | null = null;
 watch(contextBar, bar => {
   observer?.disconnect(); observer = null;
@@ -80,14 +105,14 @@ watch(contextBar, bar => {
   measure();
   if (typeof ResizeObserver !== "undefined") { observer = new ResizeObserver(measure); observer.observe(element); }
 }, { flush: "post" });
-onUnmounted(() => { disposed = true; refreshQueued = false; summaryRequest++; observer?.disconnect(); });
+onUnmounted(() => { disposed = true; refreshQueued = false; summaryRequest++; observer?.disconnect(); cancelReloadFocus?.(); });
 </script>
 <template>
   <div v-if="session.status === 'authenticated'" ref="root" class="workspace" :class="{ 'workspace--readonly': readOnly }">
     <!-- 접수 본문은 자체 상세 API의 권한과 오류를 따릅니다. 공통 work 실패로 이를 숨기지 않습니다. -->
     <template v-if="work || intakeStep">
       <h1 v-if="!work">{{ phase === 'not-found' ? '상담을 찾을 수 없습니다' : '접수·질문지 링크' }}</h1>
-      <ContextBar v-if="work" ref="contextBar" :work="work" :save-text="visitStep ? editor.saveText.value : ''" :read-only="readOnly" :can-reload="visitStep" :reloading="editor.reloading.value" :saving="editor.saving.value" @open-summary="openSummary" @reload="editor.load()" />
+      <ContextBar v-if="work" ref="contextBar" :work="work" :save-text="visitStep ? editor.saveText.value : ''" :load-text="loadText" :read-only="readOnly" :can-reload="visitStep" :reloading="editor.reloading.value" :saving="editor.saving.value" @open-summary="openSummary" @reload="reloadFromUI" />
       <UiNotice v-else-if="editor.reloading.value || phase === 'loading'" live title="공통 상담 정보를 확인하는 중입니다">접수 내용은 접수 상세 조회를 기준으로 표시합니다.</UiNotice>
       <UiNotice v-else live tone="warning" title="공통 상담 정보를 확인하지 못했습니다">정보 줄과 단계 요약은 확인 불가입니다. {{ loadError }} <button class="secondary-button" type="button" :disabled="editor.saving.value || editor.reloading.value" @click="editor.load()">공통 정보 다시 불러오기</button></UiNotice>
       <div class="workspace-grid">
@@ -96,7 +121,7 @@ onUnmounted(() => { disposed = true; refreshQueued = false; summaryRequest++; ob
           <UiNotice v-if="work && currentness === 'STALE'" data-test="stale-work" live tone="warning" title="마지막으로 불러온 값입니다">
             <template v-if="visitStep">현재 저장값을 확인하지 못했습니다. 아래 기록은 바뀌었을 수 있으며 다시 불러올 때까지 방문 기록을 저장할 수 없습니다.</template>
             <template v-else>공통 상담 정보를 확인하지 못했습니다. 정보 줄과 요약은 마지막 조회 값이며 바뀌었을 수 있습니다.</template>
-            {{ loadError }} <button class="secondary-button" type="button" :disabled="editor.saving.value || editor.reloading.value" @click="editor.load()">{{ visitStep ? '현재 저장값 불러오기' : '공통 정보 다시 불러오기' }}</button>
+            {{ loadError }} <button class="secondary-button" type="button" :disabled="editor.saving.value" :aria-disabled="editor.reloading.value || undefined" :aria-busy="editor.reloading.value || undefined" @click="reloadFromUI($event)">{{ visitStep ? '현재 저장값 불러오기' : '공통 정보 다시 불러오기' }}</button>
           </UiNotice>
           <UiNotice v-if="stepsFailed" tone="warning" title="단계 상태를 확인하지 못했습니다">파일·분석·최종결과 상태를 없음으로 표시하지 않습니다. <button class="secondary-button" type="button" :disabled="stepsLoading" @click="reloadSteps">단계 상태 다시 확인</button></UiNotice>
           <slot :work="work" :steps="steps" :refresh-work="refreshWork" />

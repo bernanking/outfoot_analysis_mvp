@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { displayNameMaxLength, loginIdSchema, normalizeLoginId, type AdminUser, type AdminUserCredentialResponse, type AuthSyncResult, type StaffRole } from "@outfoot/contracts";
 import DataList from "../lists/DataList.vue";
@@ -41,6 +41,27 @@ const query = ref("");
 const filter = ref("ALL");
 const selectedId = ref<string | null>(null);
 const confirming = ref<Confirming>(null);
+const confirmationBack = ref<HTMLButtonElement | null>(null);
+const statusAction = ref<HTMLButtonElement | null>(null);
+const roleAction = ref<HTMLButtonElement | null>(null);
+const resetAction = ref<HTMLButtonElement | null>(null);
+const cancelAction = ref<HTMLButtonElement | null>(null);
+/** 인라인 확인으로 버튼이 교체돼도 초점이 body로 빠지지 않게 합니다. 업무 요청은 보내지 않습니다. */
+async function beginConfirmation(kind: Exclude<Confirming, null>): Promise<void> {
+  const userId = selectedId.value;
+  confirming.value = kind;
+  await nextTick();
+  if (selectedId.value === userId && confirming.value === kind) confirmationBack.value?.focus();
+}
+async function cancelConfirmation(): Promise<void> {
+  const kind = confirming.value, userId = selectedId.value;
+  confirming.value = null;
+  await nextTick();
+  if (selectedId.value !== userId || confirming.value !== null) return;
+  const target = kind === "deactivate" || kind === "reactivate" ? statusAction.value
+    : kind === "role" ? roleAction.value : kind === "reset" ? resetAction.value : kind === "cancel" ? cancelAction.value : null;
+  target?.focus();
+}
 const roleDraft = ref<StaffRole>("PRACTITIONER");
 const busy = ref(false);
 type TargetRef = Pick<AdminUser, "id" | "displayName" | "loginId">;
@@ -338,7 +359,7 @@ function changeRole(user: AdminUser): Promise<void> {
 }
 
 function startStatusChange(user: AdminUser): void {
-  confirming.value = user.status === "ACTIVE" ? "deactivate" : "reactivate";
+  void beginConfirmation(user.status === "ACTIVE" ? "deactivate" : "reactivate");
 }
 
 /** 로그인 차단 동기화 재시도: 지금 상태 그대로 다시 요청하면 서버가 변경 없이 인증 서버 차단만 맞춥니다. */
@@ -482,12 +503,12 @@ onUnmounted(() => {
           <p class="muted">사용자 등록 예약은 있지만 인증 계정 생성 결과를 확인하지 못했습니다. 이 상태로는 로그인할 수 없습니다. 이어서 하면 인증 계정을 확인·생성하고 새 임시 비밀번호를 발급합니다.</p>
           <div class="action-row">
             <button class="secondary-button" type="button" :disabled="busy" @click="resumeProvisioning(selected)">생성 이어서 하기</button>
-            <button v-if="confirming !== 'cancel'" class="danger-button" type="button" :disabled="busy" @click="confirming = 'cancel'">생성 취소</button>
+            <button v-if="confirming !== 'cancel'" ref="cancelAction" class="danger-button" type="button" :disabled="busy" @click="beginConfirmation('cancel')">생성 취소</button>
           </div>
           <div v-if="confirming === 'cancel'" class="action-row">
             <span>예약과 이번에 만든 인증 계정을 지웁니다. 다른 인증 계정은 건드리지 않습니다.</span>
             <button class="danger-button" type="button" :disabled="busy" @click="cancelProvisioning(selected)">취소 확정</button>
-            <button class="secondary-button" type="button" :disabled="busy" @click="confirming = null">돌아가기</button>
+            <button ref="confirmationBack" class="secondary-button" type="button" :disabled="busy" @click="cancelConfirmation">돌아가기</button>
           </div>
         </section>
       </template>
@@ -501,11 +522,11 @@ onUnmounted(() => {
           <h3>{{ selected.status === "ACTIVE" ? "계정 사용 중지" : "계정 다시 사용" }}</h3>
           <p v-if="selected.status === 'ACTIVE'" class="muted">사용 중지하면 업무 화면 사용이 즉시 막히고, 인증 서버에서 새 로그인과 로그인 유지(토큰 갱신)도 차단합니다.</p>
           <p v-else class="muted">다시 사용하면 기존 아이디·비밀번호로 로그인할 수 있습니다. <template v-if="nodeMode">새 로그인이 필요하며 이전 세션은 복원되지 않습니다.</template><template v-else>사용 중지 전의 로그인 세션도 다시 이어질 수 있습니다.</template></p>
-          <button v-if="confirming !== 'deactivate' && confirming !== 'reactivate'" :class="selected.status === 'ACTIVE' ? 'danger-button' : 'secondary-button'" type="button" :disabled="busy || isSelf(selected)" @click="startStatusChange(selected)">{{ selected.status === "ACTIVE" ? "계정 사용 중지" : "계정 다시 사용" }}</button>
+          <button v-if="confirming !== 'deactivate' && confirming !== 'reactivate'" ref="statusAction" :class="selected.status === 'ACTIVE' ? 'danger-button' : 'secondary-button'" type="button" :disabled="busy || isSelf(selected)" @click="startStatusChange(selected)">{{ selected.status === "ACTIVE" ? "계정 사용 중지" : "계정 다시 사용" }}</button>
           <div v-else class="action-row">
             <span>{{ selected.loginId }} 계정을 {{ confirming === "deactivate" ? "사용 중지" : "다시 사용" }}합니다.</span>
             <button :class="confirming === 'deactivate' ? 'danger-button' : 'primary-button'" type="button" :disabled="busy" @click="changeStatus(selected, confirming === 'deactivate' ? 'INACTIVE' : 'ACTIVE')">{{ busy ? "처리 중…" : confirming === "deactivate" ? "사용 중지 확정" : "다시 사용 확정" }}</button>
-            <button class="secondary-button" type="button" :disabled="busy" @click="confirming = null">돌아가기</button>
+            <button ref="confirmationBack" class="secondary-button" type="button" :disabled="busy" @click="cancelConfirmation">돌아가기</button>
           </div>
         </section>
         <section class="dialog-section">
@@ -513,21 +534,21 @@ onUnmounted(() => {
           <p class="muted">다음 요청부터 바뀐 역할로 권한을 판단합니다. 로그인은 끊지 않습니다.</p>
           <div class="action-row">
             <label>역할<select v-model="roleDraft" :disabled="busy || isSelf(selected) || confirming === 'role'"><option value="PRACTITIONER">시술자</option><option value="ADMIN">관리자</option></select></label>
-            <button v-if="confirming !== 'role'" class="secondary-button" type="button" :disabled="busy || isSelf(selected) || roleDraft === selected.role" @click="confirming = 'role'">역할 변경</button>
+            <button v-if="confirming !== 'role'" ref="roleAction" class="secondary-button" type="button" :disabled="busy || isSelf(selected) || roleDraft === selected.role" @click="beginConfirmation('role')">역할 변경</button>
             <template v-else>
               <button class="primary-button" type="button" :disabled="busy" @click="changeRole(selected)">{{ busy ? "처리 중…" : `${roleLabel(roleDraft)}로 변경 확정` }}</button>
-              <button class="secondary-button" type="button" :disabled="busy" @click="confirming = null">돌아가기</button>
+              <button ref="confirmationBack" class="secondary-button" type="button" :disabled="busy" @click="cancelConfirmation">돌아가기</button>
             </template>
           </div>
         </section>
         <section class="dialog-section">
           <h3>비밀번호 초기화</h3>
           <p class="muted">새 임시 비밀번호를 만들어 한 번만 보여 줍니다(메일 발송 없음). 이 사용자의 기존 로그인 세션은 끝납니다. <template v-if="nodeMode">이전 세션과 초기화 전에 시작된 로그인은 다시 사용할 수 없습니다.</template><template v-else>이미 받은 접근 토큰은 만료(최대 1시간)까지 남을 수 있으니, 즉시 막아야 하면 사용 중지를 함께 하세요.</template></p>
-          <button v-if="confirming !== 'reset'" class="secondary-button" type="button" :disabled="busy || isSelf(selected)" @click="confirming = 'reset'">비밀번호 초기화</button>
+          <button v-if="confirming !== 'reset'" ref="resetAction" class="secondary-button" type="button" :disabled="busy || isSelf(selected)" @click="beginConfirmation('reset')">비밀번호 초기화</button>
           <div v-else class="action-row">
             <span>{{ selected.loginId }}의 비밀번호를 초기화합니다.</span>
             <button class="primary-button" type="button" :disabled="busy" @click="resetPassword(selected)">{{ busy ? "처리 중…" : "초기화 확정" }}</button>
-            <button class="secondary-button" type="button" :disabled="busy" @click="confirming = null">돌아가기</button>
+            <button ref="confirmationBack" class="secondary-button" type="button" :disabled="busy" @click="cancelConfirmation">돌아가기</button>
           </div>
         </section>
       </template>

@@ -2,11 +2,12 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { apiErrorResponseSchema, healthResponseSchema } from "@outfoot/contracts";
 
 // 빌드된 JavaScript만 실행합니다. 소스 .ts를 Node의 자동 타입 제거로 실행하면 실패합니다.
-const entry = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+const entry = process.env.OUTFOOT_API_BUILD_DIR ? resolve(process.env.OUTFOOT_API_BUILD_DIR,"index.js") : fileURLToPath(new URL("../dist/index.js", import.meta.url));
 const canary = "M01_SYNTHETIC_SECRET_CANARY";
 const children: { child: ChildProcessWithoutNullStreams; exited: Promise<number | null> }[] = [];
 function launch(extra: Record<string, string> = {}) {
@@ -47,6 +48,19 @@ afterEach(async () => {
 });
 
 describe("production JS process (real HTTP, no database)", () => {
+  it('refuses a production artifact without all required runtime configuration before opening a port',async()=>{
+    const app=launch({APP_ENV:'production',OUTFOOT_INGRESS_MODE:'fixed-https'});
+    expect(await app.exited).toBe(1);expect(app.output().stdout).toContain('"startup_failed"');
+    expect(app.output().stdout).not.toContain('"listening"');expect(app.output().stderr).toBe('');
+  });
+  it.each(["fixed-https", "invalid", ""])("fails before listening for unavailable explicit ingress %j", async mode => {
+    const app = launch({ APP_ENV: "staging", ALLOWED_ORIGINS: "https://review.example.invalid", OUTFOOT_INGRESS_MODE: mode });
+    expect(await app.exited).toBe(1);
+    expect(JSON.parse(app.output().stdout)).toEqual({ event: "startup_failed", code: "INGRESS_CONFIG_INVALID" });
+    expect(app.output().stderr).toBe("");
+    expect(app.output().stdout).not.toContain('"event":"listening"');
+  });
+
   it.each(["SIGINT", "SIGTERM"] as const)("serves the core and closes cleanly after %s", async (signal) => {
     const app = launch();
     const port = await app.ready;

@@ -96,6 +96,7 @@ const neutralRules = (extraImports = []) => ({
 export default tseslint.config(
   {
     ignores: [
+      ".local/**", // Private generated verification artifacts are not repository source.
       "**/dist/**",
       "**/coverage/**",
       "**/.wrangler/**",

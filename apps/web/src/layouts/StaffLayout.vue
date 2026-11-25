@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 
+import TemporaryPasswordChange from "../components/admin/TemporaryPasswordChange.vue";
 import UiEnvironmentBanner from "../components/ui/UiEnvironmentBanner.vue";
 import UiStatusBadge from "../components/ui/UiStatusBadge.vue";
 import { useSessionStore } from "../stores/session";
@@ -145,6 +146,7 @@ onUnmounted(() => {
         </div>
         <div class="topbar-user">
           <span class="current-user" title="로그인한 계정">{{ session.displayName }} · {{ session.roleLabel }}</span>
+          <TemporaryPasswordChange />
           <button class="logout-link" type="button" :disabled="loggingOut" @click="logout">로그아웃</button>
         </div>
       </header>

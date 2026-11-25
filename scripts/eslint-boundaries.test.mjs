@@ -31,6 +31,11 @@ const webToCore = "../../../../packages/api-core/src/app";
 const webToFunction = "../../../../supabase/functions/api/index.ts";
 
 describe("platform boundary lint rules", () => {
+  it("excludes private verification artifacts while retaining production and review tool checks", async () => {
+    assert.equal(await eslint.isPathIgnored(".local/ui-task23/pre-execution/artifacts/api/index.js"), true);
+    assert.equal(await eslint.isPathIgnored("tools/ui-review/target.ts"), false);
+    assert.equal(await eslint.isPathIgnored("apps/api/src/index.ts"), false);
+  });
   it("keeps container bootstrap and fixture tools out of production",async()=>{
     for(const f of [core,contracts,page,service,"apps/api/src/probe.ts","apps/worker/src/probe.ts","packages/server-adapters/src/auth/probe.ts"])
       await assertBlocked(f,'export * from "../../../tools/container-local/target.ts";');

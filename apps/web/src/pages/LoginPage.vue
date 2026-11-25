@@ -39,6 +39,7 @@ const noticeMessages: Record<SessionNotice, { title: string; body: string; tone:
   EXPIRED: { title: "로그인이 만료되었습니다", body: "다시 로그인해 주세요.", tone: "info" },
   DISABLED: { title: "사용 중지된 계정입니다", body: "관리자에게 계정 상태 확인을 요청해 주세요.", tone: "warning" },
   UNMAPPED: { title: "업무 계정이 연결되지 않았습니다", body: "관리자에게 문의해 주세요.", tone: "warning" },
+  PASSWORD_CHANGED: { title: "비밀번호를 변경했습니다", body: "새 비밀번호로 다시 로그인해 주세요.", tone: "info" },
   SIGNED_OUT: { title: "로그아웃했습니다", body: "공용 기기라면 브라우저를 닫아 주세요.", tone: "info" },
   CONFIG: failureMessages.CONFIG,
   NETWORK: { title: "로그인 상태를 확인하지 못했습니다", body: "서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.", tone: "danger" },

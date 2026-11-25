@@ -1,4 +1,4 @@
-import {nodeLoginSchema,nodeSessionSchema} from '@outfoot/contracts';
+import {apiErrorResponseSchema,nodeChangePasswordResponseSchema,nodeLoginSchema,nodeSessionSchema,type NodeChangePassword} from '@outfoot/contracts';
 import {StaffAuthUnavailableError,sameSession,type StaffAuthService,type SessionRef,type SessionChangeListener} from './auth';
 
 type Options={fetcher?:typeof fetch;exclusive?:<T>(work:()=>Promise<T>)=>Promise<T>;channel?:BroadcastChannel;storage?:Storage};
@@ -58,4 +58,23 @@ export function createNodeStaffAuth(options:Options={}):StaffAuthService {
   peekStoredSession(){return stored;},
   onSessionChange(fn){listeners.add(fn);return()=>listeners.delete(fn);},
  };
+}
+
+
+export type ChangePasswordOutcome = 'CHANGED'|'INCORRECT_PASSWORD'|'AUTH_INVALID'|'ACCOUNT_DISABLED'|'INVALID_STATE'|'UNAVAILABLE';
+
+export async function changeNodeTemporaryPassword(sessionId:string,input:NodeChangePassword):Promise<ChangePasswordOutcome>{
+ try {
+  const response=await fetch('/api/v1/auth/change-password',{
+   method:'POST',credentials:'same-origin',cache:'no-store',
+   headers:{'content-type':'application/json','x-outfoot-session':sessionId},
+   body:JSON.stringify(input),
+  });
+  const payload=await response.json();
+  if(response.ok)return nodeChangePasswordResponseSchema.safeParse(payload?.data).success?'CHANGED':'UNAVAILABLE';
+  const code=apiErrorResponseSchema.safeParse(payload).data?.error.code;
+  if((response.status===400&&code==='INCORRECT_PASSWORD')||(response.status===401&&code==='AUTH_INVALID')||
+     (response.status===403&&code==='ACCOUNT_DISABLED')||(response.status===409&&code==='INVALID_STATE'))return code;
+ }catch{ /* A lost response does not establish whether the database committed. */ }
+ return 'UNAVAILABLE';
 }

@@ -7,6 +7,8 @@ import { verifyMediaImage } from '../../../api-core/src/modules/media/image.ts';
 
 export interface S3StorageOptions {
   endpoint: string; publicEndpoint?: string; region: string; credentials: { accessKeyId: string; secretAccessKey: string };
+  /** Optional bucket-scoped key; legacy local storage can keep its shared credential. */
+  quarantineCredentials?: { accessKeyId: string; secretAccessKey: string };
   quarantineBucket: string; finalBucket: string; forcePathStyle?: boolean;
   /** Only explicit local loopback HTTP, never remote TLS bypass. */
   allowLoopbackHttp?: boolean; timeoutMs?: number;
@@ -24,11 +26,11 @@ const keyPattern=new RegExp('^'+uuid+'(?:/'+uuid+'){2,3}$');
 
 /** Server-only adapter; M04B uses the registry boundary, never browser-selected physical paths. */
 export function createS3MediaStorage(input:S3StorageOptions):S3MediaStorage {
-  const o={...input,credentials:{...input.credentials}};
+  const o={...input,credentials:{...input.credentials},quarantineCredentials:{...(input.quarantineCredentials??input.credentials)}};
   let endpoint:URL;try{endpoint=new URL(o.endpoint);}catch{throw unavailable();}
   if(endpoint.username||endpoint.password||endpoint.pathname!=='/'||endpoint.search||endpoint.hash||
     !(endpoint.protocol==='https:'||o.allowLoopbackHttp===true&&endpoint.protocol==='http:'&&endpoint.hostname==='127.0.0.1')||
-    !/^[a-z0-9-]{1,40}$/.test(o.region)||!o.credentials.accessKeyId||!o.credentials.secretAccessKey||
+    !/^[a-z0-9-]{1,40}$/.test(o.region)||!o.credentials.accessKeyId||!o.credentials.secretAccessKey||!o.quarantineCredentials.accessKeyId||!o.quarantineCredentials.secretAccessKey||
     o.quarantineBucket===o.finalBucket||[o.quarantineBucket,o.finalBucket].some(b=>! /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(b)))throw unavailable();
   let publicEndpoint:URL;
   try{publicEndpoint=new URL(o.publicEndpoint??o.endpoint);}catch{throw unavailable();}
@@ -41,6 +43,10 @@ export function createS3MediaStorage(input:S3StorageOptions):S3MediaStorage {
   // A separate signing client never sends network requests. Sign with the final
   // browser authority, never rewrite an already signed URL or accept caller URLs.
   const signer=new S3Client({endpoint:publicEndpoint.origin,region:o.region,credentials:o.credentials,forcePathStyle:o.forcePathStyle??false,followRegionRedirects:false,maxAttempts:1});
+  const quarantineClient=new S3Client({endpoint:endpoint.origin,region:o.region,credentials:o.quarantineCredentials,forcePathStyle:o.forcePathStyle??false,
+    followRegionRedirects:false,maxAttempts:1,requestChecksumCalculation:'WHEN_REQUIRED',responseChecksumValidation:'WHEN_REQUIRED',
+    requestHandler:{connectionTimeout:Math.min(timeout,3000),requestTimeout:timeout}});
+  const quarantineSigner=new S3Client({endpoint:publicEndpoint.origin,region:o.region,credentials:o.quarantineCredentials,forcePathStyle:o.forcePathStyle??false,followRegionRedirects:false,maxAttempts:1});
   let closed=false,inspections=0;const active=new Set<AbortController>();
   const ref=(r:StoredObjectRef,bucket:string)=>{if(closed||r.provider!=='S3'||r.bucket!==bucket||!keyPattern.test(r.objectPath))throw unavailable();return {Bucket:bucket,Key:r.objectPath};};
   async function operation<T>(work:(signal:AbortSignal)=>Promise<T>,external?:AbortSignal):Promise<T>{
@@ -50,7 +56,7 @@ export function createS3MediaStorage(input:S3StorageOptions):S3MediaStorage {
   }
   async function read(r:StoredObjectRef,signal:AbortSignal){
     let response;
-    try{response=await client.send(new GetObjectCommand({Bucket:r.bucket,Key:r.objectPath}),{abortSignal:signal});}
+    try{response=await (r.bucket===o.quarantineBucket?quarantineClient:client).send(new GetObjectCommand({Bucket:r.bucket,Key:r.objectPath}),{abortSignal:signal});}
     catch(e){if((e as {name?:string}).name==='NoSuchKey')return null;throw e;}
     const body=response.Body;
     if(!body||!('destroy' in body)||!('on' in body))throw unavailable();
@@ -81,13 +87,13 @@ export function createS3MediaStorage(input:S3StorageOptions):S3MediaStorage {
         if(signal.aborted)throw unavailable();const bytes=Buffer.from(e.bytes);await verifyMediaImage(bytes,e);
         const existing=await read(e.quarantine,signal);
         if(existing){await verifyMediaImage(existing.bytes,e);return;}
-        try{await client.send(new PutObjectCommand({...target,Body:bytes,ContentType:e.mime,IfNoneMatch:'*',ChecksumSHA256:Buffer.from(e.sha256,'hex').toString('base64')}),{abortSignal:signal});}
+        try{await quarantineClient.send(new PutObjectCommand({...target,Body:bytes,ContentType:e.mime,IfNoneMatch:'*',ChecksumSHA256:Buffer.from(e.sha256,'hex').toString('base64')}),{abortSignal:signal});}
         catch{const stored=await read(e.quarantine,signal);if(!stored)throw unavailable();await verifyMediaImage(stored.bytes,e);}
       },e.signal);}finally{inspections--;}
     },
     async createUploadUrl(r){
       const target=ref(r,o.quarantineBucket);if(r.objectPath.split('/').length!==3)throw unavailable();
-      try{return {url:await getSignedUrl(signer,new PutObjectCommand({...target,IfNoneMatch:'*'}),{expiresIn:7200,signableHeaders:new Set(['if-none-match'])}),
+      try{return {url:await getSignedUrl(quarantineSigner,new PutObjectCommand({...target,IfNoneMatch:'*'}),{expiresIn:7200,signableHeaders:new Set(['if-none-match'])}),
         expiresAt:new Date(Date.now()+7200_000).toISOString(),method:'PUT',headers:{'if-none-match':'*'}};}
       catch{throw unavailable();}
     },
@@ -122,6 +128,6 @@ export function createS3MediaStorage(input:S3StorageOptions):S3MediaStorage {
         }
       });}finally{inspections--;}
     },
-    close(){closed=true;for(const abort of active)abort.abort();client.destroy();signer.destroy();},
+    close(){closed=true;for(const abort of active)abort.abort();client.destroy();signer.destroy();quarantineClient.destroy();quarantineSigner.destroy();},
   };
 }

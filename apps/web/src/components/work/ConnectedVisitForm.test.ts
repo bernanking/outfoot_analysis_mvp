@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { afterEach, expect, it, vi } from "vitest";
@@ -292,4 +294,245 @@ it("확인값 배열 원소 오류를 그룹 아래에 표시하고 요약에서
   expect(wrapper.get('#confirmed-C05-error').text()).toBe("입력 형식을 확인해 주세요.");
   await wrapper.get('.work-error-summary a[href="#confirmed-C05"]').trigger("click");
   expect(document.activeElement).toBe(group.element);
+});
+
+it("안전정보는 하나의 안정된 격자 부모에서 순서를 바꾸며 정정 임시값을 보존한다", async () => {
+  const wrapper = await mountVisitForm();
+  const list = wrapper.get(".confirmation-list");
+  expect(list.findAll(":scope > details[data-confirmation]").length).toBe(wrapper.findAll("[data-confirmation]").length);
+  const originalNode = wrapper.get('[data-confirmation="C05"]').element;
+  await wrapper.get('#confirm-status-C05 input[value="CORRECTED"]').setValue(true);
+  await wrapper.get('#confirmed-C05 input[value="없음"]').setValue(true);
+  await wrapper.get('#confirm-reason-C05').setValue("합성 확인 결과");
+  await wrapper.get('#confirm-status-C05 input[value="UNCONFIRMED"]').setValue(true);
+  await wrapper.get('#confirm-status-C05 input[value="CORRECTED"]').setValue(true);
+  expect(wrapper.get('[data-confirmation="C05"]').element).toBe(originalNode);
+  expect(lastDraft(wrapper).confirmations.C05).toMatchObject({ value: ["없음"], reason: "합성 확인 결과" });
+});
+
+it("오늘·관찰의 대표 입력만 넓은 칸으로 배치하고 기존 나머지 항목의 접힘과 입력을 보존한다", async () => {
+  const wrapper = await mountVisitForm();
+  expect(wrapper.findAll(".visit-primary-grid").map(grid => grid.element.closest("section")?.id)).toEqual(["visit-today", "visit-observe"]);
+  expect(wrapper.findAll(".visit-rest .visit-primary-grid")).toHaveLength(0);
+  expect(wrapper.findAll(".visit-rest").every(item => !(item.element as HTMLDetailsElement).open)).toBe(true);
+});
+
+it("주제 제목과 미확인 수를 남기고 주의 출처만 처음 펼치며 모든 확인 입력을 보존한다", async () => {
+  const wrapper = await mountVisitForm();
+  const topics = wrapper.findAll('[data-confirmation-topic]');
+  expect(topics.length).toBeGreaterThan(3);
+  expect(topics[0].text()).toContain("주의신호 출처");
+  expect(topics[0].get('button').attributes('aria-expanded')).toBe('true');
+  expect(topics.slice(1).every(t => t.get('button').attributes('aria-expanded') === 'false')).toBe(true);
+  expect(wrapper.get('[data-test="confirmation-progress"]').text()).toContain('미확인');
+  expect(wrapper.get('[data-test="confirmation-progress"]').text()).toContain('주의 필수 확인');
+  for (const topic of topics) for (const id of topic.get('button').attributes('aria-controls')!.split(' ')) expect(wrapper.find('#' + id).exists()).toBe(true);
+  const ids = wrapper.findAll('[data-confirmation]').map(e => e.attributes('data-confirmation'));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.slice(0, 2)).toEqual(['C05', 'C09']);
+  expect(wrapper.get('[data-confirmation="C05"]').isVisible()).toBe(true);
+  expect(wrapper.get('[data-confirmation="C02"]').isVisible()).toBe(false);
+});
+
+it("주제를 접고 열어도 저장 초안·정정 임시값·컴포넌트 인스턴스가 바뀌지 않는다", async () => {
+  const wrapper = await mountVisitForm();
+  const item = wrapper.get('[data-confirmation="C05"]'); const originalNode = item.element;
+  await item.get('input[value="CORRECTED"]').setValue(true);
+  await wrapper.get('#confirmed-C05 input[value="없음"]').setValue(true);
+  await wrapper.get('#confirm-reason-C05').setValue('보존할 합성 정정');
+  await item.get('input[value="UNCONFIRMED"]').setValue(true);
+  const before = JSON.parse(JSON.stringify(lastDraft(wrapper))) as VisitPayload; const emitted = wrapper.emitted('update:draft')!.length;
+  const button = wrapper.get('[data-confirmation-topic="caution-0"] button');
+  await button.trigger('click'); expect(item.isVisible()).toBe(false);
+  await button.trigger('click'); expect(item.isVisible()).toBe(true);
+  expect(wrapper.emitted('update:draft')!.length).toBe(emitted); expect(lastDraft(wrapper)).toEqual(before);
+  await item.get('input[value="CORRECTED"]').setValue(true);
+  expect(wrapper.get('[data-confirmation="C05"]').element).toBe(originalNode);
+  expect(lastDraft(wrapper).confirmations.C05).toMatchObject({ value: ['없음'], reason: '보존할 합성 정정' });
+});
+
+it("주의 필수 확인은 확인 상태만 아니라 메모와 정정 검증까지 충족해야 완료로 센다", async () => {
+  const wrapper = await mountVisitForm(); const progress = () => wrapper.get('[data-test="confirmation-progress"]').text();
+  expect(progress()).toContain('주의 필수 확인 0/2');
+  await wrapper.get('#confirm-status-C05 input[value="AS_ORIGINAL"]').setValue(true);
+  expect(progress()).toContain('주의 필수 확인 0/2');
+  await wrapper.get('#confirm-note-C05').setValue('합성 확인 메모');
+  expect(progress()).toContain('주의 필수 확인 1/2');
+  await wrapper.get('#confirm-status-C05 input[value="CORRECTED"]').setValue(true);
+  await wrapper.get('#confirmed-C05 input[value="없음"]').setValue(true);
+  expect(progress()).toContain('주의 필수 확인 0/2');
+  await wrapper.get('#confirm-reason-C05').setValue('합성 정정 근거');
+  expect(progress()).toContain('주의 필수 확인 1/2');
+});
+
+it("접힌 주제의 오류 링크가 주제와 항목을 열고 실제 오류 입력으로 초점을 옮긴다", async () => {
+  const wrapper = await mountVisitForm({ confirmations: { C02: { status: 'CONFIRMED', value: '원답과 다른 합성 값', reason: '', note: '' } }, errors: { 'confirmations.C02.reason': '정정 이유를 기록해 주세요.' } });
+  const item = wrapper.get('[data-confirmation="C02"]');
+  const button = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+  await button.trigger('click'); expect(item.isVisible()).toBe(false);
+  await wrapper.get('.work-error-summary a[href="#confirm-reason-C02"]').trigger('click'); await flushPromises();
+  expect(button.attributes('aria-expanded')).toBe('true'); expect(item.isVisible()).toBe(true);
+  expect(document.activeElement).toBe(wrapper.get('#confirm-reason-C02').element);
+});
+
+it("편집 잠금 중에도 주제는 펼칠 수 있지만 어떤 입력값도 바꾸지 않는다", async () => {
+  const wrapper = await mountVisitForm({ disabled: true }); const before = JSON.parse(JSON.stringify(lastDraft(wrapper))) as VisitPayload;
+  const item = wrapper.get('[data-confirmation="C02"]');
+  const button = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+  expect(button.element.matches(':disabled')).toBe(false); await button.trigger('click'); expect(item.isVisible()).toBe(true);
+  expect(wrapper.findAll('.visit-form input, .visit-form textarea, .visit-form select').every(e => e.element.matches(':disabled'))).toBe(true);
+  expect(lastDraft(wrapper)).toEqual(before); expect(wrapper.emitted('update:draft')).toBeUndefined();
+});
+
+it("새 주의 출처로 묶음이 바뀌어도 입력 순서·초점·정정 캐시를 보존한다", async () => {
+  const wrapper = await mountVisitForm({ answers: { C06: ['없음'] } });
+  const item = wrapper.get('[data-confirmation="C06"]'), node = item.element;
+  const topicButton = () => wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+  await topicButton().trigger('click'); (node as HTMLDetailsElement).open = true;
+  await item.get('input[value="CORRECTED"]').setValue(true);
+  const changed = wrapper.get('#confirmed-C06 input[value="색 변화"]'); (changed.element as HTMLElement).focus(); await changed.setValue(true);
+  expect(wrapper.get('[data-confirmation="C06"]').element).toBe(node);
+  expect(item.attributes('data-topic-id')).toBe('caution-0'); expect(topicButton().attributes('aria-expanded')).toBe('true');
+  expect(node.contains(document.activeElement)).toBe(true);
+  expect(wrapper.findAll('[data-confirmation]').slice(0, 3).map(e => e.attributes('data-confirmation'))).toEqual(['C05', 'C06', 'C09']);
+  await wrapper.get('#confirm-reason-C06').setValue('합성 정정 보존');
+  const unconfirmed = item.get('input[value="UNCONFIRMED"]'); (unconfirmed.element as HTMLElement).focus(); await unconfirmed.setValue(true);
+  expect(item.attributes('data-topic-id')).not.toBe('caution-0'); expect(item.isVisible()).toBe(true); expect(node.contains(document.activeElement)).toBe(true);
+  await item.get('input[value="CORRECTED"]').setValue(true);
+  expect(lastDraft(wrapper).confirmations.C06).toMatchObject({ value: ['색 변화'], reason: '합성 정정 보존' });
+  expect(wrapper.get('[data-confirmation="C06"]').element).toBe(node);
+});
+
+it("같은 문서의 입력 재설정은 접기 상태를 유지하며 새 저장 초안을 바꾸지 않는다", async () => {
+  const wrapper = await mountVisitForm(); await wrapper.setProps({ topicResetKey: 0 }); const item = wrapper.get('[data-confirmation="C02"]');
+  const button = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+  await button.trigger('click'); expect(item.isVisible()).toBe(true);
+  await wrapper.get('[data-confirmation-topic="caution-0"] button').trigger('click');
+  const replacement = draftWith({ fields: { V02: '새 저장값' } });
+  await wrapper.setProps({ resetKey: 1, draft: replacement }); await flushPromises();
+  expect(button.attributes('aria-expanded')).toBe('true'); expect(item.isVisible()).toBe(true);
+  expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes('aria-expanded')).toBe('false');
+  expect(lastDraft(wrapper)).toEqual(replacement);
+});
+
+it("주의 상세 칸을 주의 필수 확인 개수로 잘못 세지 않는다", async () => {
+  const wrapper = await mountVisitForm({ answers: { C05: ['없음'], C09: ['없음'], C07: '예', C07_DETAIL: '합성 상세' } });
+  const topic = wrapper.get('[data-confirmation-topic="caution-0"]');
+  expect(topic.text()).toContain('미확인 2/2'); expect(topic.text()).toContain('주의 필수 확인 0/1');
+  await wrapper.get('#confirm-status-C07 input[value="AS_ORIGINAL"]').setValue(true);
+  await wrapper.get('#confirm-note-C07').setValue('합성 확인 메모');
+  expect(topic.text()).toContain('주의 필수 확인 1/1');
+  expect(topic.text()).toContain('미확인 1/2');
+});
+
+
+it.each(["body", "other-input"] as const)("초점이 %s에 있어도 펼친 항목이 다른 주제로 이동하면 보존한다", async focus => {
+  const wrapper = await mountVisitForm({ answers: { C06: ['없음'] }, confirmations: { C06: { status: 'CONFIRMED', value: ['색 변화'], reason: '보존할 합성 이유', note: '' } } });
+  const item = wrapper.get('#confirmation-C06'), node = item.element;
+  expect(item.isVisible()).toBe(true);
+  if (focus === 'other-input') (wrapper.get('#visit-V02').element as HTMLElement).focus();
+  const beforeFocus = document.activeElement;
+  await item.get('input[value="UNCONFIRMED"]').setValue(true);
+  expect(item.attributes('data-topic-id')).not.toBe('caution-0'); expect(item.isVisible()).toBe(true);
+  expect(document.activeElement).toBe(beforeFocus); expect(wrapper.get('#confirmation-C06').element).toBe(node);
+  await item.get('input[value="CORRECTED"]').setValue(true);
+  expect(lastDraft(wrapper).confirmations.C06).toMatchObject({ value: ['색 변화'], reason: '보존할 합성 이유' });
+});
+
+it("접힌 주제의 배경 갱신은 일반 주제를 불필요하게 펼치지 않는다", async () => {
+  const wrapper = await mountVisitForm({ answers: { C06: ['없음'] }, confirmations: { C06: { status: 'CONFIRMED', value: ['색 변화'], reason: '합성 이유', note: '' } } });
+  await wrapper.get('[data-confirmation-topic="caution-0"] button').trigger('click');
+  const next = JSON.parse(JSON.stringify(lastDraft(wrapper))) as VisitPayload; next.confirmations.C06 = { status: 'UNCONFIRMED', reason: '', note: '' };
+  await wrapper.setProps({ draft: next }); await flushPromises();
+  expect(wrapper.get('#confirmation-C06').isVisible()).toBe(false);
+});
+
+it.each(["consultation", "submission"] as const)("%s 식별자가 바뀐 새 문서는 주제 상태를 초기화한다", async kind => {
+  const wrapper = await mountVisitForm(); await wrapper.setProps({ topicResetKey: 0 }); const item = wrapper.get('#confirmation-C02');
+  await wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`).trigger('click');
+  await wrapper.get('[data-confirmation-topic="caution-0"] button').trigger('click');
+  await wrapper.setProps({ resetKey: 1, draft: draftWith(), ...(kind === 'consultation' ? { consultationId: 'new-consultation' } : { submission: { ...wrapper.props('submission'), id: 'new-submission' } }) }); await flushPromises();
+  expect(wrapper.get('#confirmation-C02').isVisible()).toBe(false);
+  expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes('aria-expanded')).toBe('true');
+});
+
+it("명시 접기 재설정 신호는 열린 일반 주제와 닫은 주의 주제를 기본값으로 돌린다", async () => {
+  const wrapper = await mountVisitForm(); await wrapper.setProps({ topicResetKey: 0 });
+  const item = wrapper.get('#confirmation-C02'); await wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`).trigger('click');
+  await wrapper.get('[data-confirmation-topic="caution-0"] button').trigger('click');
+  await wrapper.setProps({ resetKey: 1, topicResetKey: 1, draft: draftWith() }); await flushPromises();
+  expect(item.isVisible()).toBe(false); expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes('aria-expanded')).toBe('true');
+});
+
+
+it.each(["V02", "NV01_REP", "PV01"])("일반 라벨 %s의 코드·필수·입력 연결과 오류 이동을 보존한다", async id => {
+  const wrapper = await mountVisitForm({ errors: { [`fields.${id}`]: "합성 필수 오류" } });
+  const label = wrapper.get<HTMLLabelElement>(`#visit-${id}-label`);
+  const control = wrapper.get<HTMLElement>(`#visit-${id}`);
+  expect(label.get('.field-code').text()).toBe(id); expect(label.get('.required-mark').text()).toBe('필수');
+  expect(control.attributes('aria-invalid')).toBe('true'); expect(control.attributes('aria-describedby')).toBe(`visit-${id}-error`);
+  expect(wrapper.get(`#visit-${id}-error`).text()).toBe('합성 필수 오류');
+  if (id === 'PV01') { expect(label.attributes('for')).toBeUndefined(); expect(control.attributes('aria-labelledby')).toBe(`visit-${id}-label`); }
+  else expect(label.element.control).toBe(control.element);
+  const before = JSON.parse(JSON.stringify(lastDraft(wrapper))) as VisitPayload;
+  await wrapper.get(`.work-error-summary a[href="#visit-${id}"]`).trigger('click'); await flushPromises();
+  expect(document.activeElement).toBe(control.element); expect(lastDraft(wrapper)).toEqual(before);
+});
+
+
+it("첫 화면 압축 배치에서도 유형·환자 원답·점수·입력 순서를 보존한다", async () => {
+  const original = "긴 합성 원답 ".repeat(40);
+  const wrapper = await mountVisitForm({ answers: { C02: original, C04: 0 } });
+  const types = wrapper.get(".visit-types");
+  expect(types.get(".visit-types-heading h2").text()).toBe("상담 유형 확인");
+  expect(types.get(".visit-types-heading p").text()).toContain("환자 원선택:");
+  expect(types.get(".field-help").text()).toContain("환자 선택은 해제할 수 없습니다");
+  expect(types.findAll('input[type="checkbox"]').every(input => input.element.matches(":disabled"))).toBe(true);
+  const source = wrapper.get(".visit-source-context");
+  expect(source.get(".readonly-answer").element.textContent).toContain(original);
+  expect(source.text()).toContain("사전 불편점수: 0 / 10");
+  expect(source.element.compareDocumentPosition(wrapper.get("#visit-V02").element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(wrapper.get('[data-test="confirmation-progress"]').text()).toContain("주의 필수 확인");
+  expect(wrapper.emitted("update:draft")).toBeUndefined();
+});
+
+it("방문 밀도 CSS는 로컬 카드 간격만 줄이고 원답 줄바꿈과 조작 크기를 유지한다", () => {
+  const source = readFileSync(resolve(process.cwd(), "src/components/work/ConnectedVisitForm.vue"), "utf8");
+  const css = source.match(/<style scoped>([\s\S]*?)<\/style>/)![1];
+  expect(css).toMatch(/\.visit-form\s*\{[^}]*gap:\s*var\(--space-3\)/);
+  expect(css).toMatch(/\.visit-form\s*>\s*\.surface-card\s*\{[^}]*padding:\s*var\(--space-3\) var\(--space-4\)/);
+  expect(css).toMatch(/\.visit-types-heading\s*\{[^}]*flex-wrap:\s*wrap/);
+  expect(css).toMatch(/\.readonly-answer\s*\{[^}]*white-space:\s*pre-wrap/);
+  expect(css).not.toMatch(/(?:height|max-height|overflow|display):\s*(?:[0-9]|hidden|none)/);
+  expect(css).not.toContain("--control-height:");
+});
+
+
+it("넓은 확인 항목도 원답 다음 확인 상태·메모의 읽기 순서를 보존한다", async () => {
+  const wrapper = await mountVisitForm();
+  const item = wrapper.get('.confirmation-item[data-confirmation="C05"]');
+  const original = item.get(".readonly-answer");
+  const status = item.get("#confirm-status-C05");
+  expect(original.element.compareDocumentPosition(status.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(status.findAll('input[type="radio"]').map(input => input.attributes("value"))).toEqual(["UNCONFIRMED", "AS_ORIGINAL", "CORRECTED"]);
+  expect(item.get("#confirm-note-C05").element.tagName).toBe("TEXTAREA");
+  expect(wrapper.emitted("update:draft")).toBeUndefined();
+});
+
+it("가로 배치는 실제 확인 카드가 충분히 넓을 때만 쓰고 원답 최소 너비를 보존한다", () => {
+  const source = readFileSync(resolve(process.cwd(), "src/components/work/ConfirmationItem.vue"), "utf8");
+  const css = source.match(/<style scoped>([\s\S]*?)<\/style>/)![1];
+  expect(css).toMatch(/\.confirmation-item\s*\{[^}]*container-type:\s*inline-size/);
+  expect(css).toContain("@container visit-confirmation (min-width: 680px)");
+  expect(css).toMatch(/grid-template-columns:\s*minmax\(220px, 1fr\) minmax\(0, 2fr\)/);
+  expect(css).toContain("@media (width < 768px)");
+  expect(css).not.toContain("--control-height:");
+});
+
+
+it("관찰 입력은 태블릿 이상에서 두 열로 한정하고 세 열로 선택지를 좁히지 않는다", () => {
+  const source = readFileSync(resolve(process.cwd(), "src/components/work/ConnectedVisitForm.vue"), "utf8");
+  const css = source.match(/<style scoped>([\s\S]*?)<\/style>/)![1];
+  expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*#visit-observe \.visit-primary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
+  expect(css).not.toMatch(/#visit-observe[^}]*repeat\(3/);
 });

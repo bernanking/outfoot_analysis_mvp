@@ -1,6 +1,8 @@
 /** Review this tool and obtain execution approval before any real invocation. */
 import {prepare} from './bootstrap.ts';
-import {root,dir,load,attest,resume,compose,docker,checkFiles,certificates} from './target.ts';
+import {root,dir,load,attest,resume,compose,docker,checkFiles,certificates,createReviewTarget} from './target.ts';
+import {prepareSecondOrganization} from './second-org.ts';
+import {assertNodeOptionsAbsent} from './admin-access-support.ts';
 import {serve,stopRuntime,runtimeStatus} from './launcher.ts';
 import {status} from './status.ts';
 import {withLock} from './files.ts';
@@ -14,8 +16,9 @@ import {withWorkspaceLock} from './workspace.ts';
 const readOnly=process.argv[2]==='diagnose';
 let action='invalid';
 try{
+ assertNodeOptionsAbsent(process.env);
  const parsed=parseAction(process.argv.slice(2));action=parsed;
- const result=parsed==='diagnose'||parsed==='recover-stop'||parsed==='recreate'
+ const result=parsed==='prepare-second-org'?await prepareSecondOrganization(createReviewTarget('ui23')):parsed==='diagnose'||parsed==='recover-stop'||parsed==='recreate'
   ?await runRecovery(parsed,createRecoveryTarget({root,dir,docker,runtimeStatus,stopRuntime,checkFiles,certificates:()=>certificates(false),prepare}))
   :await runAction(parsed,{prepare:()=>withWorkspaceLock(root,prepare),load,attest,resume,serve,status,stopRuntime,lock:f=>withWorkspaceLock(root,()=>withLock(dir,f)),stopContainers:async s=>{await attest(s);await compose(s,['stop','s3','postgres']);}});
  console.log(JSON.stringify(result));

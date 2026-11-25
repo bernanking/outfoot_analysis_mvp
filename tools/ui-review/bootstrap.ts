@@ -1,12 +1,14 @@
 import {failure} from './errors.ts';
+import {assertGenerationReservations,type GenerationIdentity} from './admin-access-generation.ts';
 import {readdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {hashPassword} from 'better-auth/crypto';
+import {createSyntheticAdministrator} from './synthetic-administrator.ts';
+import {recordUiBusinessGeneration} from './second-org.ts';
 import {HeadBucketCommand,CreateBucketCommand,PutBucketPolicyCommand,PutBucketCorsCommand} from '@aws-sdk/client-s3';
 import {migrationFiles,applyMigrations} from '../../db/postgres/tools/migrate.ts';
 import {dbRoot,digest} from '../../db/postgres/tools/mapping.ts';
 import {buckets,validateSecrets,type State} from './safety.ts';
-import {dir,createState,createCertificates,provisionContainers,copySecrets,createContainers,resume,connect,s3Client,save,remember,sleep} from './target.ts';
+import {createReviewTarget,type ReviewTarget} from './target.ts';
 import {privateRead,privateWrite,withLock} from './files.ts';
 export function bootstrapSql(s:State):string{
  validateSecrets(s);
@@ -24,6 +26,9 @@ export function storageBootstrapDocument(s:State){
  const credentials=(c:{accessKeyId:string;secretAccessKey:string})=>({accessKey:c.accessKeyId,secretKey:c.secretAccessKey});
  return {identities:[{name:'outfoot-bootstrap',credentials:[credentials(s.s3.bootstrap)],actions:['Admin','Read','Write','List','Tagging']},{name:'outfoot-app',credentials:[credentials(s.s3.app)],actions:Object.values(buckets).flatMap(b=>['Read:'+b,'Write:'+b])}]};
 }
+/** Uses a fixed target capability; no environment writes occur until prepare(). */
+export function createReviewBootstrap(target:ReviewTarget){
+ const {dir,createState,createCertificates,provisionContainers,copySecrets,createContainers,resume,connect,s3Client,save,remember,sleep}=target;
 async function migrate(s:State){
  const owner=await connect(s);
  try{
@@ -48,25 +53,24 @@ async function prepareStorage(s:State){
  const sql=await connect(s);try{await sql`insert into file_storage.configurations(id,provider,final_bucket) values('primary-s3','S3',${buckets.final})`;}finally{await sql.end({timeout:2});}
 }
 async function bootstrapAdministrator(s:State){
- const sql=await connect(s),a=s.admin,hash=await hashPassword(a.password);
- try{await sql.begin(async tx=>{
-  const [row]=await tx`select count(*)::int as count from public.organizations`;if(row.count!==0)throw Error('UI23_BOOTSTRAP_NOT_EMPTY');
-  await tx`insert into public.organizations(id,name) values(${a.organizationId},'UI23 합성 검수 기관')`;
-  await tx`insert into public.app_users(id,organization_id,auth_user_id,login_id,display_name,role,status) values(${a.userId},${a.organizationId},${a.authId},${a.loginId},'UI23 합성 관리자','ADMIN','ACTIVE')`;
-  await tx`insert into staff_auth."user"(id,name,email,"emailVerified",username) values(${a.authId},'UI23 synthetic',${a.loginId+'@staff.outfoot.test'},true,${a.loginId})`;
-  await tx`insert into staff_auth.account("accountId","providerId","userId",password,"updatedAt") values(${a.authId},'credential',${a.authId},${hash},now())`;
- });}finally{await sql.end({timeout:2});}
+ const sql=await connect(s);try{await createSyntheticAdministrator(sql,s.admin);}finally{await sql.end({timeout:2});}
 }
-export async function prepare():Promise<State>{
+async function prepare(reserved?:readonly GenerationIdentity[]):Promise<State>{
  let stage='PREFLIGHT';
  try{
-  const s=await createState();return await withLock(dir,async()=>{stage='CERTIFICATES';await createCertificates(s);stage='VOLUMES';await provisionContainers(s);
+  const s=await createState(reserved);return await withLock(dir,async()=>{stage='CERTIFICATES';await createCertificates(s);stage='VOLUMES';await provisionContainers(s);
   const tls=(name:string)=>privateRead(join(dir,'certs',name));stage='SECRETS';
   await copySecrets(s,'pg',{password:s.passwords.outfoot_bootstrap,'init.sql':bootstrapSql(s),'server.crt':await tls('postgres.crt'),'server.key':await tls('postgres.key'),'pg_hba.conf':'local all all trust\nhostssl all all all scram-sha-256\nhostnossl all all all reject\n'},999);
   await copySecrets(s,'s3',{'s3.json':JSON.stringify(storageBootstrapDocument(s)),'server.crt':await tls('s3.crt'),'server.key':await tls('s3.key')},1000);
-  stage='CONTAINERS';await createContainers(s);stage='DATABASE';await resume(s);stage='MIGRATIONS';await migrate(s);stage='STORAGE';await prepareStorage(s);stage='BOOTSTRAP';await bootstrapAdministrator(s);
+  stage='CONTAINERS';await createContainers(s);stage='DATABASE';await resume(s);if(target.kind==='admin-access')assertGenerationReservations(s,reserved,true);stage='MIGRATIONS';await migrate(s);stage='STORAGE';await prepareStorage(s);stage='BOOTSTRAP';await bootstrapAdministrator(s);
   stage='CONFIGURATION';const configs=configurationDocuments(s,await tls('ca.crt'),(await migrationFiles()).map(({name,sha256})=>({name,sha256})));
   for(const [name,config] of Object.entries(configs)){await privateWrite(join(dir,name+'.json'),JSON.stringify(config));await remember(s,name+'.json');}
-  s.prepared=true;await save(s);return s;});
+  if(target.kind==='admin-access')assertGenerationReservations(s,reserved,true);s.prepared=true;
+  if(target.kind==='ui23')await recordUiBusinessGeneration(target,s);
+  await save(s);return s;});
  }catch(error){throw failure('UI23_PREPARE_'+stage+'_FAILED',error);}
 }
+
+ return {prepare};
+}
+export const {prepare}=createReviewBootstrap(createReviewTarget('ui23'));

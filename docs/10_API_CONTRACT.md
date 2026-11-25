@@ -44,6 +44,10 @@ S3 어댑터의 서버 전용 반환 타입은 기존 url/expiresAt 외 `method:
 
 ## M03B 같은 출처 인증 계약 · D33
 
+- `POST /api/v1/auth/change-password`: 임시 비밀번호 상태인 현재 직원 본인의 변경. 같은 출처 HttpOnly 쿠키와 그 세션의 `x-outfoot-session`을 요구한다. JSON 본문은 `currentPassword`, `newPassword` 두 값이다. 새 비밀번호는 10~128자이며 현재 값과 달라야 한다.
+- 성공 `200 {"data":{"ok":true}}`: 비밀번호 해시 변경·임시 표식 해제·모든 기존 세션 폐기·`USER_PASSWORD_CHANGED` 감사가 한 트랜잭션에서 끝난다. 새 비밀번호로 다시 로그인한다. 오류는 본문 오류 `400 VALIDATION_ERROR`, 기존 비밀번호 불일치 `400 INCORRECT_PASSWORD`, 세션 무효 `401 AUTH_INVALID`, 비활성 `403 ACCOUNT_DISABLED`, 임시 상태 아님 `409 INVALID_STATE`다. 비밀번호·해시는 응답과 감사에 포함하지 않는다.
+- PostgreSQL `0015_staff_temporary_password_change.sql` 적용과 Node API/웹 재빌드가 필요하다.
+
 Node 정식 경로는 `/api/v1/auth/login` POST, `/api/v1/auth/session` GET, `/api/v1/auth/logout` POST다. login strict DTO는 P24 loginId/password, 응답은 `{data:{ok:true}}`와 HttpOnly cookie다. session은 null 또는 authUserId/sessionId/expiresAt/lastLoginAt/authenticationCoverage만 반환한다. 토큰·내부 인증 이메일·해시는 반환하지 않는다. logout의 선택 sessionId는 다른 새 세션을 지우지 않는 비교값이다. `/me`는 기존 DTO와 현재 업무 권한을 유지한다.
 
 비밀번호·사용 불가/매핑 거부는 일반401, Auth/DB/필수 감사 장애는503이며 실패0건/익명 정상으로 바꾸지 않는다. 현재 인증 후 업무 상태 부족은 기존403이다. 미연결 Auth 설정은503, 비허용 Auth 경로404/메서드405, 잘못된 JSON·strict 필드400(4KiB), admission 제한429, 출처 거부403이다. 응답은 no-store이고 안전한 code/requestId만 오류에 남긴다. 실제 쿠키+서버 DB 확인 뒤 `x-outfoot-session` 비교만 허용하며 해당 헤더는 인증 수단이 아니다. 기존 Bearer 토큰을 Node에서 대체 인증으로 받지 않는다.

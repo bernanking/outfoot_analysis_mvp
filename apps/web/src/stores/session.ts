@@ -4,13 +4,14 @@ import { useFinalReportRequestsStore } from "./finalReportRequests";
 import { useAiRequestsStore } from "./aiRequests";
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
-import type { MeResponse } from "@outfoot/contracts";
+import type { MeResponse, NodeChangePassword } from "@outfoot/contracts";
 
 import {
   sameSession, sessionRefFromAccessToken, staffAuth, StaffAuthUnavailableError,
   type SessionChange, type SessionRef, type StaffAuthService,
 } from "../services/auth";
-import { WebConfigError } from "../services/config";
+import { isNodeWeb, WebConfigError } from "../services/config";
+import { changeNodeTemporaryPassword, type ChangePasswordOutcome } from "../services/nodeAuth";
 import { ApiError } from "../services/http";
 import { getMe } from "../services/me";
 import { usePreviewStore } from "./preview";
@@ -36,7 +37,7 @@ import { useFootprintRequestsStore } from "./footprintRequests";
 
 export type SessionStatus = "unknown" | "anonymous" | "authenticated";
 /** 로그인 화면에 보여 줄 이전 세션의 종료 이유 */
-export type SessionNotice = "EXPIRED" | "DISABLED" | "UNMAPPED" | "SIGNED_OUT" | "CONFIG" | "NETWORK" | "UNAVAILABLE";
+export type SessionNotice = "EXPIRED" | "DISABLED" | "UNMAPPED" | "SIGNED_OUT" | "PASSWORD_CHANGED" | "CONFIG" | "NETWORK" | "UNAVAILABLE";
 /** SUPERSEDED는 더 새 로그인·로그아웃에 밀려 결과를 버린 경우(화면에 표시하지 않음), INTERRUPTED는 확인 중 세션이 끝나거나 바뀐 경우입니다. */
 export type LoginFailure = "INVALID_CREDENTIALS" | "ACCOUNT_DISABLED" | "UNMAPPED" | "RATE_LIMITED" | "NETWORK" | "CONFIG" | "UNAVAILABLE" | "INTERRUPTED" | "SUPERSEDED";
 export type RevalidateResult = "OK" | "ENDED" | "UNAVAILABLE";
@@ -309,6 +310,17 @@ export const useSessionStore = defineStore("session", () => {
     }
   }
 
+  async function changeTemporaryPassword(input: NodeChangePassword): Promise<ChangePasswordOutcome> {
+    const expected = current;
+    if (!isNodeWeb() || expected?.transport !== "cookie" || !expected.sessionId) return "AUTH_INVALID";
+    const outcome = await changeNodeTemporaryPassword(expected.sessionId, input);
+    if (!sameSession(current, expected)) return "AUTH_INVALID";
+    if (outcome === "CHANGED") end("PASSWORD_CHANGED");
+    else if (outcome === "AUTH_INVALID") end("EXPIRED");
+    else if (outcome === "ACCOUNT_DISABLED") end("DISABLED");
+    return outcome;
+  }
+
   /** 사용자 로그아웃. 저장하지 않은 입력 확인은 이 함수를 부르기 전에 라우터(/logout 이동)에서 끝납니다. */
   async function logout(): Promise<void> {
     end("SIGNED_OUT");
@@ -344,5 +356,5 @@ export const useSessionStore = defineStore("session", () => {
     void service.signOut({ only: session });
   }
 
-  return { status, me, notice, role, isAdmin, userId, displayName, roleLabel, ensureRestored, revalidate, login, logout, expire };
+  return { status, me, notice, role, isAdmin, userId, displayName, roleLabel, ensureRestored, revalidate, login, logout, expire, changeTemporaryPassword };
 });

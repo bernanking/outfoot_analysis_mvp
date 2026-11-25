@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, DOMWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -190,6 +192,41 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(wrapper.find('#confirm-reason-N02').exists()).toBe(false);
     expect(wrapper.get<HTMLTextAreaElement>('#confirm-note-N02').element.value).toBe("저장된 합성 확인");
     expect(work).toEqual(original); expect(saveVisit).not.toHaveBeenCalled();
+  });
+  it.each([false, true])("명시 변경 취소 뒤 narrow=%s 상태 문구로 초점을 옮기고 더보기를 닫는다", async narrow => {
+    vi.stubGlobal("matchMedia", vi.fn((media: string) => ({ matches: narrow && media === "(width < 768px)", media, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const { wrapper } = await open();
+    await wrapper.get("#visit-V02").setValue("취소할 합성 입력");
+    const menu = wrapper.find<HTMLDetailsElement>('[data-test="more-menu"]');
+    if (narrow) menu.element.open = true;
+    const cancel = button(wrapper, "변경 취소"); (cancel.element as HTMLElement).focus();
+    await cancel.trigger("click"); await flushPromises();
+    const status = wrapper.get('.work-action-bar .action-status');
+    expect(document.activeElement).toBe(status.element); expect(status.attributes('tabindex')).toBe('-1');
+    expect(status.text()).toBe('화면 입력과 저장 기준이 같습니다');
+    expect(cancel.attributes('disabled')).toBeDefined();
+    if (narrow) expect(menu.element.open).toBe(false);
+    expect(wrapper.get<HTMLTextAreaElement>('#visit-V02').element.value).toBe('');
+    expect(saveVisit).not.toHaveBeenCalled();
+  });
+  it.each(["내 입력 버리고 현재 값으로 다시 시작", "현재 저장값으로 다시 시작"])("충돌 비교에서 %s 뒤 제거된 버튼 대신 상태 문구에 초점을 둔다", async label => {
+    const { wrapper } = await open();
+    saveVisit.mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT")); await changeAndSave(wrapper);
+    const latest = withVisit(fixture(), { V02: '최신 합성 저장값' }); latest.consultation.version = 8; getWork.mockResolvedValue(latest);
+    await button(wrapper, '현재 저장값 불러오기').trigger('click'); await flushPromises();
+    const restart = button(wrapper, label); (restart.element as HTMLElement).focus();
+    await restart.trigger('click'); await flushPromises();
+    expect(document.activeElement).toBe(wrapper.get('.work-action-bar .action-status').element);
+    expect(wrapper.get<HTMLTextAreaElement>('#visit-V02').element.value).toBe('최신 합성 저장값');
+    expect(wrapper.find('[aria-label="현재 저장값 비교"]').exists()).toBe(false);
+    expect(saveVisit).toHaveBeenCalledTimes(1);
+  });
+  it("저장 성공의 자동 초기화에는 사용자가 둔 입력 초점을 빼앗지 않는다", async () => {
+    const { wrapper } = await open(); const response = deferred<{ work: ConsultationWorkResponse; changed: boolean }>();
+    saveVisit.mockReturnValueOnce(response.promise); await changeAndSave(wrapper);
+    const target = wrapper.get<HTMLElement>('[data-confirmation-topic="caution-0"] button').element; target.focus();
+    response.resolve({ work: saved(saveVisit.mock.calls[0]![1]), changed: true }); await flushPromises();
+    expect(document.activeElement).toBe(target); expect(saveVisit).toHaveBeenCalledOnce();
   });
   it.each(["note", "reason", "unconfirmed", "corrected"] as const)("저장된 확인 항목의 %s 편집을 되돌리면 변경 표시와 목록 이동 확인이 남지 않는다", async (edit) => {
     const work = withVisit(fixture());
@@ -436,12 +473,62 @@ describe("T08 실제 상담 원답·방문 화면", () => {
   it("opens and focuses an allowlisted confirmation anchor after async load and on same-page hash navigation", async () => {
     const response = deferred<ConsultationWorkResponse>(); getWork.mockReturnValueOnce(response.promise); const { wrapper, router } = await open("visit#confirmation-C02");
     expect(wrapper.find("#confirmation-C02").exists()).toBe(false); response.resolve(fixture()); await flushPromises();
-    expect(wrapper.get<HTMLDetailsElement>("#confirmation-C02").element.open).toBe(true); expect(document.activeElement?.id).toBe("confirmation-C02");
+    expect(wrapper.get<HTMLDetailsElement>("#confirmation-C02").element.open).toBe(true); expect(wrapper.get("#confirmation-C02").isVisible()).toBe(true); expect(document.activeElement?.id).toBe("confirmation-C02");
     await wrapper.get("#visit-V02").setValue("그대로 둘 초안"); await router.push(`${basePath()}#confirmation-C04`); await flushPromises();
-    expect(document.activeElement?.id).toBe("confirmation-C04"); expect(bodyFind('[role="dialog"]')).toBeNull(); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("그대로 둘 초안");
+    expect(wrapper.get("#confirmation-C04").isVisible()).toBe(true); expect(document.activeElement?.id).toBe("confirmation-C04"); expect(bodyFind('[role="dialog"]')).toBeNull(); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("그대로 둘 초안");
     expect(wrapper.get("#confirmation-C09").text()).toContain("환자 원답(미응답)"); expect(wrapper.find("#confirm-reason-C09").exists()).toBe(false);
     await wrapper.get('#confirm-status-C09 input[value="CORRECTED"]').setValue(true);
     expect(wrapper.get("#confirm-reason-C09").attributes("maxlength")).toBe("1000");
+  });
+  it.each([false, true])("재조회는 기존 해시를 다시 실행하지 않고 dirty=%s 초점과 접기 계약을 지킨다", async dirty => {
+    const { wrapper } = await open("visit#confirmation-C02");
+    const item = wrapper.get("#confirmation-C02");
+    const topic = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+    expect(document.activeElement?.id).toBe("confirmation-C02");
+    await topic.trigger("click"); expect(item.isVisible()).toBe(false);
+    await wrapper.get('[data-confirmation-topic="caution-0"] button').trigger("click");
+    if (dirty) await wrapper.get("#visit-V02").setValue("유지할 입력");
+    const response = deferred<ConsultationWorkResponse>(); getWork.mockReturnValueOnce(response.promise);
+    const reload = wrapper.get<HTMLButtonElement>('[data-test="reload-work"]'); reload.element.focus();
+    const scroll = vi.fn(); item.element.scrollIntoView = scroll;
+    await reload.trigger("click");
+    response.resolve(withVisit(fixture(), { V02: "현재 서버 값" })); await flushPromises();
+    expect(document.activeElement).toBe(reload.element); expect(scroll).not.toHaveBeenCalled();
+    expect(topic.attributes("aria-expanded")).toBe("false"); expect(item.isVisible()).toBe(false);
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe(dirty ? "유지할 입력" : "현재 서버 값");
+    expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes("aria-expanded")).toBe(dirty ? "false" : "true");
+    expect(saveVisit).not.toHaveBeenCalled();
+  });
+  it("최초 조회 실패 후 재시도는 대기 중인 해시 이동을 한 번 완료한다", async () => {
+    getWork.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
+    const { wrapper } = await open("visit#confirmation-C02");
+    expect(wrapper.find("#confirmation-C02").exists()).toBe(false);
+    await button(wrapper, "다시 시도").trigger("click"); await flushPromises();
+    expect(document.activeElement?.id).toBe("confirmation-C02");
+    const item = wrapper.get("#confirmation-C02");
+    const topic = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+    await topic.trigger("click");
+    const reload = wrapper.get<HTMLButtonElement>('[data-test="reload-work"]'); reload.element.focus(); await reload.trigger("click"); await flushPromises();
+    expect(document.activeElement).toBe(reload.element); expect(item.isVisible()).toBe(false);
+  });
+  it("충돌 재조회는 주제 선택을 보존하고 명시 재시작만 기본 접기를 복원한다", async () => {
+    const { wrapper } = await open("visit#confirmation-C02");
+    const item = wrapper.get("#confirmation-C02");
+    const topic = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+    await wrapper.get('[data-confirmation-topic="caution-0"] button').trigger("click");
+    saveVisit.mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT")); await changeAndSave(wrapper);
+    const latest = withVisit(fixture(), { V02: "충돌 뒤 현재 값" }); latest.consultation.version = 9; getWork.mockResolvedValue(latest);
+    const reload = wrapper.get<HTMLButtonElement>('[data-test="reload-work"]'); reload.element.focus(); await reload.trigger("click"); await flushPromises();
+    expect(document.activeElement).toBe(reload.element);
+    expect(topic.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes("aria-expanded")).toBe("false");
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력");
+    await button(wrapper, "내 입력 버리고 현재 값으로 다시 시작").trigger("click"); await flushPromises();
+    expect(topic.attributes("aria-expanded")).toBe("false"); expect(item.isVisible()).toBe(false);
+    expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes("aria-expanded")).toBe("true");
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("충돌 뒤 현재 값");
+    expect(document.activeElement?.matches('.work-action-bar [role="status"]')).toBe(true);
+    expect(saveVisit).toHaveBeenCalledOnce();
   });
   it.each(["AUTH_INVALID", "ACCOUNT_DISABLED"] as const)("keeps a valid current session recoverable after an old-token %s response", async code => {
     getWork.mockRejectedValueOnce(new ApiError(code === "AUTH_INVALID" ? 401 : 403, code)); const { wrapper, pinia, router } = await open();
@@ -452,6 +539,42 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장")).toBeUndefined();
     await button(wrapper, "현재 저장값 불러오기").trigger("click"); await flushPromises(); expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("합성 새 입력"); expect(button(wrapper, "작성 중으로 저장").attributes("disabled")).toBeUndefined();
   });
+  it("주제 접기 후 주의 원답 링크로 이동하면 주제를 다시 열고 초안을 유지한다", async () => {
+    const { wrapper, router } = await open();
+    await wrapper.get("#visit-V02").setValue("유지할 합성 초안");
+    const item = wrapper.get("#confirmation-N02");
+    const topic = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+    await topic.trigger("click"); expect(item.isVisible()).toBe(false);
+    await router.push(`${basePath()}#confirmation-N02`); await flushPromises();
+    expect(topic.attributes("aria-expanded")).toBe("true"); expect(item.isVisible()).toBe(true);
+    expect(document.activeElement?.id).toBe("confirmation-N02");
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("유지할 합성 초안");
+    expect(saveVisit).not.toHaveBeenCalled(); expect(bodyFind('[role="dialog"]')).toBeNull();
+    for (let repeat = 0; repeat < 2; repeat++) {
+      await topic.trigger("click"); expect(item.isVisible()).toBe(false);
+      await wrapper.findAll(`a[href="${basePath()}#confirmation-N02"]`)[0]!.trigger("click"); await flushPromises();
+      expect(router.currentRoute.value.hash).toBe("#confirmation-N02");
+      expect(topic.attributes("aria-expanded")).toBe("true"); expect(item.isVisible()).toBe(true);
+      expect(document.activeElement?.id).toBe("confirmation-N02");
+      expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe("유지할 합성 초안");
+      expect(saveVisit).not.toHaveBeenCalled(); expect(bodyFind('[role="dialog"]')).toBeNull();
+    }
+  });
+  it.each([true, false])("같은 문서의 저장 성공 changed=%s 뒤 주제 접기 선택을 유지한다", async changed => {
+    const { wrapper } = await open(); const item = wrapper.get('#confirmation-C02');
+    const topic = wrapper.get(`[data-confirmation-topic="${item.attributes('data-topic-id')}"] button`);
+    await topic.trigger('click'); await wrapper.get('[data-confirmation-topic="caution-0"] button').trigger('click');
+    saveVisit.mockImplementation(async (_id, body) => ({ work: saved(body), changed }));
+    await changeAndSave(wrapper, '저장할 합성 입력');
+    expect(saveVisit).toHaveBeenCalledOnce(); expect(topic.attributes('aria-expanded')).toBe('true'); expect(item.isVisible()).toBe(true);
+    expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes('aria-expanded')).toBe('false');
+    expect((wrapper.get('#visit-V02').element as HTMLTextAreaElement).value).toBe('저장할 합성 입력');
+    expect(wrapper.text()).toContain('화면 입력과 저장 기준이 같습니다');
+    await wrapper.get('#visit-V02').setValue('취소할 합성 변경'); await button(wrapper, '변경 취소').trigger('click'); await flushPromises();
+    expect(topic.attributes('aria-expanded')).toBe('false'); expect(item.isVisible()).toBe(false);
+    expect(wrapper.get('[data-confirmation-topic="caution-0"] button').attributes('aria-expanded')).toBe('true');
+    expect((wrapper.get('#visit-V02').element as HTMLTextAreaElement).value).toBe('저장할 합성 입력'); expect(saveVisit).toHaveBeenCalledOnce();
+  });
   it("allows common and full selected branch fields in a completed revision without equating 0 with missing", async () => {
     const work = fixture(); const fields: VisitPayload["fields"] = {};
     for (const field of visitFields.filter(item => item.required && item.scope !== "pain")) fields[field.id] = field.kind === "score" ? 0 : field.kind === "multiple" ? [field.options![0]!] : field.kind === "single" ? field.options?.[0] ?? "L1" : "합성 기록";
@@ -459,4 +582,57 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     saveVisit.mockImplementation(async (_id, body) => ({ work: saved(body), changed: true })); await button(wrapper, "확인 완료로 저장").trigger("click"); await flushPromises();
     expect(saveVisit).toHaveBeenCalledOnce(); expect(saveVisit.mock.calls[0]![1].completionState).toBe("COMPLETE"); expect(saveVisit.mock.calls[0]![1].fields.V04).toBe(0); expect(wrapper.text()).toContain("확인 완료 · 개정 1");
   });
+});
+
+
+it("압축된 저장 기록도 제목·저장값·개정 안내를 입력과 구별해 보존한다", async () => {
+  getWork.mockResolvedValue(withVisit(fixture()));
+  const { wrapper } = await open();
+  const summary = wrapper.get(".visit-record-summary");
+  expect(summary.get(".visit-record-heading h2").text()).toBe("저장된 방문 기록");
+  expect(summary.get(".visit-record-heading p").text()).toContain("작성 중");
+  expect(summary.get(".field-help").text()).toContain("저장할 때마다 별도 개정 기록을 남깁니다");
+  expect(summary.element.compareDocumentPosition(wrapper.get(".visit-form").element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(saveVisit).not.toHaveBeenCalled();
+});
+
+it("저장 기록의 간격 규칙은 비교·경고 카드와 전역 스타일을 덮지 않는다", () => {
+  const source = readFileSync(resolve(process.cwd(), "src/components/work/ConsultationWorkPanel.vue"), "utf8");
+  const css = source.match(/<style scoped>([\s\S]*?)<\/style>/)![1];
+  expect(css).toMatch(/\.visit-record-summary\s*\{[^}]*gap:\s*var\(--space-2\)/);
+  expect(css).toMatch(/\.visit-record-heading\s*\{[^}]*flex-wrap:\s*wrap/);
+  expect(css).not.toMatch(/(?:^|})\s*\.surface-card\s*\{/);
+});
+
+
+it("첫 화면 진입 링크는 해시·저장값을 바꾸지 않고 방문 첫 입력으로 이동한다", async () => {
+  const { wrapper, router } = await open();
+  const before = router.currentRoute.value.fullPath;
+  const link = wrapper.get(".visit-entry-link");
+  expect(link.text()).toBe("오늘 달라진 점으로 이동");
+  expect(link.attributes("href")).toBe("#visit-today");
+  for (let repeat = 0; repeat < 2; repeat++) {
+    (link.element as HTMLElement).focus(); await link.trigger("click");
+    expect(document.activeElement).toBe(wrapper.get("#visit-V02").element);
+  }
+  expect(router.currentRoute.value.fullPath).toBe(before);
+  expect(wrapper.get(".action-status").text()).toContain("저장 기준이 같습니다");
+  expect(saveVisit).not.toHaveBeenCalled();
+});
+
+it("조회 전용 진입 링크는 비활성 입력 대신 오늘 구역 제목으로 이동한다", async () => {
+  const work = fixture(); work.permissions.canSave = false; getWork.mockResolvedValue(work);
+  const { wrapper } = await open();
+  expect(wrapper.get("#visit-V02").element.matches(":disabled")).toBe(true);
+  await wrapper.get(".visit-entry-link").trigger("click");
+  expect(document.activeElement).toBe(wrapper.get("#visit-section-today").element);
+  expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+  expect(saveVisit).not.toHaveBeenCalled();
+});
+
+it("미지원 질문지에는 존재하지 않는 방문 입력 진입 링크를 표시하지 않는다", async () => {
+  const work = fixture(); work.submission!.definitionVersion = "unsupported-entry-definition"; getWork.mockResolvedValue(work);
+  const { wrapper } = await open();
+  expect(wrapper.text()).toContain("제출 당시 정의를 찾을 수 없어 입력할 수 없습니다");
+  expect(wrapper.find(".visit-entry-link").exists()).toBe(false);
 });

@@ -34,7 +34,7 @@ const errorFor = (suffix: "" | ".value" | ".reason" | ".note") => props.errors[`
 </script>
 
 <template>
-  <details :id="`confirmation-${field.id}`" :data-confirmation="field.id" :open="cautionSource || !!value" class="reference-box">
+  <details :id="`confirmation-${field.id}`" :data-confirmation="field.id" :open="cautionSource || !!value" class="reference-box confirmation-item">
     <summary>{{ field.label }} <span class="field-code">{{ field.id }}</span> · {{ value?.status === 'CONFIRMED' ? '확인됨(입력값)' : '미확인' }}{{ cautionSource ? ' · 주의신호 출처' : '' }}</summary>
     <div class="confirmation-grid">
       <p class="readonly-answer"><strong>{{ sourceLabel }}</strong><br>{{ original === undefined ? '미응답' : answerText(definition, field, { ...answers, [field.id]: original }) ?? '미응답' }}</p>
@@ -64,7 +64,13 @@ const errorFor = (suffix: "" | ".value" | ".reason" | ".note") => props.errors[`
 </template>
 
 <style scoped>
+.confirmation-item { container-name: visit-confirmation; container-type: inline-size; }
+
 .confirmation-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; padding-top: 1rem; }
+/* 원답 열을 좁히는 이득이 없는 카드에는 기존 1:1을 유지합니다. */
+@container visit-confirmation (min-width: 680px) {
+  .confirmation-grid { grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); }
+}
 .readonly-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (width < 768px) { .confirmation-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

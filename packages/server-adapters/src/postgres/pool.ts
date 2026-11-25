@@ -1,4 +1,5 @@
 import postgres from 'postgres';
+import {requiredMigrationsMatch} from './required-migrations.ts';
 export interface DatabaseConfig {
  host: string; port: number; database: string; username: 'outfoot_api_connection'; password: string;
  tls: 'local-only'|'verify-full'; ca?: string; identityToken: string; systemId: string;
@@ -22,7 +23,9 @@ export function parseDatabaseConfig(value: unknown, appEnv: string): DatabaseCon
  const expected=v.expectedMigrations as Record<string,unknown>[];
  if(expected.some((r,i)=>!r||Object.keys(r).length!==2||typeof r.name!=='string'||!/^\d{4}_[a-z_]+\.sql$/.test(r.name)||
   typeof r.sha256!=='string'||!/^[a-f0-9]{64}$/.test(r.sha256)||(i>0&&String(expected[i-1]!.name)>=r.name)))return bad();
- return {...v,expectedMigrations:expected.map(r=>({name:String(r.name),sha256:String(r.sha256)}))} as DatabaseConfig;
+ const migrations=expected.map(r=>({name:String(r.name),sha256:String(r.sha256)}));
+ if(appEnv==='production'&&!requiredMigrationsMatch(migrations))return bad();
+ return {...v,expectedMigrations:migrations} as DatabaseConfig;
 }
 
 export type DatabaseProbeState = 'CONNECTED'|'UNAVAILABLE'|'TIMEOUT'|'PERMISSION_DENIED'|'SCHEMA_MISSING'|'TARGET_MISMATCH';

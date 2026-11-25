@@ -87,6 +87,7 @@ const errorMessages: Record<ApiErrorCode, string> = {
   ACCOUNT_PROVISIONING_INCOMPLETE: "계정 생성이 끝나지 않았습니다. 사용자 목록에서 '생성 이어서 하기' 또는 '생성 취소'를 선택해 주세요.",
   AUTH_ACCOUNT_CONFLICT: "인증 서버에 같은 아이디의 다른 계정이 있어 연결하지 않았습니다. 운영 담당자에게 확인을 요청해 주세요.",
   SELF_CHANGE_NOT_ALLOWED: "본인 계정의 상태·역할·비밀번호는 이 화면에서 바꿀 수 없습니다.",
+  INCORRECT_PASSWORD: "현재 비밀번호를 확인해 주세요.",
   INVALID_STATE: "현재 상태에서는 할 수 없는 작업입니다. 최신 정보를 다시 불러와 주세요.",
   PASSWORD_RESET_FAILED: "비밀번호 초기화 결과를 확인하지 못했습니다. 이전 비밀번호가 이미 바뀌었을 수 있으니 다시 초기화해 주세요.",
   AUTH_ADMIN_FAILED: "인증 서버 처리에 실패했습니다. 계정 상태는 바뀌지 않았으니 잠시 후 다시 시도해 주세요.",

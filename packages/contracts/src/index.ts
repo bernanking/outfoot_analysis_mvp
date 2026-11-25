@@ -75,7 +75,7 @@ export const apiErrorCodeSchema = z.enum([
   "AUTH_INVALID", "ACCOUNT_DISABLED", "FORBIDDEN",
   "NOT_FOUND", "METHOD_NOT_ALLOWED", "ORIGIN_NOT_ALLOWED", "CONFIG_INVALID", "INTERNAL_ERROR",
   "VALIDATION_ERROR", "VERSION_CONFLICT", "LOGIN_ID_TAKEN", "ACCOUNT_PROVISIONING_INCOMPLETE", "AUTH_ACCOUNT_CONFLICT",
-  "SELF_CHANGE_NOT_ALLOWED", "INVALID_STATE", "PASSWORD_RESET_FAILED", "AUTH_ADMIN_FAILED",
+  "SELF_CHANGE_NOT_ALLOWED", "INCORRECT_PASSWORD", "INVALID_STATE", "PASSWORD_RESET_FAILED", "AUTH_ADMIN_FAILED",
   "PATIENT_DUPLICATE_CANDIDATES",
   "SEQUENCE_CONFLICT", "REQUEST_KEY_REUSED",
   "QUESTIONNAIRE_EXPIRED", "QUESTIONNAIRE_REVOKED", "QUESTIONNAIRE_CLOSED", "QUESTIONNAIRE_ALREADY_SUBMITTED", "QUESTIONNAIRE_VERSION_MISMATCH",
@@ -128,7 +128,7 @@ export type StaffRole = z.infer<typeof staffRoleSchema>;
 
 // GET /me: 요청한 직원 자신과 소속 기관만 담습니다. 역할·상태는 업무 DB 현재 값이며 JWT 클레임이 아닙니다.
 // 비활성 사용자·기관은 ACCOUNT_DISABLED 오류로 답하므로 성공 응답의 상태는 항상 ACTIVE입니다.
-// 비밀번호 변경 필요 여부는 값만 전달하며, 강제 변경 방식은 O13 결정 전이라 화면에서 강제하지 않습니다.
+// 임시 비밀번호 표시값은 Node 웹의 안내에 사용합니다. 변경 전 업무 접근은 기존 권한을 따릅니다.
 export const meResponseSchema = z.object({
   user: z.object({
     id: z.uuid(),

@@ -30,8 +30,8 @@ it('API gets only explicit local configuration, with no inherited secrets or wor
  assert.equal(env.NODE_OPTIONS,undefined);assert.equal(env.DATABASE_URL,undefined);assert.equal(env.OUTFOOT_WORKER_DATABASE_CONFIG,undefined);
 });
 it('only exact supported commands are accepted, never default or extra paths',()=>{
- for(const action of ['prepare','up','serve','status','stop','diagnose','recover-stop','recreate'])assert.equal(parseAction([action]),action);
- for(const args of [[],['start'],['prepare','/tmp/elsewhere'],['stop','--all'],['--help'],['recreate','--yes'],['recover-stop','--approve'],['diagnose','extra']])assert.throws(()=>parseAction(args),/UI23_COMMAND/);
+ for(const action of ['prepare','up','serve','status','stop','diagnose','recover-stop','recreate','prepare-second-org'])assert.equal(parseAction([action]),action);
+ for(const args of [[],['start'],['prepare','/tmp/elsewhere'],['stop','--all'],['--help'],['recreate','--yes'],['recover-stop','--approve'],['diagnose','extra'],['prepare-second-org','/tmp/foreign'],['prepare-second-org','--retry']])assert.throws(()=>parseAction(args),/UI23_COMMAND/);
 });
 it('public summaries never return secrets or bootstrap identities',()=>{
  assert.deepEqual(publicState(s),{project:'outfoot-ui23-11111111',ports:{api:52141,pg:52142,s3:52143},prepared:true,systemId:'123456'});

@@ -147,6 +147,8 @@ describe("사용자 등록", () => {
     expect(api.adminRequests().filter((request) => request.method === "POST")).toHaveLength(1);
     const handoff = bodyGet('[role="dialog"]');
     expect(handoff.text()).toContain("임시 비밀번호 전달");
+    expect(handoff.text()).toContain("관리자에게 초기화를 요청하도록 안내해 주세요");
+    expect(handoff.get('.credential-notes').text()).not.toContain("직원");
     expect(handoff.get('[data-testid="temporary-password"]').text()).toBe("Synth-Temp-0001");
     expect(rowFor(wrapper, "신규 직원").text()).toContain("임시 비밀번호");
     expect(rowFor(wrapper, "신규 직원").text()).not.toContain("Synth-Temp-0001");

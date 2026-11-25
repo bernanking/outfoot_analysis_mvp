@@ -24,9 +24,9 @@ function deferred() { let resolve!: (value: ConsultationSearchResponse) => void;
 const mounted: Array<ReturnType<typeof mount>> = [];
 beforeEach(() => { vi.mocked(searchConsultations).mockReset().mockResolvedValue(page()); });
 afterEach(() => { mounted.splice(0).forEach(w => w.unmount()); document.body.innerHTML = ""; });
-async function open(path = "/admin/users") {
+async function open(path = "/admin/users", pending = false) {
   const pinia = createPinia(); await signInForTest(pinia, "ADMIN");
-  installFakeAdminApi({ users: users.map(u => u.status === "INACTIVE" ? { ...u, role: "ADMIN" } : u) });
+  installFakeAdminApi({ users: users.map(u => u.status === "INACTIVE" ? { ...u, role: "ADMIN", ...(pending ? { status: "PENDING", authSyncRequired: false } : {}) } : u) });
   const router = createAppRouter(createMemoryHistory()); await router.push(path); await router.isReady();
   const wrapper = mount(AdminUsersPanel, { attachTo: appRoot(), global: { plugins: [pinia, router] } }); mounted.push(wrapper); await flushPromises();
   return { wrapper, router, session: useSessionStore(pinia) };
@@ -96,4 +96,16 @@ it('P3-2: filter URL coexists with account targets and route changes update the 
  await bodyButton('닫기').trigger('click');await flushPromises();expect(router.currentRoute.value.query).toEqual({filter:'ATTENTION'});expect(wrapper.findAll('tbody tr')).toHaveLength(1);
  await router.push('/admin/users?filter=INACTIVE');await flushPromises();expect(wrapper.get<HTMLInputElement>('input[value="INACTIVE"]').element.checked).toBe(true);
  await router.push('/admin/users');await flushPromises();expect(wrapper.get<HTMLInputElement>('input[value="ALL"]').element.checked).toBe(true);expect(wrapper.findAll('tbody tr')).toHaveLength(4);
+});
+
+it.each([["계정 다시 사용", 3, false], ["비밀번호 초기화", 3, false], ["역할 변경", 3, false], ["계정 사용 중지", 1, false], ["생성 취소", 3, true]] as const)("keeps keyboard focus inside the account panel while opening and cancelling %s", async (label, index, pending) => {
+  const { wrapper } = await open("/admin/users", pending); const panel = await account(wrapper, index);
+  if (label === "역할 변경") await panel.get('select').setValue("PRACTITIONER");
+  const trigger = bodyButton(label); (trigger.element as HTMLElement).focus(); await trigger.trigger("click"); await flushPromises();
+  expect(document.activeElement).toBe(bodyButton("돌아가기").element);
+  await bodyButton("돌아가기").trigger("click"); await flushPromises();
+  expect(document.activeElement).toBe(bodyButton(label).element);
+  expect(bodyGet(".side-panel").element.contains(document.activeElement)).toBe(true);
+  await bodyButton(label).trigger("keydown", { key: "Escape" }); await flushPromises();
+  expect(bodyFind(".side-panel")).toBeNull();
 });

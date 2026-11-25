@@ -18,6 +18,11 @@
 !scripts/
 !scripts/patch-postgres.mjs
 !scripts/check-web-bundle.mjs
+!scripts/check-required-migrations.ts
+!db/
+!db/postgres/
+!db/postgres/migrations/
+!db/postgres/migrations/*.sql
 !patches/
 !patches/postgres-3.4.9.json
 !deploy/

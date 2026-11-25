@@ -1,11 +1,11 @@
 import {Pool} from 'pg';
 import type {AuthConfig} from './config.ts';
-export async function openAuthPool(c:AuthConfig,collector=false){
+export async function openAuthPool(c:AuthConfig,collector=false,readOnly=false){
  const role=collector?'outfoot_auth_collector':'outfoot_auth';
  const pool=new Pool({host:c.host,port:c.port,database:c.database,user:role+'_connection',password:collector?c.collectorPassword:c.password,
   ssl:c.tls==='verify-full'?{rejectUnauthorized:true,...(c.ca?{ca:c.ca}:{})}:false,
   max:collector?1:2,connectionTimeoutMillis:2000,idleTimeoutMillis:3000,statement_timeout:2500,query_timeout:3000,lock_timeout:750,idle_in_transaction_session_timeout:3000,
-  application_name:'outfoot-node-'+role,options:'-c role='+role+' -c search_path=staff_auth,pg_catalog'});
+  application_name:'outfoot-node-'+role,options:'-c role='+role+' -c search_path=staff_auth,pg_catalog -c default_transaction_isolation=read\\ committed'+(readOnly?' -c default_transaction_read_only=on':'')});
  pool.on('error',()=>{});
  try{
   // Inspect using the login role; runtime role has no control-table access.

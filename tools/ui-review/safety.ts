@@ -32,6 +32,9 @@ export function validateSecrets(s:State):void{
  if(!s.passwords||Object.keys(s.passwords).sort().join(',')!==roles.map(r=>'outfoot_'+r).sort().join(',')||Object.values(s.passwords).some(v=>!hex(v))||!hex(s.authSecret)||!s.s3||[s.s3.bootstrap,s.s3.app].some(c=>!c||!hex(c.accessKeyId)||!hex(c.secretAccessKey))||[s.phoneEncryption,s.phoneLookup].some(v=>typeof v!=='string'||! /^[A-Za-z0-9+/]{43}=$/.test(v))||s.phoneEncryption===s.phoneLookup)throw Error('UI23_SECRET');
  if(!s.admin||[s.admin.organizationId,s.admin.userId,s.admin.authId].some(v=>!uuid.test(v))||s.admin.loginId!=='ui23'+s.token.slice(0,8)||!hex(s.admin.password))throw Error('UI23_SECRET');
 }
+// postgres wraps an IP socket without servername; Node then verifies localhost.
+// Keep the transport pinned to 127.0.0.1 and certificate/CA validation enabled.
+export function certificateExtensions(service:Service):string{return 'subjectAltName=DNS:'+service+(service==='postgres'?',DNS:localhost':'')+',IP:127.0.0.1\nextendedKeyUsage=serverAuth\n';}
 export function tag(s:State,service:Service){return `outfoot-ui23-${service}:${s.token.slice(0,8)}`;}
 export function composeDefinition(s:State){
  const labels={'outfoot.task':'UI23','outfoot.token':s.token};
@@ -55,9 +58,9 @@ export function apiEnvironment(s:State,dir:string,webRoot:string):NodeJS.Process
  return {APP_ENV:'local',PORT:String(s.ports.api),OUTFOOT_BIND_HOST:'127.0.0.1',AI_MODE:'disabled',AI_MOCK_ENABLED:'false',FOOTPRINT_MOCK_ENABLED:'false',ALLOWED_ORIGINS:'http://127.0.0.1:'+s.ports.api,OUTFOOT_DATABASE_CONFIG:join(dir,'api.json'),OUTFOOT_AUTH_CONFIG:join(dir,'auth.json'),OUTFOOT_STORAGE_CONFIG:join(dir,'storage.json'),NODE_EXTRA_CA_CERTS:join(dir,'certs/ca.crt'),OUTFOOT_PHONE_ENCRYPTION_KEY:s.phoneEncryption,OUTFOOT_PHONE_LOOKUP_KEY:s.phoneLookup,OUTFOOT_WEB_ROOT:webRoot};
 }
 export type Action='prepare'|'up'|'serve'|'status'|'stop';
-export type Command=Action|'diagnose'|'recover-stop'|'recreate';
+export type Command=Action|'diagnose'|'recover-stop'|'recreate'|'prepare-second-org';
 export function parseAction(args:string[]):Command{
- if(args.length!==1||!['prepare','up','serve','status','stop','diagnose','recover-stop','recreate'].includes(args[0]))throw Error('UI23_COMMAND');return args[0] as Command;
+ if(args.length!==1||!['prepare','up','serve','status','stop','diagnose','recover-stop','recreate','prepare-second-org'].includes(args[0]))throw Error('UI23_COMMAND');return args[0] as Command;
 }
 export function publicState(s:State){return {project:s.project,ports:s.ports,prepared:s.prepared,systemId:s.systemId};}
 export function safeError(error:unknown){return diagnostic(error).code;}

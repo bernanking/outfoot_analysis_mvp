@@ -22,4 +22,16 @@ describe("행동 바의 보조 행동", () => {
     expect(wrapper.findAll("button")).toHaveLength(2);
     wrapper.unmount(); expect(query.removeEventListener).toHaveBeenCalledWith("change", notify); wrapper = undefined;
   });
+  it("명시 초점 복귀 호출만 더보기를 닫고 상태를 초점 가능하게 한다", async () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const bar = mount(WorkActionBar, { attachTo: document.body, props: { statusText: "저장 기준으로 되돌렸습니다" }, slots: { more: '<button>변경 취소</button>' } }); wrapper = bar;
+    const menu = bar.get<HTMLDetailsElement>('details'); menu.element.open = true;
+    const cancel = bar.get<HTMLButtonElement>('button').element; cancel.focus();
+    await bar.setProps({ statusText: '화면 입력과 저장 기준이 같습니다' });
+    expect(document.activeElement).toBe(cancel); expect(menu.element.open).toBe(true);
+    bar.vm.focusStatus();
+    expect(menu.element.open).toBe(false); expect(document.activeElement).toBe(bar.get('[role="status"]').element);
+    expect(bar.get('[role="status"]').attributes('tabindex')).toBe('-1');
+  });
+
 });

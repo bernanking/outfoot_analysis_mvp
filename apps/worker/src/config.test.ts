@@ -1,3 +1,4 @@
+import {requiredMigrations} from '../../../packages/server-adapters/src/postgres/required-migrations.ts';
 import {expect,it} from 'vitest';
 import {parseWorkerDatabaseConfig} from '../../../packages/server-adapters/src/postgres/worker.ts';
 import {composeWorker} from './composition.ts';
@@ -10,7 +11,7 @@ it('rejects privileged and other runtime credentials and unknown configuration',
 it('never permits local TLS exception in production or an arbitrary environment',()=>{
  for(const env of ['production','staging',''])expect(()=>parseWorkerDatabaseConfig(config,env)).toThrow('WORKER_CONFIG_INVALID');
  expect(()=>parseWorkerDatabaseConfig({...config,host:'remote.test'},'local')).toThrow('WORKER_CONFIG_INVALID');
- expect(parseWorkerDatabaseConfig({...config,tls:'verify-full',host:'remote.test'},'production').tls).toBe('verify-full');
+ expect(parseWorkerDatabaseConfig({...config,tls:'verify-full',host:'remote.test',expectedMigrations:requiredMigrations},'production').tls).toBe('verify-full');
 });
 it('requires explicit target and environment without fallback or secret-bearing errors',async()=>{
  for(const env of [{},{APP_ENV:'local'},{APP_ENV:'invalid',OUTFOOT_WORKER_DATABASE_CONFIG:'secret-path'}])await expect(composeWorker(n=>env[n as keyof typeof env],()=>{})).rejects.toThrow('WORKER_CONFIG_INVALID');

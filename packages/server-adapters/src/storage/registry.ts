@@ -7,6 +7,7 @@ import {createS3MediaStorage} from './s3.ts';
 
 const schema=z.strictObject({configurationId:z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),endpoint:z.url(),publicEndpoint:z.url().optional(),region:z.string(),
  credentials:z.strictObject({accessKeyId:z.string().min(1),secretAccessKey:z.string().min(1)}),
+ quarantineCredentials:z.strictObject({accessKeyId:z.string().min(1),secretAccessKey:z.string().min(1)}).optional(),
  quarantineBucket:z.string(),finalBucket:z.string(),forcePathStyle:z.boolean(),allowLoopbackHttp:z.boolean(),verifierPassword:z.string().min(1).max(1024),
  identityToken:z.uuid(),systemId:z.string().regex(/^\d+$/)});
 export type NodeStorageConfig=z.infer<typeof schema>;
@@ -16,8 +17,17 @@ export function parseNodeStorageConfig(raw:unknown,db:DatabaseConfig,appEnv:stri
  return c;
 }
 /** Physical locations never enter snapshots. Network calls happen outside API transactions. */
-export function createRegistryStorage(c:NodeStorageConfig,db:DatabaseConfig,sql:postgres.Sql,origin:string){
- const s3=createS3MediaStorage(c),store=createPostgresMediaStore(sql);
+export async function createRegistryStorage(c:NodeStorageConfig,db:DatabaseConfig,sql:postgres.Sql,origin:string){
+ const s3=createS3MediaStorage(c);
+ let connectOrigin:string;
+ try{
+  // Resolve with the same signer as real reads, including SDK virtual-host/IP rules.
+  // This synthetic one-second URL is never requested, returned or logged. Only its
+  // origin reaches CSP; do not add any extra base endpoint or quarantine origin.
+  const objectPath=Array(4).fill('00000000-0000-4000-8000-000000000000').join('/');
+  connectOrigin=new URL((await s3.createReadUrl({provider:'S3',bucket:c.finalBucket,objectPath},1)).url).origin;
+ }catch{s3.close();throw Error('media:storage_unavailable');}
+ const store=createPostgresMediaStore(sql);
  const verifier=postgres({host:db.host,port:db.port,database:db.database,username:'outfoot_storage_connection',password:c.verifierPassword,
   ssl:db.tls==='verify-full'?{rejectUnauthorized:true,...(db.ca?{ca:db.ca}:{})}:false,max:1,prepare:false,connect_timeout:3,idle_timeout:20,onnotice:()=>{},
   connection:{application_name:'outfoot-storage-verifier',statement_timeout:5000,lock_timeout:1000,idle_in_transaction_session_timeout:5000}});
@@ -52,7 +62,7 @@ export function createRegistryStorage(c:NodeStorageConfig,db:DatabaseConfig,sql:
    }catch{throw fail();}
   },
  };
- return {storage,connectOrigin:new URL(c.publicEndpoint??c.endpoint).origin,async probe(){
+ return {storage,connectOrigin,async probe(){
   try{
    const [identity]=await verifier`select token::text,system_id,current_database() as database,session_user as login from outfoot_control.target_identity`;
    const [role]=await verifier`select rolsuper or rolbypassrls or rolcreatedb or rolcreaterole or rolreplication or rolinherit as elevated from pg_roles where rolname=session_user`;

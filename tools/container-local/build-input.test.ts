@@ -25,3 +25,9 @@ it('Node web build accepts only this input and maps anything but "true" to false
  assert.ok(config.includes('envDir:false,envPrefix:[]'));
  assert.ok(config.includes(`'import.meta.env.VITE_SYNTHETIC_ENVIRONMENT':JSON.stringify(process.env.${NAME}==='true'?'true':'false')`));
 });
+it('Docker context includes the build-time migration checker and versioned SQL, but no local target data',async()=>{
+ const rules=(await read('.dockerignore')).split('\n');
+ for(const path of ['scripts/check-required-migrations.ts','db/','db/postgres/','db/postgres/migrations/','db/postgres/migrations/*.sql'])assert.ok(rules.includes('!'+path),'missing Docker input: '+path);
+ assert.ok(rules.includes('**/.local'));assert.ok(rules.includes('**/dist'));
+ for(const path of ['apps/api/vite.config.ts','apps/worker/vite.config.ts'])assert.match(await read(path),/checkRequiredMigrations\(\)/);
+});

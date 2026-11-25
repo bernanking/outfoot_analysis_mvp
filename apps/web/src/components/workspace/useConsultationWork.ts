@@ -25,12 +25,14 @@ export function useConsultationWork(consultationId: string) {
   const currentness = ref<"CURRENT" | "STALE">("CURRENT");
   const draft = ref<VisitPayload | null>(null);
   const resetGeneration = ref(0);
+  const topicResetGeneration = ref(0);
   const baseline = ref("");
   const editVersion = ref<number | null>(null);
   const errors = ref<Record<string, string>>({});
   const saving = ref(false);
   const reloading = ref(false);
   const latestLoaded = ref(false);
+  const loadState = ref<"idle" | "loading" | "success" | "failure">("idle");
   const conflict = ref(false);
   const gone = ref(false);
   const denied = ref(false);
@@ -48,9 +50,12 @@ export function useConsultationWork(consultationId: string) {
   function inputConfirmations(confirmations: VisitPayload["confirmations"]): VisitPayload["confirmations"] {
     return Object.fromEntries(Object.entries(confirmations).map(([id, item]) => [id, { status: item.status, ...(item.value === undefined ? {} : { value: item.value }), reason: item.reason, note: item.note }]));
   }
-  function resetDraft(): void {
+  function resetDraft(preserveTopics = false): void {
     if (!work.value) return;
+    loadState.value = "idle";
     resetGeneration.value++;
+    // 입력/정정 캐시는 항상 새 저장값으로 바꾸되, 저장 성공 뒤에는 읽던 주제를 유지합니다.
+    if (!preserveTopics) topicResetGeneration.value++;
     const saved = work.value.visit;
     draft.value = saved ? clone({ completionState: saved.completionState, confirmedTypes: saved.confirmedTypes, fields: saved.fields, additionalAnswers: saved.additionalAnswers, confirmations: inputConfirmations(saved.confirmations) }) : { completionState: "DRAFT", confirmedTypes: [...work.value.consultation.concernTypes.patientSelected], fields: {}, additionalAnswers: {}, confirmations: {} };
     baseline.value = JSON.stringify(draft.value);
@@ -62,6 +67,7 @@ export function useConsultationWork(consultationId: string) {
   }
   function clearPrivateState(): void {
     sequence++;
+    loadState.value = "idle";
     work.value = null; draft.value = null; frozen.value = null; baseline.value = ""; editVersion.value = null; errors.value = {}; message.value = null;
   }
   watch(() => session.status, (status) => { if (status !== "authenticated") clearPrivateState(); }, { flush: "sync" });
@@ -72,10 +78,12 @@ export function useConsultationWork(consultationId: string) {
   function workErrorText(error: unknown): string {
     return sessionEnded(error) ? "이전 요청의 인증을 확인하지 못했습니다. 현재 로그인 상태로 다시 불러와 주세요." : consultationErrorText(error);
   }
-  async function load(initial = false): Promise<void> {
+  async function load(initial = false, userInitiated = false): Promise<void> {
     if (saving.value || reloading.value || session.status !== "authenticated") return;
     const request = ++sequence;
+    const announce = userInitiated && !initial;
     if (initial) phase.value = "loading";
+    loadState.value = announce ? "loading" : "idle";
     reloading.value = true;
     try {
       const result = await getConsultationWork(consultationId);
@@ -87,9 +95,11 @@ export function useConsultationWork(consultationId: string) {
       denied.value = false;
       if (initial || !draft.value || !dirty.value && !conflict.value) resetDraft();
       else latestLoaded.value = true;
+      if (announce) loadState.value = "success";
       await runHooks(afterLoad);
     } catch (error) {
       if (disposed || request !== sequence || accessError()) return;
+      if (announce) loadState.value = "failure";
       loadError.value = workErrorText(error);
       if (error instanceof ApiError && error.code === "NOT_FOUND") {
         gone.value = true;
@@ -127,6 +137,7 @@ export function useConsultationWork(consultationId: string) {
   }
   async function save(completionState: "DRAFT" | "COMPLETE"): Promise<void> {
     if (!canSave.value || saving.value) return;
+    loadState.value = "idle";
     const retrying = frozen.value !== null;
     const body = frozen.value ? clone(frozen.value) : requestBody(completionState);
     if (!body) { message.value = { title: "입력값을 확인해 주세요", body: "표시된 항목을 확인한 뒤 저장해 주세요. 아직 요청을 보내지 않았습니다.", tone: "danger" }; await runHooks(validationErrors); return; }
@@ -138,7 +149,7 @@ export function useConsultationWork(consultationId: string) {
       if (disposed || !await guard.settleLeave() || disposed || session.status !== "authenticated") return;
       work.value = result.work;
       currentness.value = "CURRENT";
-      resetDraft();
+      resetDraft(true);
       message.value = { title: result.changed ? "방문 기록을 저장했습니다" : "현재 저장 기록을 확인했습니다", body: "환자 원답은 보존하고 방문 확인값을 별도 개정 기록으로 보관합니다.", tone: "success" };
     } catch (error) {
       if (disposed || !await guard.settleLeave() || disposed || accessError()) return;
@@ -170,8 +181,8 @@ export function useConsultationWork(consultationId: string) {
   function beforeUnload(event: BeforeUnloadEvent): void { if (session.status === "authenticated" && (dirty.value || saving.value)) { event.preventDefault(); event.returnValue = ""; } }
   onMounted(() => { void load(true); window.addEventListener("beforeunload", beforeUnload); });
   onUnmounted(() => { disposed = true; clearPrivateState(); afterLoad.clear(); validationErrors.clear(); window.removeEventListener("beforeunload", beforeUnload); });
-  return { work, phase, loadError, currentness, reloading, latestLoaded, gone, denied,
-    draft, editVersion, errors, saving, conflict, frozen, message, resetGeneration,
+  return { work, phase, loadError, currentness, reloading, loadState, latestLoaded, gone, denied,
+    draft, editVersion, errors, saving, conflict, frozen, message, resetGeneration, topicResetGeneration,
     dirty, canSave, locked, saveText, definition, load, restart, save, guard, onAfterLoad, onValidationErrors };
 }
 export type ConsultationWorkController = ReturnType<typeof useConsultationWork>;

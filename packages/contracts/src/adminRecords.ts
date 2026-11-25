@@ -11,7 +11,7 @@ const range = (v:{from?:string;to?:string}) => !v.from || !v.to || v.from<=v.to;
 export const recordSearchSchema = z.strictObject({...paging,query:z.string().trim().max(80).default(""),practitionerId:uuid.optional(),
  status:z.lazy(()=>consultationStatusSchema).optional(),concernTypes:z.array(z.lazy(()=>concernTypeSchema)).max(2).refine(v=>new Set(v).size===v.length).default([]),
  deletion:z.enum(["ALL","ACTIVE","DELETED"]).default("ALL")}).refine(range,{message:"기간을 확인해 주세요",path:["to"]});
-export const auditActions = ["USER_CREATED","USER_DEACTIVATED","USER_REACTIVATED","USER_ROLE_CHANGED","USER_PASSWORD_RESET","USER_PROVISIONING_CANCELLED",
+export const auditActions = ["USER_CREATED","USER_DEACTIVATED","USER_REACTIVATED","USER_ROLE_CHANGED","USER_PASSWORD_RESET","USER_PROVISIONING_CANCELLED","USER_PASSWORD_CHANGED",
  "PATIENT_CREATED","PATIENT_UPDATED","CONSULTATION_CREATED","CONSULTATION_REASSIGNED","QUESTIONNAIRE_LINK_ISSUED","QUESTIONNAIRE_LINK_REVOKED","QUESTIONNAIRE_SUBMITTED",
  "VISIT_SAVED","MEDIA_RESERVED","MEDIA_COMPLETED","MEDIA_REMOVED","MEDIA_ASSESSED","FOOTPRINT_SLOT_UPDATED","FOOTPRINT_JOB_REQUESTED","FOOTPRINT_JOB_RETRIED",
  "AI_JOB_REQUESTED","AI_JOB_RETRIED","FINAL_REPORT_FINALIZED","FINAL_REPORT_REVISED","CONSULTATION_DELETED","FOOTPRINT_JOB_FINISHED","AI_JOB_FINISHED","LOGIN_SUCCEEDED","LOGIN_FAILED","UNKNOWN"] as const;
