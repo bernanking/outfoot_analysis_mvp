@@ -120,7 +120,8 @@ async function composeConfiguredApplication(readEnv:EnvReader,log:NodeLog) {
    const lookupKey=parsePhoneKey(readEnv('OUTFOOT_PHONE_LOOKUP_KEY'));
    if(encryptionKey&&lookupKey&&!encryptionKey.every((v,i)=>v===lookupKey[i])) {
     const phone=createWebCryptoPhoneProtector({encryptionKey,lookupKey});
-    services.patientService=createPatientService({store:createPostgresPatientStore(db.sql,{addresses:true}),phone});
+    const addressUpdates=databaseIdentity?.expectedMigrations.some(m=>m.name==='0017_patient_address_update.sql');
+    services.patientService=createPatientService({store:createPostgresPatientStore(db.sql,{addresses:true,addressUpdates}),phone});
     services.consultationService=createConsultationService({store:createPostgresConsultationStore(db.sql),phone});
     services.visitService=createVisitService({store:createPostgresVisitStore(db.sql),phone});
    }

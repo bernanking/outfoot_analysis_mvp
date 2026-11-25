@@ -47,8 +47,8 @@ describe("상담 작업 공간", () => {
   it("가로 단계 막대는 짧은 이름·상태와 전체 접근성 이름을 유지한다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit" });
     const bar = wrapper.get('[data-test="step-bar"]'); const links = bar.findAll("a");
-    expect(links).toHaveLength(6); expect(bar.findAll('[aria-current="step"]')).toHaveLength(1);
-    expect(links[3]!.text()).toContain("4 촬영"); expect(links[3]!.attributes("aria-label")).toBe("4 발도장·사진 촬영 · 미등록");
+    expect(links.map(link => link.get(".step-bar-label").text())).toEqual(["1 접수", "2 사전질문", "3 방문상담", "4 AI 종합분석"]); expect(bar.findAll('[aria-current="step"]')).toHaveLength(1);
+    expect(links[3]!.attributes("aria-label")).toBe("4 AI 종합분석 · 요청 전");
   });
   const jobStates = [null, "NONE", "NOT_CONFIGURED", "RUNNING", "SUCCEEDED_CURRENT", "SUCCEEDED_CHANGED", "FAILED", "UNKNOWN"] as const;
   it.each([
@@ -110,7 +110,7 @@ describe("상담 작업 공간", () => {
   it("저장하지 않은 변경이 있을 때 단계 목록으로 이동하면 이탈 확인이 열린다", async () => {
     const { wrapper, router } = await mountWorkspace({ route: "visit" });
     await wrapper.find('textarea').setValue("합성 입력");
-    await wrapper.find('[data-test="step-rail"] a[href$="/media"]').trigger("click");
+    await wrapper.find('[data-test="step-details"] a[href$="/media"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-visit");
     expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");   // 대화상자는 Teleport(R7)
@@ -119,7 +119,7 @@ describe("상담 작업 공간", () => {
     const { wrapper, router } = await mountWorkspace({ route: "visit" });
     await wrapper.get('#visit-V02').setValue("아직 저장하지 않은 합성 입력");
     const select = wrapper.get('[data-test="step-select"]');
-    await chooseOption(select, "4 발도장·사진 촬영 · 미등록 (4/6)"); await flushPromises();
+    await chooseOption(select, "4 AI 종합분석 · 요청 전 (4/4)"); await flushPromises();
     await bodyButton("계속 작성").trigger("click"); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-visit");
     expect(dropdownTrigger(select).text()).toContain("3 방문상담");
@@ -193,8 +193,11 @@ describe("상담 작업 공간", () => {
     expect(wrapper.get('[data-test="step-bar"]').classes()).toEqual(expect.arrayContaining(["narrow-only", "desktop-only"]));
     const select = wrapper.get('[data-test="step-select"]');
     expect(select.classes()).toContain("mobile-only");
-    await chooseOption(select, "4 발도장·사진 촬영 · 미등록 (4/6)"); await flushPromises();
-    expect(router.currentRoute.value.name).toBe("consultation-media");
+    await chooseOption(select, "4 AI 종합분석 · 요청 전 (4/4)"); await flushPromises();
+    expect(router.currentRoute.value.name).toBe("consultation-analysis");
+    await wrapper.get('[data-test="step-details"] a[href$="/result"]').trigger("click"); await flushPromises();
+    expect(router.currentRoute.value.name).toBe("consultation-result");
+    expect(wrapper.get('[data-test="step-rail"] [aria-current="step"] .step-label').text()).toBe("AI 종합분석");
   });
   // 실제 가시성·배치·소수 경계 폭은 jsdom이 아니라 Task 23 브라우저 확인에서 검증합니다.
 });

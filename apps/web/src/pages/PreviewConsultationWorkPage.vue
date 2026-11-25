@@ -98,8 +98,8 @@ const summaryOpen = ref(typeof window.matchMedia === "function" ? window.matchMe
 <template>
   <div v-if="consultation && draftReady" class="page-stack work-page">
     <div class="page-heading">
-      <div><UiBreadcrumb :items="[{ label: '상담 관리', to: preview.lastConsultationListPath }, { label: patientFor(consultation).name, to: `/patients/${consultation.patientId}` }, { label: workTabs[tabIndex]?.label ?? '상담 작업' }]" /><h1>{{ patientFor(consultation).name }} · {{ consultation.round }}회 상담</h1><p class="muted">{{ consultation.date }} · {{ patientFor(consultation).phone }} · {{ typeLabel(consultation.types) }}</p></div>
-      <div class="heading-actions"><RouterLink class="quiet-link" :to="preview.lastConsultationListPath">상담 목록으로</RouterLink><RouterLink class="quiet-link" :to="`/patients/${consultation.patientId}`">고객 상세</RouterLink></div>
+      <div><UiBreadcrumb :items="[{ label: '상담 관리', to: preview.lastConsultationListPath }, { label: patientFor(consultation).name, to: `/patients/${consultation.patientId}/edit` }, { label: workTabs[tabIndex]?.label ?? '상담 작업' }]" /><h1>{{ patientFor(consultation).name }} · {{ consultation.round }}회 상담</h1><p class="muted">{{ consultation.date }} · {{ patientFor(consultation).phone }} · {{ typeLabel(consultation.types) }}</p></div>
+      <div class="heading-actions"><RouterLink class="quiet-link" :to="preview.lastConsultationListPath">상담 목록으로</RouterLink><RouterLink class="quiet-link" :to="`/patients/${consultation.patientId}/edit`">고객 정보 수정</RouterLink></div>
     </div>
     <div class="context-strip" aria-label="상담 상태">
       <span>담당 {{ consultation.owner }} · {{ editable ? '수정 가능' : '조회 전용' }}</span>
@@ -122,7 +122,7 @@ const summaryOpen = ref(typeof window.matchMedia === "function" ? window.matchMe
           <div><dt>현재 불편 정도</dt><dd>{{ consultation.visitRecord?.v04 ? `${consultation.visitRecord.v04} / 10 · 저장값 합성 예시` : '미확인' }}</dd></div>
           <div><dt>대표 부위</dt><dd>미확인</dd></div>
           <div><dt>주의신호</dt><dd>{{ consultation.safety }}</dd></div>
-          <div><dt>이전 회차</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patientId}#consultation-history`">{{ previousRounds ? `이전 ${previousRounds}회 이력 보기` : '이전 회차 없음 · 고객 상세' }}</RouterLink></dd></div>
+          <div><dt>이전 회차</dt><dd>{{ previousRounds }}회</dd></div>
         </dl>
       </aside>
       <div class="page-stack work-main">

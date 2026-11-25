@@ -5,7 +5,7 @@ import type { PatientSummary } from "@outfoot/contracts";
 import DataList from "../lists/DataList.vue";
 import FilterBar from "../lists/FilterBar.vue";
 import UiNotice from "../ui/UiNotice.vue";
-import { ageText, formatDate, phoneText, sexLabel } from "./patientFormat";
+import { formatDate, phoneText, sexLabel } from "./patientFormat";
 import { ApiError } from "../../services/http";
 import { searchPatients } from "../../services/patients";
 import { usePatientListStore } from "../../stores/patientList";
@@ -93,16 +93,14 @@ function clear(): void {
   void run("");
 }
 
-const lastConsultation = (item: PatientSummary) => item.lastConsultationAt ? formatDate(item.lastConsultationAt) : "없음";
-/** 회차 수와 최근 담당자(서버가 준 값만, 없으면 표시하지 않음). 데스크톱 행과 모바일 카드가 같은 문구를 씁니다. */
-const consultationText = (item: PatientSummary) => `${item.consultationCount}회${item.lastPractitionerName ? ` · 최근 담당 ${item.lastPractitionerName}` : ""}`;
-
 const columns = [
-  { key: "patient", label: "고객" }, { key: "profile", label: "성별·나이" },
-  { key: "recent", label: "최근 상담" }, { key: "date", label: "등록일", class: "compact num" },
+  { key: "date", label: "등록일", class: "num" },
+  { key: "name", label: "이름" },
+  { key: "phone", label: "전화번호", class: "num" },
+  { key: "sex", label: "성별", class: "desktop-only" },
+  { key: "rounds", label: "회차", class: "desktop-only num" },
 ];
-const rowTo = (item: PatientSummary) => `/patients/${item.id}`;
-const nextAction = (item: PatientSummary) => ({ label: "회차 확인", to: rowTo(item) });
+const rowTo = (item: PatientSummary) => `/patients/${item.id}/edit`;
 onMounted(() => { void run(store.query); });
 </script>
 
@@ -137,16 +135,12 @@ onMounted(() => { void run(store.query); });
       <div v-else-if="patients.length === 0 && appliedQuery === ''" class="empty-panel"><strong>등록된 고객이 없습니다</strong><p>첫 고객을 등록하면 이곳에 표시됩니다.</p><RouterLink class="secondary-link" to="/patients/new">신규 고객</RouterLink></div>
       <div v-else-if="patients.length === 0" class="empty-panel"><strong>조건에 맞는 고객이 없습니다</strong><p>이름 일부, 전화번호 전체 또는 뒤 네 자리를 다시 확인해 주세요.</p><button class="secondary-button" type="button" @click="clear">검색어 지우기</button></div>
       <template v-else>
-        <DataList :rows="patients" :columns="columns" :row-to="rowTo" :next-action="nextAction" label="고객 목록">
-          <template #cell-patient="{ row }"><strong>{{ row.name }}</strong><small>{{ phoneText(row.phone) }}</small><span class="list-tablet-detail num">등록 {{ formatDate(row.createdAt) }}</span></template>
-          <template #cell-profile="{ row }">{{ sexLabel(row.sex) }} · {{ ageText(row) }}</template>
-          <template #cell-recent="{ row }"><span class="num">{{ lastConsultation(row) }}</span><small>{{ consultationText(row) }}</small></template>
+        <DataList :rows="patients" :columns="columns" :row-to="rowTo" primary-column="name" :cards="false" label="고객 목록">
           <template #cell-date="{ row }">{{ formatDate(row.createdAt) }}</template>
-          <template #card="{ row }">
-            <div class="record-card-head"><strong>{{ row.name }}</strong><span class="muted">{{ phoneText(row.phone) }}</span></div>
-            <p class="muted">{{ sexLabel(row.sex) }} · {{ ageText(row) }} · 등록 <span class="num">{{ formatDate(row.createdAt) }}</span></p>
-            <p>최근 상담 {{ lastConsultation(row) }} · {{ consultationText(row) }}</p>
-          </template>
+          <template #cell-name="{ row }"><strong>{{ row.name }}</strong></template>
+          <template #cell-phone="{ row }">{{ phoneText(row.phone) }}</template>
+          <template #cell-sex="{ row }">{{ sexLabel(row.sex) }}</template>
+          <template #cell-rounds="{ row }">{{ row.consultationCount }}회</template>
         </DataList>
         <div v-if="nextCursor || moreError" class="action-row">
           <button v-if="nextCursor" class="secondary-button" type="button" :disabled="loadingMore" @click="loadMore">{{ loadingMore ? '불러오는 중…' : '더 보기' }}</button>
@@ -164,8 +158,11 @@ onMounted(() => { void run(store.query); });
 }
 .patient-list-card > :deep(.list-filter) { margin: 0 0 var(--patient-list-inset); }
 .patient-search-reset { display: flex; justify-content: flex-end; }
+.patient-list-card :deep(.data-list .data-table) { min-width: 0; }
 
 @media (width < 768px) {
   .patient-list-card { --patient-list-inset: var(--space-4); }
+  .patient-list-card :deep(.data-table :is(th, td)) { padding-inline: var(--space-1); }
+  .patient-list-card :deep(.data-table td.num) { white-space: nowrap; }
 }
 </style>

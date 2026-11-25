@@ -83,10 +83,10 @@ describe("staff login page (real authentication)", () => {
   it("logs in, confirms /me and returns to the requested screen", async () => {
     const auth = fakeAuth({ ok: true });
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(200, { data: syntheticMe() })));
-    const { wrapper, router } = await openLogin("/login?redirect=/patients/00000000-0000-4000-8000-0000000000a1");
+    const { wrapper, router } = await openLogin("/login?redirect=/patients/00000000-0000-4000-8000-0000000000a1/edit");
     await submit(wrapper, "  Practitioner.KIM ", "synthetic-pass-1");
     expect(auth.signIn).toHaveBeenCalledWith("  Practitioner.KIM ", "synthetic-pass-1");
-    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1"));
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1/edit"));
     expect(useSessionStore().displayName).toBe("시술자 김");
   });
 

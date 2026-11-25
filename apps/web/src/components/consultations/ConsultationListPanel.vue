@@ -4,11 +4,11 @@ import { RouterLink } from "vue-router";
 import type { ConsultationAssigneesResponse, ConsultationListItem, ConsultationStatusFilter } from "@outfoot/contracts";
 import DataList from "../lists/DataList.vue";
 import FilterBar from "../lists/FilterBar.vue";
-import { defaultStepFor, workSteps } from "../../app/workSteps";
+import { consultationProgressLabel, defaultStepFor, progressLabelFor, workSteps } from "../../app/workSteps";
 import UiNotice from "../ui/UiNotice.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
-import { concernText, consultationStatusLabel, consultationStatusTone, formatDate, phoneText } from "../patients/patientFormat";
+import { concernText, consultationStatusTone, formatDate, phoneText } from "../patients/patientFormat";
 import { consultationErrorText, linkBadge, practitionerText, safetyBadge, safetySummary, sessionEnded } from "./consultationFormat";
 import { ApiError } from "../../services/http";
 import { listAssignees, searchConsultations } from "../../services/consultations";
@@ -56,8 +56,11 @@ const active = () => !disposed && session.status === "authenticated" && session.
 watch(input, value => { store.draftQuery = value; }, { flush: "sync" });
 
 const statusOptions: Array<{ value: ConsultationStatusFilter; label: string }> = [
-  { value: "ALL", label: "전체" }, { value: "INTAKE", label: "접수" }, { value: "QUESTIONNAIRE", label: "사전질문" },
-  { value: "IN_VISIT", label: "방문" }, { value: "ANALYSIS_REVIEW", label: "분석" }, { value: "CLOSED", label: "종결" },
+  { value: "ALL", label: "전체" },
+  { value: "INTAKE", label: consultationProgressLabel.INTAKE },
+  { value: "QUESTIONNAIRE", label: consultationProgressLabel.QUESTIONNAIRE },
+  { value: "IN_VISIT", label: consultationProgressLabel.IN_VISIT },
+  { value: "ANALYSIS", label: consultationProgressLabel.ANALYSIS },
 ];
 const columns = [
   { key: "date", label: "접수일", class: "num nowrap" }, { key: "patient", label: "고객명" },
@@ -132,16 +135,10 @@ const selectedFilters = () => ({ status: status.value, assignee: session.isAdmin
 const submit = () => run({ query: input.value.trim(), ...selectedFilters() });
 const changeFilter = () => run({ query: applied.value.query, ...selectedFilters() });
 const submitFilter = (source: "search" | "chip") => source === "chip" ? changeFilter() : submit();
-const activeDetails = computed(() => {
-  const { assignee, concernType, safety } = applied.value;
-  const labels: string[] = [];
-  if (session.isAdmin && assignee !== "ALL") {
-    const name = assignee === "MINE" ? "내 담당" : assignees.value.find(person => person.id === assignee)?.displayName ?? "지정 담당자";
-    labels.push(`담당자 · ${name}`);
-  }
-  if (concernType !== "ALL") labels.push(`상담 유형 · ${concernOptions.find(option => option.value === concernType)!.label}`);
-  if (safety !== "ALL") labels.push(`주의신호 · ${safetyOptions.find(option => option.value === safety)!.label}`);
-  return labels;
+const appliedAssigneeLabel = computed(() => {
+  const { assignee } = applied.value;
+  if (!session.isAdmin || assignee === "ALL") return "";
+  return assignee === "MINE" ? "내 담당" : assignees.value.find(person => person.id === assignee)?.displayName ?? "지정 담당자";
 });
 function resetAll(): void {
   input.value = "";
@@ -151,7 +148,10 @@ function resetAll(): void {
   safety.value = "ALL";
   void run({ query: "", ...selectedFilters() });
 }
-const filtered = computed(() => applied.value.query !== "" || applied.value.status !== "ALL" || activeDetails.value.length > 0);
+const filtered = computed(() => {
+  const { query, status, concernType, safety } = applied.value;
+  return query !== "" || status !== "ALL" || concernType !== "ALL" || safety !== "ALL" || appliedAssigneeLabel.value !== "";
+});
 const summary = computed(() => `최근 한달 상담 ${items.value.length}건${nextCursor.value ? " · 더 있음" : ""}`);
 
 function loadAssignees(): void {
@@ -186,16 +186,20 @@ onMounted(() => {
           <h2 id="consultation-filter-title">조건 검색</h2>
           <button v-if="filtered || input !== ''" class="text-button consultation-filter-reset" type="button" @click="resetAll">조건 전체 초기화</button>
         </div>
-        <FilterBar id="consultation-search" v-model:query="input" :chip="status" :chips="statusOptions" :error="queryError" :busy="state === 'loading'" label="고객 이름 또는 전화번호" search-label-hidden @update:chip="setStatus" @submit="submitFilter">
+        <FilterBar
+          id="consultation-search" v-model:query="input" :chip="status" :chips="statusOptions" :error="queryError" :busy="state === 'loading'"
+          label="고객 이름 또는 전화번호" search-label-hidden placeholder="이름 일부 또는 전화번호(전체·뒤 4자리)" help=""
+          @update:chip="setStatus" @submit="submitFilter"
+        >
           <template #searchFilters>
             <UiSelect v-if="session.isAdmin" id="consultation-assignee-filter" v-model="assignee" label="담당자" :options="assigneeOptions" @change="changeFilter" />
-            <UiSelect id="consultation-concern-filter" v-model="concernType" label="상담 유형" :options="concernOptions" @change="changeFilter" />
-            <UiSelect id="consultation-safety-filter" v-model="safety" label="주의신호" :options="safetyOptions" described-by="consultation-safety-help" @change="changeFilter" />
+            <UiSelect id="consultation-concern-filter" v-model="concernType" class="consultation-filter-field" label="상담 유형" :options="concernOptions" @change="changeFilter" />
+            <UiSelect id="consultation-safety-filter" v-model="safety" class="consultation-filter-field" label="주의신호" :options="safetyOptions" described-by="consultation-safety-help" @change="changeFilter" />
           </template>
         </FilterBar>
         <p id="consultation-safety-help" class="field-help consultation-safety-help">주의신호는 제출 원답·방문 확인값의 확인 후보 수이며 진단이나 위험 점수가 아닙니다. 해당 없음은 후보 0건, 모두 확인은 후보가 있고 모두 확인한 상태입니다. 판정 불가인 항목의 사유는 이 목록에서 확인할 수 없습니다.</p>
-        <ul v-if="activeDetails.length" class="consultation-active-filters" aria-label="적용한 상세 조건">
-          <li v-for="label in activeDetails" :key="label">{{ label }}</li>
+        <ul v-if="appliedAssigneeLabel" class="consultation-active-filters" aria-label="적용한 상세 조건">
+          <li>담당자 · {{ appliedAssigneeLabel }}</li>
         </ul>
       </section>
       <div class="result-summary" aria-live="polite">
@@ -215,7 +219,7 @@ onMounted(() => {
           <template #cell-phone="{ row }">{{ phoneText(row.patient.phone) }}</template>
           <template #cell-concern="{ row }">{{ tableType(row) }}</template>
           <template #cell-status="{ row }">
-            <UiStatusBadge :label="consultationStatusLabel[row.status]" :tone="consultationStatusTone[row.status]" />
+            <UiStatusBadge :label="progressLabelFor(row.status)" :tone="consultationStatusTone[row.status]" />
           </template>
           <template #cell-link="{ row }"><UiStatusBadge :label="linkBadge(row.questionnaireLink).label" :tone="linkBadge(row.questionnaireLink).tone" /></template>
           <template #cell-safety="{ row }">{{ safetySummary(row) }}</template>
@@ -224,7 +228,7 @@ onMounted(() => {
               <div class="consultation-card-heading">
                 <div class="consultation-card-labels">
                   <span class="consultation-card-thumbnail" :title="tableType(row)">{{ thumbnailType(row) }}</span>
-                  <UiStatusBadge :label="consultationStatusLabel[row.status]" :tone="consultationStatusTone[row.status]" />
+                  <UiStatusBadge :label="progressLabelFor(row.status)" :tone="consultationStatusTone[row.status]" />
                 </div>
                 <div class="consultation-card-identity">
                   <strong>{{ row.patient.name }}</strong><span>{{ row.sequence }}회</span>
@@ -267,12 +271,23 @@ onMounted(() => {
 .consultation-filters :deep(.list-filter-fields) { gap: var(--space-4); }
 .consultation-filters :deep(.list-filter-search-options) {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  align-items: start;
   gap: var(--space-4) var(--space-2);
   min-width: 0;
 }
+.consultation-filter-field :deep(.ui-select-caption) {
+  color: inherit;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+.consultation-filter-field :deep(.p-select-label) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .consultation-filters :deep(.filter-chips .choice-grid) {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-2);
   max-width: 36rem;
 }

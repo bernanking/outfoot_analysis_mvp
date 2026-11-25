@@ -41,7 +41,7 @@ const representative = computed(() => definition.value ? props.work.visit?.field
       <p v-if="captureLoading" role="status">촬영 상태 확인 중</p>
       <p v-else-if="capture">왼쪽 {{ captureLabels[capture.left] }} · 오른쪽 {{ captureLabels[capture.right] }}</p>
       <p v-else>촬영 상태 확인 불가</p>
-      <RouterLink class="text-link" :to="`${base}/media`" @click="emit('navigate')">④ 촬영으로 이동 →</RouterLink>
+      <RouterLink class="text-link" :to="`${base}/media`" @click="emit('navigate')">사진·발도장으로 이동 →</RouterLink>
     </template>
     <CaptureQr v-else :consultation-id="work.consultation.id" />
   </aside>

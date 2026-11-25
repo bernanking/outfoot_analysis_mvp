@@ -213,7 +213,7 @@ function safetyFilter(tx: Transaction, state: NonNullable<Parameters<Consultatio
  * 환자(T05)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단(권한·중복·버전)은 @outfoot/api-core가 합니다.
  * 열 목록은 마이그레이션 20261005120000_t05_patients.sql에서 outfoot_api에 연 열과 같아야 합니다. 전화번호는 암호문·조회 해시만 다룹니다.
  */
-export function createPostgresPatientStore(sql: Sql, { addresses = false } = {}): PatientStore {
+export function createPostgresPatientStore(sql: Sql, { addresses = false, addressUpdates = false } = {}): PatientStore {
   // 모든 쿼리에서 환자 테이블 별칭은 p입니다.
   const columns = (tx: Transaction) => tx`
     p.id::text as "id", p.organization_id::text as "organizationId", p.name as "name",
@@ -223,8 +223,8 @@ export function createPostgresPatientStore(sql: Sql, { addresses = false } = {})
   const detailColumns = (tx: Transaction) => tx`
     ${columns(tx)} ${addresses ? tx`, p.address_encrypted as "addressEncrypted"` : tx``}`;
   // 목록·후보 행: 삭제되지 않은 상담 기준 최근 접수 시각·회차 수·최근 담당자 이름과 다음 페이지 기준(등록 시각, 마이크로초 UTC 문자열)
-  const listColumns = (tx: Transaction) => tx`
-    ${columns(tx)},
+  const listColumns = (tx: Transaction, includeAddress = false) => tx`
+    ${includeAddress ? detailColumns(tx) : columns(tx)},
     to_char(p.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "cursorKey",
     s.last_at as "lastConsultationAt", coalesce(s.cnt, 0)::int as "consultationCount", s.last_practitioner as "lastPractitionerName"`;
   const consultationSummary = (tx: Transaction) => tx`
@@ -288,6 +288,7 @@ export function createPostgresPatientStore(sql: Sql, { addresses = false } = {})
           sex = ${has("sex") ? tx`${changes.sex ?? null}::text` : tx`p.sex`},
           birth_year = ${has("birthYear") ? tx`${changes.birthYear ?? null}::smallint` : tx`p.birth_year`},
           age_at_registration = ${has("ageAtRegistration") ? tx`${changes.ageAtRegistration ?? null}::smallint` : tx`p.age_at_registration`},
+          ${addressUpdates && has("addressEncrypted") ? tx`address_encrypted = ${changes.addressEncrypted ?? null}::bytea,` : tx``}
           version = p.version + 1
         where p.id = ${id}::uuid and p.version = ${expectedVersion} and p.deleted_at is null
         returning ${detailColumns(tx)}`;
@@ -303,9 +304,10 @@ export function createPostgresPatientStore(sql: Sql, { addresses = false } = {})
 
   return {
     supportsAddress: addresses,
+    supportsAddressUpdate: addresses && addressUpdates,
     async search(filter) {
       const rows = await withApiRole(sql, (tx) => tx<PatientListDbRow[]>`
-        select ${listColumns(tx)} from public.patients p ${consultationSummary(tx)}
+        select ${listColumns(tx, addresses)} from public.patients p ${consultationSummary(tx)}
         where p.organization_id = ${filter.organizationId}::uuid and p.deleted_at is null
           ${filter.phoneLookupHash !== undefined ? tx`and p.phone_lookup_hash = ${filter.phoneLookupHash}` : tx``}
           ${filter.name !== undefined ? tx`and p.name ilike ${`%${escapeLike(filter.name)}%`} escape '\\'` : tx``}
@@ -571,7 +573,10 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
           tx`c.organization_id = ${filter.organizationId}::uuid`,
           filter.phoneLookupHash !== undefined ? tx`p.phone_lookup_hash = ${filter.phoneLookupHash}` : null,
           filter.patientName !== undefined ? tx`p.name ilike ${`%${escapeLike(filter.patientName)}%`} escape '\\'` : null,
-          filter.status === "OPEN" ? tx`c.status <> 'FINALIZED'` : filter.status === "CLOSED" ? tx`c.status = 'FINALIZED'` : filter.status ? tx`c.status = ${filter.status}` : null,
+          filter.status === "OPEN" ? tx`c.status <> 'FINALIZED'`
+            : filter.status === "CLOSED" ? tx`c.status = 'FINALIZED'`
+            : filter.status === "ANALYSIS" ? tx`c.status in ('ANALYSIS_REVIEW', 'FINALIZED')`
+            : filter.status ? tx`c.status = ${filter.status}` : null,
           filter.practitionerId !== undefined ? tx`c.practitioner_id = ${filter.practitionerId}::uuid` : null,
           filter.concernType !== undefined ? tx`${filter.concernType} = any(coalesce(
             (select v.confirmed_types from public.visit_records v

@@ -7,7 +7,8 @@ import UiNotice from "../ui/UiNotice.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
-import { consultationStatusLabel, formatDateTime, phoneText } from "../patients/patientFormat";
+import { progressLabelFor } from "../../app/workSteps";
+import { formatDateTime, phoneText } from "../patients/patientFormat";
 import { consultationErrorText, linkBadge, outcomeUnknown, practitionerText, revokeReasonLabel, sessionEnded } from "./consultationFormat";
 import { ApiError } from "../../services/http";
 import { getConsultation, issueQuestionnaireLink, listAssignees, questionnaireLinkUrl, reassignConsultation, revokeQuestionnaireLink } from "../../services/consultations";
@@ -78,7 +79,7 @@ const linkLockedReason = computed(() => {
   if (!consultation.value || permissions.value.canManageLink) return "";
   if (!permissions.value.canEdit) return "담당 시술자와 관리자만 질문지 링크를 발급·폐기할 수 있습니다.";
   if (link.value?.state === "SUBMITTED") return "제출된 질문지는 다시 발급하지 않습니다(상담마다 제출 1회, 고칠 내용은 방문 때 확인해 기록).";
-  return `현재 단계(${consultationStatusLabel[consultation.value.status]})에서는 질문지 링크를 발급하지 않습니다(접수·사전질문 단계만).`;
+  return `현재 단계(${progressLabelFor(consultation.value.status)})에서는 질문지 링크를 발급하지 않습니다(접수·사전질문 단계만).`;
 });
 
 async function load(): Promise<boolean> {
@@ -325,11 +326,11 @@ onMounted(async () => {
       <section class="surface-card form-stack" aria-labelledby="intake-summary-title">
         <h2 id="intake-summary-title">상담 요약</h2>
         <dl class="detail-grid">
-          <div><dt>고객</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patient.id}`">{{ consultation.patient.name }}</RouterLink> <small class="muted">{{ phoneText(consultation.patient.phone) }}</small></dd></div>
+          <div><dt>고객</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patient.id}/edit`">{{ consultation.patient.name }}</RouterLink> <small class="muted">{{ phoneText(consultation.patient.phone) }}</small></dd></div>
           <div><dt>회차</dt><dd>{{ consultation.sequence }}회</dd></div>
           <div><dt>담당자</dt><dd>{{ practitionerText(consultation.practitioner) }}</dd></div>
           <div><dt>접수</dt><dd>{{ formatDateTime(consultation.createdAt) }}</dd></div>
-          <div><dt>현재 단계</dt><dd>{{ consultationStatusLabel[consultation.status] }}</dd></div>
+          <div><dt>현재 단계</dt><dd>{{ progressLabelFor(consultation.status) }}</dd></div>
         </dl>
         <UiNotice v-if="consultation.practitioner.status !== 'ACTIVE'" tone="warning" title="담당자 계정이 사용 중지되었습니다">
           배정은 자동으로 바뀌지 않습니다. 관리자가 담당자를 바꿀 수 있습니다(진행 중 상담을 어떻게 넘길지는 운영 결정 필요).

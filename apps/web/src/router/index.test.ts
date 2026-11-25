@@ -71,7 +71,7 @@ describe("T04 routes with a signed-in staff session", () => {
   });
 
   it.each([
-    "/consultations", "/patients", "/patients/new", "/patients/00000000-0000-4000-8000-0000000000a1", "/consultations/new",
+    "/consultations", "/patients", "/patients/new", "/patients/00000000-0000-4000-8000-0000000000a1/edit", "/consultations/new",
     "/consultations/c-101/intake", "/consultations/c-101/questionnaire",
     "/consultations/c-101/visit", "/consultations/c-101/media",
     "/consultations/c-101/analysis", "/consultations/c-101/result",
@@ -89,9 +89,9 @@ describe("staff authentication guard", () => {
   it("sends direct entry without a session to login and remembers the target", async () => {
     fakeAuth(null);
     const router = createAppRouter(createMemoryHistory());
-    await router.push("/patients/00000000-0000-4000-8000-0000000000a1?tab=history");
+    await router.push("/patients/00000000-0000-4000-8000-0000000000a1/edit?tab=history");
     expect(router.currentRoute.value.name).toBe("login");
-    expect(router.currentRoute.value.query.redirect).toBe("/patients/00000000-0000-4000-8000-0000000000a1?tab=history");
+    expect(router.currentRoute.value.query.redirect).toBe("/patients/00000000-0000-4000-8000-0000000000a1/edit?tab=history");
     expect(useSessionStore().status).toBe("anonymous");
   });
 

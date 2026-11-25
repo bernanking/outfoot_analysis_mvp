@@ -33,7 +33,7 @@ describe("T04A preview review fixes", () => {
   it("links breadcrumb parents and marks the current screen", async () => {
     const { wrapper } = await open(ConsultationWorkPage, "/consultations/c-103/visit");
     const crumb = wrapper.get('nav[aria-label="현재 위치"]');
-    expect(crumb.findAll("a").map((link) => link.attributes("href"))).toEqual(["/consultations", "/patients/00000000-0000-4000-8000-0000000000a3"]);
+    expect(crumb.findAll("a").map((link) => link.attributes("href"))).toEqual(["/consultations", "/patients/00000000-0000-4000-8000-0000000000a3/edit"]);
     expect(crumb.get('[aria-current="page"]').text()).toBe("방문상담");
   });
 

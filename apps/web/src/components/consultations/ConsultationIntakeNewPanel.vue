@@ -359,7 +359,7 @@ onMounted(() => {
       <UiNotice v-if="earlier" :tone="earlier.kind === 'UNKNOWN' ? 'warning' : 'info'" :title="earlierTitle">
         <template v-if="earlier.kind === 'UNKNOWN'">
           {{ earlier.attempt.label }} 요청은 접수됐을 수 있습니다. 같은 상담을 다시 만들지 않도록
-          <RouterLink class="text-link" :to="`/patients/${earlier.attempt.patientId}`">그 고객의 상담 회차</RouterLink>에서 먼저 확인해 주세요.
+          <RouterLink class="text-link" to="/consultations">상담현황</RouterLink>에서 고객 이름을 먼저 검색해 주세요.
         </template>
         <template v-else-if="earlier.kind === 'CREATED'">
           {{ earlier.attempt.label }} 요청이 접수되었습니다(다른 고객으로 바꾼 뒤 도착한 결과).

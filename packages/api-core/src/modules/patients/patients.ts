@@ -10,7 +10,7 @@ import { canEditConsultation } from "../consultations/access.ts";
 import { decodeListCursor, encodeListCursor } from "../shared/listCursor.ts";
 import { parseRequestBody } from "../shared/requestBody.ts";
 import type { AuditEntry, PatientChanges, PatientListRow, PatientPhoneProtector, PatientRecord, PatientSearchFilter, PatientStore, PatientTransaction, StaffPrincipal } from "../../ports.ts";
-import { PatientPhoneUnreadable } from "./phoneProtection.ts";
+import { PatientAddressUnreadable, PatientPhoneUnreadable } from "./phoneProtection.ts";
 
 // 환자 검색·등록·수정과 회차 조회의 업무 규칙(T05). DB 쿼리(PatientStore)와 전화번호 암호화(PatientPhoneProtector)는 진입점이 구현합니다.
 //
@@ -85,6 +85,22 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
     });
   }
 
+  async function readAddress(record: PatientRecord) {
+    if (!record.addressEncrypted) return undefined;
+    return deps.phone.decryptAddress?.({ organizationId: record.organizationId, patientId: record.id, encrypted: record.addressEncrypted });
+  }
+
+  async function toSearchSummary(row: PatientListRow, phone: PatientSummary["phone"]): Promise<PatientSummary> {
+    const summary = toSummary(row, phone);
+    try {
+      const address = await readAddress(row);
+      return address ? { ...summary, residence: address.residence } : summary;
+    } catch (error) {
+      if (error instanceof PatientAddressUnreadable) return summary;
+      throw error;
+    }
+  }
+
   /** 기존 암호문을 기관 범위로 나눠 읽고 마스킹한 일치 결과만 돌려줍니다. */
   async function searchPhoneTail(
     organizationId: string,
@@ -116,7 +132,7 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
     return {
       data: {
         mode: "PHONE",
-        patients: page.map(({ row, masked }) => toSummary(row, { status: "AVAILABLE", masked })),
+        patients: await Promise.all(page.map(({ row, masked }) => toSearchSummary(row, { status: "AVAILABLE", masked }))),
         nextCursor: matches.length > limit ? encodeListCursor(page[limit - 1].row) : null,
       },
       logDetail: unreadable > 0 ? `phone:unreadable=${unreadable}` : undefined,
@@ -124,9 +140,7 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
   }
 
   async function toDetail(record: PatientRecord, phone: { status: "NOT_PROVIDED" } | { status: "AVAILABLE"; phone: string } | { status: "UNREADABLE" }): Promise<PatientDetail> {
-    const address = record.addressEncrypted
-      ? await deps.phone.decryptAddress?.({ organizationId: record.organizationId, patientId: record.id, encrypted: record.addressEncrypted })
-      : undefined;
+    const address = await readAddress(record);
     return patientDetailSchema.parse({
       id: record.id, name: record.name,
       phone: phone.status === "AVAILABLE" ? { status: "AVAILABLE", masked: maskPatientPhone(phone.phone), number: formatPatientPhone(phone.phone) } : { status: phone.status },
@@ -191,7 +205,7 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
       for (const row of page) {
         const phone = await readPhone(row);
         if (phone.status === "UNREADABLE") unreadable += 1;
-        patients.push(toSummary(row, phone.status === "AVAILABLE" ? { status: "AVAILABLE", masked: maskPatientPhone(phone.phone) } : { status: phone.status }));
+        patients.push(await toSearchSummary(row, phone.status === "AVAILABLE" ? { status: "AVAILABLE", masked: maskPatientPhone(phone.phone) } : { status: phone.status }));
       }
       const nextCursor = rows.length > limit && page.length > 0 ? encodeListCursor(page[page.length - 1]) : null;
       return { data: { mode, patients, nextCursor }, logDetail: unreadable > 0 ? `phone:unreadable=${unreadable}` : undefined };
@@ -247,6 +261,18 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
         if (input.sex !== current.sex) { changed.push("sex"); changes.sex = input.sex; }
         if (input.birthYear !== current.birthYear) { changed.push("birthYear"); changes.birthYear = input.birthYear; }
         if (input.ageAtRegistration !== current.ageAtRegistration) { changed.push("ageAtRegistration"); changes.ageAtRegistration = input.ageAtRegistration; }
+        if (input.address !== undefined) {
+          if (!deps.store.supportsAddressUpdate || !deps.phone.encryptAddress || !deps.phone.decryptAddress) {
+            throw new RouteError(503, "CONFIG_INVALID", { detail: "patient:address_update_unavailable" });
+          }
+          const storedAddress = await readAddress(current).catch(error => {
+            if (error instanceof PatientAddressUnreadable) return undefined;
+            throw error;
+          });
+          if (JSON.stringify(storedAddress ?? null) !== JSON.stringify(input.address) || (current.addressEncrypted && !storedAddress)) {
+            changed.push("address");
+          }
+        }
         const phoneChanged = phoneLookupHash !== current.phoneLookupHash;
         // 조회 해시가 같아도 저장된 암호문을 읽을 수 있는지는 따로 확인합니다(2026-10-05 검토 보완). 읽을 수 없으면(손상·다른 암호화 키) 같은 번호
         // 재입력은 "변경 없음"이 아니라 암호문 복구이며, 다른 변경과 같이 버전 확인·재암호화·감사 기록을 거칩니다. 번호 자체는 같아 중복 확인은 하지 않습니다.
@@ -265,6 +291,11 @@ export function createPatientService(deps: PatientServiceDeps): PatientService {
         } else if (phoneRepair) {
           changed.push("phone");
           changes.phoneEncrypted = await deps.phone.encrypt({ organizationId, patientId: current.id, phone: input.phone });
+        }
+        if (changed.includes("address")) {
+          changes.addressEncrypted = input.address
+            ? await deps.phone.encryptAddress!({ organizationId, patientId: current.id, address: input.address })
+            : null;
         }
         const updated = await tx.update(current.id, changes, current.version);
         if (!updated) throw new RouteError(409, "VERSION_CONFLICT", { detail: "patient:version_after_lock" });

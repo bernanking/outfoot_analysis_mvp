@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, provide, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import type { WorkStepSummary } from "@outfoot/contracts";
-import { stepFromRouteName } from "../../app/workSteps";
+import { stepFromRouteName, workProgressSteps, workSteps } from "../../app/workSteps";
 import { useMediaQuery } from "../../app/useMediaQuery";
 import { getWorkSteps } from "../../services/workSteps";
 import { useSessionStore } from "../../stores/session";
@@ -25,6 +25,8 @@ const stepsLoading = ref(false);
 const summaryOpen = ref(false);
 const wide = useMediaQuery("(width >= 1280px)");
 const current = computed(() => stepFromRouteName(String(route.name)));
+const detailGroup = computed(() => workProgressSteps.find(step => step.routes.length > 1 && step.routes.some(key => key === current.value)));
+const detailSteps = computed(() => workSteps.filter(step => detailGroup.value?.routes.includes(step.key)));
 const intakeStep = computed(() => current.value === "intake");
 const visitStep = computed(() => current.value === "visit" || current.value === "questionnaire");
 const loadText = computed(() => {
@@ -118,6 +120,9 @@ onUnmounted(() => { disposed = true; refreshQueued = false; summaryRequest++; ob
       <div class="workspace-grid">
         <StepRail :consultation-id="consultationId" :current="current" :work="work" :steps="steps" :definition-supported="definitionSupported" :loading="stepsLoading || (!work && (editor.reloading.value || phase === 'loading'))" />
         <div class="workspace-body" data-test="step-body">
+          <nav v-if="detailGroup" class="workspace-step-details" data-test="step-details" :aria-label="`${detailGroup.label} 세부 화면`">
+            <RouterLink v-for="step in detailSteps" :key="step.key" class="text-link" :to="step.path(consultationId)">{{ step.label }}</RouterLink>
+          </nav>
           <UiNotice v-if="work && currentness === 'STALE'" data-test="stale-work" live tone="warning" title="마지막으로 불러온 값입니다">
             <template v-if="visitStep">현재 저장값을 확인하지 못했습니다. 아래 기록은 바뀌었을 수 있으며 다시 불러올 때까지 방문 기록을 저장할 수 없습니다.</template>
             <template v-else>공통 상담 정보를 확인하지 못했습니다. 정보 줄과 요약은 마지막 조회 값이며 바뀌었을 수 있습니다.</template>
@@ -136,3 +141,16 @@ onUnmounted(() => { disposed = true; refreshQueued = false; summaryRequest++; ob
     <LeaveGuardDialog v-if="editor.guard.pending.value" :pending="editor.guard.pending.value" unsaved-title="저장하지 않은 변경이 있습니다" unsaved-text="입력 또는 결과가 확인되지 않은 요청이 화면에 남아 있습니다. 이동하면 이 화면의 입력을 잃습니다. 자동으로 저장하지 않습니다." busy-text="이동한 뒤에는 같은 상담을 다시 열어 저장된 개정 기록을 확인해 주세요." @stay="editor.guard.stay()" @leave="editor.guard.leave()" />
   </div>
 </template>
+
+<style scoped>
+.workspace-step-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
+}
+.workspace-step-details a[aria-current="page"] {
+  color: var(--color-ink);
+  font-weight: 700;
+}
+</style>

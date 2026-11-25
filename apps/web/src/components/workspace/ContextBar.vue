@@ -2,9 +2,10 @@
 <script setup lang="ts">
 import type { ConsultationWorkResponse } from "@outfoot/contracts";
 import { computed, ref } from "vue";
+import { progressLabelFor } from "../../app/workSteps";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import { workSafetyBadge } from "../consultations/consultationFormat";
-import { concernText, consultationStatusLabel, consultationStatusTone, formatDate } from "../patients/patientFormat";
+import { concernText, consultationStatusTone, formatDate } from "../patients/patientFormat";
 const props = defineProps<{ work: ConsultationWorkResponse; saveText: string; loadText?: string; readOnly: boolean; canReload: boolean; reloading: boolean; saving: boolean }>();
 const emit = defineEmits<{ openSummary: []; reload: [event: MouseEvent] }>();
 // 재조회 중 native disabled는 누른 버튼의 초점을 잃게 하므로 실행만 막습니다.
@@ -21,7 +22,7 @@ const types = computed(() => { const original = concernText(c.value.concernTypes
   <header class="context-bar" data-test="context-bar">
     <h1 class="context-title">{{ c.patient.name }} · {{ c.sequence }}회</h1>
     <span>{{ formatDate(c.createdAt) }}</span><span>{{ types }}</span><span>담당 {{ c.practitioner.displayName }}</span>
-    <UiStatusBadge :label="consultationStatusLabel[c.status]" :tone="consultationStatusTone[c.status]" />
+    <UiStatusBadge :label="progressLabelFor(c.status)" :tone="consultationStatusTone[c.status]" />
     <button class="badge-button" :class="`badge-button--${safety.tone}`" type="button" @click="emit('openSummary')">{{ safety.label }}</button>
     <UiStatusBadge v-if="readOnly" label="조회 전용" tone="neutral" />
     <span ref="status" tabindex="-1" class="save-status" role="status">{{ [loadText, saveText].filter(Boolean).join(" · ") }}</span>

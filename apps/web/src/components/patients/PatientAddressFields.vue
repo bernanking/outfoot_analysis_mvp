@@ -1,20 +1,20 @@
 <script setup lang="ts">
-import type { CountryCode } from "libphonenumber-js/min";
+import type { PatientAddressDraft } from "./patientAddressDraft";
 import UiSelect from "../ui/UiSelect.vue";
 import { overseasCountryOptions } from "./patientCountry";
 
-defineProps<{ disabled?: boolean; error?: string }>();
-const residence = defineModel<"DOMESTIC" | "OVERSEAS">("residence", { required: true });
-const domestic = defineModel<{ postalCode: string; addressLine1: string; addressLine2: string }>("domestic", { required: true });
-const overseas = defineModel<{ country: CountryCode | ""; postalCode: string; addressLine1: string; addressLine2: string; city: string; region: string }>("overseas", { required: true });
+defineProps<{ idPrefix: string; disabled?: boolean; error?: string }>();
+const residence = defineModel<PatientAddressDraft["residence"]>("residence", { required: true });
+const domestic = defineModel<PatientAddressDraft["domestic"]>("domestic", { required: true });
+const overseas = defineModel<PatientAddressDraft["overseas"]>("overseas", { required: true });
 </script>
 
 <template>
-  <fieldset class="choice-fieldset" :disabled="disabled" :aria-describedby="error ? 'register-address-error' : undefined">
+  <fieldset class="choice-fieldset" :disabled="disabled" :aria-describedby="error ? `${idPrefix}-address-error` : undefined">
     <legend class="label-row">주소<span class="required-mark required-mark--optional">선택</span></legend>
     <div class="segmented">
-      <label class="checkbox-row"><input v-model="residence" type="radio" name="register-residence" value="DOMESTIC"> 국내</label>
-      <label class="checkbox-row"><input v-model="residence" type="radio" name="register-residence" value="OVERSEAS"> 해외</label>
+      <label class="checkbox-row"><input v-model="residence" type="radio" :name="`${idPrefix}-residence`" value="DOMESTIC"> 국내</label>
+      <label class="checkbox-row"><input v-model="residence" type="radio" :name="`${idPrefix}-residence`" value="OVERSEAS"> 해외</label>
     </div>
     <template v-if="residence === 'DOMESTIC'">
       <label class="stacked-label">우편번호
@@ -28,7 +28,7 @@ const overseas = defineModel<{ country: CountryCode | ""; postalCode: string; ad
       </label>
     </template>
     <template v-else>
-      <UiSelect id="register-address-country" v-model="overseas.country" label="국가" placeholder="국가 선택" :options="overseasCountryOptions" :disabled="disabled" />
+      <UiSelect :id="`${idPrefix}-address-country`" v-model="overseas.country" label="국가" placeholder="국가 선택" :options="overseasCountryOptions" :disabled="disabled" />
       <label class="stacked-label">도로명·번지
         <input v-model="overseas.addressLine1" type="text" maxlength="160">
       </label>
@@ -45,6 +45,6 @@ const overseas = defineModel<{ country: CountryCode | ""; postalCode: string; ad
         <input v-model="overseas.postalCode" type="text" maxlength="20">
       </label>
     </template>
-    <p v-if="error" id="register-address-error" class="field-error" role="alert">{{ error }}</p>
+    <p v-if="error" :id="`${idPrefix}-address-error`" class="field-error" role="alert">{{ error }}</p>
   </fieldset>
 </template>

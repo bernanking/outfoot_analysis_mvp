@@ -83,7 +83,10 @@ async function setup() {
       calls.searches.push(structuredClone(filter));
       return state.consultations.filter((row) => row.organizationId === filter.organizationId && !row.deleted)
         .filter((row) => filter.patientName === undefined || state.patients.find((item) => item.id === row.patientId)!.name.includes(filter.patientName))
-        .filter((row) => !filter.status || (filter.status === "OPEN" ? row.status !== "FINALIZED" : filter.status === "CLOSED" ? row.status === "FINALIZED" : row.status === filter.status))
+        .filter((row) => !filter.status || (filter.status === "OPEN" ? row.status !== "FINALIZED"
+          : filter.status === "CLOSED" ? row.status === "FINALIZED"
+          : filter.status === "ANALYSIS" ? row.status === "ANALYSIS_REVIEW" || row.status === "FINALIZED"
+          : row.status === filter.status))
         .filter((row) => !filter.practitionerId || row.practitionerId === filter.practitionerId)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
         .filter((row) => !filter.after || row.createdAt < filter.after.createdAt || (row.createdAt === filter.after.createdAt && row.id < filter.after.id))
@@ -354,8 +357,8 @@ describe("상담 조회·권한 표시", () => {
     expect((await service.search(kim, { assignee: ids.lee })).data.consultations.map((item) => item.practitioner.id)).toEqual([ids.lee]);
     expect((await service.search(kim, { status: "CLOSED" })).data.consultations).toHaveLength(0);
     expect((await service.search(kim, { query: "환자 나" })).data).toMatchObject({ mode: "NAME", consultations: [{ patient: { name: "합성 환자 나" } }] });
-    const lastFour = await expectRouteError(service.search(kim, { query: "0001" }), 400, "VALIDATION_ERROR");
-    expect(lastFour.fieldErrors?.query).toContain("뒤 네 자리");
+    const invalidPhone = await expectRouteError(service.search(kim, { query: "000" }), 400, "VALIDATION_ERROR");
+    expect(invalidPhone.fieldErrors?.query).toContain("뒤 네 자리");
     const first = (await service.search(kim, { limit: 1 })).data;
     expect(first.nextCursor).toEqual(expect.any(String));
     expect((await service.search(kim, { limit: 1, cursor: first.nextCursor! })).data.consultations.map((item) => item.patient.name)).toEqual(["합성 환자 가"]);
@@ -366,6 +369,51 @@ describe("상담 조회·권한 표시", () => {
   it("lists only active practitioners of the caller's organization as assignees", async () => {
     const { service } = await setup();
     expect((await service.listAssignees(kim)).assignees.map((item) => item.displayName)).toEqual(["시술자 김", "시술자 이"]);
+  });
+
+  it("groups analysis-review and finalized consultations while keeping exact status filters", async () => {
+    const { service, state, calls } = await setup();
+    const analysis = (await createFor(service, kim, {})).data.consultation.id;
+    const finalized = (await createFor(service, kim, { expectedSequence: 2, requestKey: key(2) })).data.consultation.id;
+    await createFor(service, kim, { expectedSequence: 3, requestKey: key(3) });
+    state.consultations[0].status = "ANALYSIS_REVIEW";
+    state.consultations[1].status = "FINALIZED";
+    const filters = { status: "ANALYSIS", assignee: "MINE", limit: 1 };
+    const first = (await service.search(kim, filters)).data;
+    expect(calls.searches.at(-1)).toMatchObject({ status: "ANALYSIS", practitionerId: ids.kim });
+    expect(first.consultations.map(({ id }) => id)).toEqual([finalized]);
+    expect(first.nextCursor).toEqual(expect.any(String));
+    const second = (await service.search(kim, { ...filters, cursor: first.nextCursor })).data;
+    expect(second.consultations.map(({ id }) => id)).toEqual([analysis]);
+    expect(second.nextCursor).toBeNull();
+    expect((await service.search(kim, { status: "ANALYSIS_REVIEW" })).data.consultations.map(({ id }) => id)).toEqual([analysis]);
+    expect((await service.search(kim, { status: "CLOSED" })).data.consultations.map(({ id }) => id)).toEqual([finalized]);
+  });
+
+  it("searches by phone suffix across pages within the organization and active filters", async () => {
+    const { service, state } = await setup();
+    const first = (await createFor(service, kim, {})).data.consultation.id;
+    const second = (await createFor(service, kim, { expectedSequence: 2, requestKey: key(2) })).data.consultation.id;
+    await createFor(service, park, { practitionerId: ids.lee, expectedSequence: 3, requestKey: key(3) });
+    const withoutPhone = (await createFor(service, kim, { requestKey: key(4) }, ids.patient2)).data.consultation.id;
+    const template = state.consultations.find(({ id }) => id === withoutPhone)!;
+    // 빈 번호가 연달아 나와도 다음 묶음에서 일치하는 행을 찾습니다.
+    for (let index = 0; index < 128; index += 1) {
+      state.consultations.push({ ...template, id: key(index + 10) });
+    }
+    state.patients[2].phoneEncrypted = await phone.encrypt({ organizationId: orgB, patientId: ids.otherPatient, phone: "01030000001" });
+    const other = (await createFor(service, otherOrgStaff, { requestKey: key(5) }, ids.otherPatient)).data.consultation.id;
+
+    const filters = { query: " ０００１ ", assignee: "MINE", status: "INTAKE", limit: 1 };
+    const page = (await service.search(kim, filters)).data;
+    expect(page.mode).toBe("PHONE");
+    expect(page.consultations).toMatchObject([{ id: second, patient: { phone: { status: "AVAILABLE", masked: "010-****-0001" } } }]);
+    expect(page.nextCursor).toEqual(expect.any(String));
+    const next = (await service.search(kim, { ...filters, cursor: page.nextCursor! })).data;
+    expect(next.consultations.map(({ id }) => id)).toEqual([first]);
+    expect(next.nextCursor).toBeNull();
+    expect((await service.search(kim, { ...filters, status: "CLOSED" })).data.consultations).toHaveLength(0);
+    expect((await service.search(otherOrgStaff, filters)).data.consultations.map(({ id }) => id)).toEqual([other]);
   });
 
   it("combines explicit name matching with the work queue and assignee before pagination", async () => {

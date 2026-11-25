@@ -5,7 +5,7 @@ import { ref } from "vue";
 // 이 탭의 메모리에만 둡니다(새로 고침하면 사라짐). 로그인 세션이 끝나면 지웁니다(다음 사용자에게 남지 않게).
 export const usePatientListStore = defineStore("patientList", () => {
   const query = ref("");
-  /** 등록 직후 상세 화면에 한 번 보여 줄 안내(환자 ID만, URL에 넣지 않음). */
+  /** 등록 직후 수정 화면에 한 번 보여 줄 안내(환자 ID만, URL에 넣지 않음). */
   const pendingNotice = ref<{ patientId: string; kind: "CREATED" } | null>(null);
   function takeNotice(patientId: string): "CREATED" | null {
     const notice = pendingNotice.value;

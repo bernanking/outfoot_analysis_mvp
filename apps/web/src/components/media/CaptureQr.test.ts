@@ -40,7 +40,7 @@ it("터치 요약은 QR 없이 ④ 링크와 좌우 등록 상태를 보여 준�
   stubMatchMedia(true); const wrapper = await openSummary();
   expect(qrButton(wrapper)).toBeUndefined();
   expect(wrapper.text()).toContain('왼쪽 등록됨 · 오른쪽 미등록');
-  const link = wrapper.findAll('a').find(a => a.text() === '④ 촬영으로 이동 →');
+  const link = wrapper.findAll('a').find(a => a.text() === '사진·발도장으로 이동 →');
   expect(link?.attributes('href')).toBe(`/consultations/${id}/media`);
   expect(encode).not.toHaveBeenCalled();
   await wrapper.setProps({ capture: null }); expect(wrapper.text()).toContain('촬영 상태 확인 불가');

@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import {
   consultationAssigneesResponseSchema, consultationCreateRequestSchema, consultationDetailSchema, consultationListItemSchema, consultationSearchRequestSchema,
-  consultationUpdateRequestSchema, looksLikePhone, maskPatientPhone, normalizePatientPhone, questionnaireLinkIssueRequestSchema,
+  consultationUpdateRequestSchema, looksLikePhone, maskPatientPhone, normalizePatientPhone, normalizePatientPhoneTail, questionnaireLinkIssueRequestSchema,
   questionnaireLinkRevokeRequestSchema, questionnaireLinkTtlHours, workQueueSummaryRequestSchema, workQueueSummarySchema,
   type ConsultationAssigneesResponse, type ConsultationCreateResponse, type ConsultationDetail, type ConsultationListItem, type ConsultationMutationResponse,
   type ConsultationResponse, type ConsultationSearchResponse, type PatientSummary, type QuestionnaireLinkIssueResponse, type QuestionnaireLinkRevokeResponse,
@@ -9,7 +9,7 @@ import {
 } from "@outfoot/contracts";
 import { RouteError } from "../../errors.ts";
 import type {
-  AuditEntry, ConsultationSearchFilter, ConsultationStore, ConsultationTransaction, ConsultationView, LockedStaffRecord, PatientPhoneProtector, StaffPrincipal,
+  AuditEntry, ConsultationListRow, ConsultationSearchFilter, ConsultationStore, ConsultationTransaction, ConsultationView, LockedStaffRecord, PatientPhoneProtector, StaffPrincipal,
 } from "../../ports.ts";
 import { PatientPhoneUnreadable } from "../patients/phoneProtection.ts";
 import { decodeListCursor, encodeListCursor } from "../shared/listCursor.ts";
@@ -67,6 +67,7 @@ const fieldMessages: Record<string, string> = {
   limit: "한 번에 볼 개수를 확인해 주세요.",
 };
 const consultationSearchLimitDefault = 20;
+const phoneTailScanSize = 128;
 
 function parseBody<T extends z.ZodType>(schema: T, body: unknown): z.output<T> {
   return parseRequestBody(schema, body, fieldMessages);
@@ -134,6 +135,25 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
     });
   }
 
+  async function searchByPhoneTail(filter: ConsultationSearchFilter, tail: string): Promise<ConsultationListRow[]> {
+    const matches: ConsultationListRow[] = [];
+    let after = filter.after;
+    for (;;) {
+      // 기관과 상담 조건을 먼저 적용하고, 기존 마스킹과 같은 번호 끝자리만 비교합니다.
+      const batch = await deps.store.search({ ...filter, after, limit: phoneTailScanSize });
+      for (const row of batch) {
+        const phone = await maskedPhone(row, deps.phone);
+        if (phone.status === "AVAILABLE" && phone.masked.endsWith(tail)) {
+          matches.push(row);
+          if (matches.length === filter.limit) return matches;
+        }
+      }
+      if (batch.length < phoneTailScanSize) return matches;
+      const last = batch[batch.length - 1];
+      after = { createdAt: last.cursorKey, id: last.id };
+    }
+  }
+
   /**
    * 트랜잭션의 첫 잠금: 요청자와(있으면) 배정 대상 직원 행을 한 문장에서 ID 순서로 공유 잠금합니다(계정관리 lockAccounts와 같은 순서라 교착 없음).
    * 요청자가 사용 중지·기관 비활성이면 거부하고, 판단에는 이 시점의 역할을 씁니다(인증 뒤 역할이 바뀐 경우 포함). 대상은 판정 없이 현재 값만 돌려줍니다.
@@ -181,13 +201,16 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
       const raw = (input.query ?? "").trim();
       const limit = input.limit ?? consultationSearchLimitDefault;
       const after = input.cursor ? decodeListCursor(input.cursor, fieldMessages.cursor) : undefined;
+      const tail = input.queryMode === "NAME" ? null : normalizePatientPhoneTail(raw);
       let mode: ConsultationSearchResponse["mode"] = "ALL";
       const filter: ConsultationSearchFilter = { organizationId: principal.organizationId, after, limit: limit + 1 };
-      if (raw !== "" && input.queryMode !== "NAME" && looksLikePhone(raw)) {
+      if (tail !== null) {
+        mode = "PHONE";
+      } else if (raw !== "" && input.queryMode !== "NAME" && looksLikePhone(raw)) {
         const phone = normalizePatientPhone(raw);
         if (phone === null) {
           throw new RouteError(400, "VALIDATION_ERROR", {
-            fieldErrors: { query: "전화번호는 전체 번호로 검색해 주세요(예: 010-1234-5678). 뒤 네 자리만으로는 검색하지 않습니다." }, detail: "validation:query_phone",
+            fieldErrors: { query: "전화번호 전체 또는 뒤 네 자리를 입력해 주세요." }, detail: "validation:query_phone",
           });
         }
         mode = "PHONE";
@@ -202,7 +225,7 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
       if (input.concernType && input.concernType !== "ALL") filter.concernType = input.concernType;
       if (input.safety && input.safety !== "ALL") filter.safety = input.safety;
       if (input.queue) filter.queue = input.queue;
-      const rows = await deps.store.search(filter);
+      const rows = tail === null ? await deps.store.search(filter) : await searchByPhoneTail(filter, tail);
       const page = rows.slice(0, limit);
       const consultations: ConsultationListItem[] = [];
       for (const row of page) consultations.push(await toListItem(row, principal));

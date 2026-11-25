@@ -191,9 +191,11 @@ export async function runConsultationCheck({ local, domain = defaultAuthEmailDom
       const mine = await api("/consultations/search", { method: "POST", token: prac2.token, body: { assignee: "MINE" } });
       const byPhone = await api("/consultations/search", { method: "POST", token: prac2.token, body: { query: phone } });
       const lastFour = await api("/consultations/search", { method: "POST", token: prac2.token, body: { query: phone.slice(-4) } });
-      expect("목록 검색: 내 담당·전체 전화번호(목록은 마스킹만)·뒤 네 자리 400", mine.body?.data?.consultations?.map((item) => item.id).join() === consultation2.id
+      expect("목록 검색: 내 담당·전체 전화번호·뒤 네 자리(목록은 마스킹만)", mine.body?.data?.consultations?.map((item) => item.id).join() === consultation2.id
         && byPhone.body?.data?.mode === "PHONE" && byPhone.body.data.consultations.length === 2 && !JSON.stringify(byPhone.body).includes(phone)
-        && lastFour.status === 400, `${show(mine)} · ${show(byPhone)} · ${show(lastFour)}`);
+        && lastFour.status === 200 && lastFour.body.data.mode === "PHONE"
+        && [consultation.id, consultation2.id].every((id) => lastFour.body.data.consultations.some((item) => item.id === id && item.patient.phone.masked?.endsWith(phone.slice(-4))))
+        && !JSON.stringify(lastFour.body).includes(phone), `${show(mine)} · ${show(byPhone)} · ${show(lastFour)}`);
 
       // 6) 링크 발급: 담당자만(동료 403), 원문은 응답 1회·DB는 해시만, 접수 → 사전질문, 감사에 토큰·해시 없음
       const notAssignee = await issue(consultation.id, prac2.token, null);

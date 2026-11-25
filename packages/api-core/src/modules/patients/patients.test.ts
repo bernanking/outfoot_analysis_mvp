@@ -147,13 +147,37 @@ describe("환자 등록", () => {
     await expectRouteError(service.get(otherOrgStaff, record.id), 404, "NOT_FOUND");
     const list = await service.search(kim, { query: "+1 415 555 0100" });
     expect(list.data.patients).toHaveLength(1);
+    expect(list.data.patients[0]).toMatchObject({ residence: "OVERSEAS" });
     expect(list.data.patients[0]).not.toHaveProperty("address");
+    expect(JSON.stringify(list.data)).not.toContain(address.addressLine1);
+    expect((await service.search(kim, { query: "0100" })).data.patients[0]).toMatchObject({ residence: "OVERSEAS" });
+    expect((await service.search(otherOrgStaff, { query: "0100" })).data.patients).toHaveLength(0);
     expect(JSON.stringify(state.audits)).not.toContain(address.addressLine1);
     const updated = await service.update(kim, record.id, {
       version: 1, ...createBody({ name: "수정", phone: "+14155550100" }), ageAtRegistration: null,
     }, "req-update");
     expect(updated.patient.address).toEqual(address);
     expect((await service.get(kim, record.id)).data.patient.address).toEqual(address);
+    state.patients[0].addressEncrypted = new Uint8Array([1]);
+    expect((await service.search(kim, {})).data.patients[0]).not.toHaveProperty("residence");
+  });
+
+  it("updates and clears a customer's address with version checks and no address in audit values", async () => {
+    const { service, store, state } = setup();
+    store.supportsAddress = true;
+    store.supportsAddressUpdate = true;
+    const created = (await service.create(kim, createBody(), "reg")).patient;
+    const address = { residence: "DOMESTIC", addressLine1: "합성 수정 주소", postalCode: "12345" };
+    const base = { ...createBody(), ageAtRegistration: null };
+    const updated = await service.update(kim, created.id, { ...base, version: 1, address }, "patch");
+    expect(updated.patient).toMatchObject({ address, version: 2 });
+    expect((await service.search(kim, {})).data.patients[0]).toMatchObject({ residence: "DOMESTIC" });
+    expect(JSON.stringify(state.audits)).not.toContain(address.addressLine1);
+    expect((await service.update(kim, created.id, { ...base, version: 1, address }, "retry")).changed).toBe(false);
+    await expectRouteError(service.update(kim, created.id, { ...base, version: 1, address: null }, "stale"), 409, "VERSION_CONFLICT");
+    const cleared = await service.update(kim, created.id, { ...base, version: 2, address: null }, "clear");
+    expect(cleared.patient).not.toHaveProperty("address");
+    expect(state.patients[0].addressEncrypted).toBeNull();
   });
 
   it("normalizes input, stores only ciphertext and an org-scoped hash, and audits without names or numbers", async () => {

@@ -465,7 +465,6 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
   .auth-intro { display: contents; }
   .auth-intro > *, .auth-card { width: min(100%, 440px); margin-inline: auto; }
   .brand--auth { order: 1; margin-bottom: 12px; }
-  .auth-intro .eyebrow { display: none; }
   .auth-intro h1 { order: 2; max-width: none; margin: 0 auto 16px; font-size: 22px; line-height: 1.35; letter-spacing: -.02em; }
   .auth-card { order: 3; padding: 24px 20px; }
   .auth-card h2 { margin-top: 16px; }
@@ -537,8 +536,8 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
 .step-rail a { display: grid; grid-template-columns: 28px 1fr; min-height: 52px; padding: 8px 10px; border-radius: var(--radius-control); color: var(--color-ink); text-decoration: none; }
 .step-rail a small { grid-column: 2; color: var(--color-muted); }
 .step-rail a[aria-current="step"] { background: var(--color-selected); font-weight: 700; box-shadow: inset 3px 0 0 var(--color-focus); }
-/* U1: 6칸 고정 격자(768~1279px에서 줄바꿈·가로 스크롤 없음). 칸마다 짧은 이름 + 상태 글자 두 줄. */
-.step-bar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--color-border-strong); }
+/* 768~1279px에서는 상담 단계 네 개를 한 줄로 표시합니다. */
+.step-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--color-border-strong); }
 .step-bar a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 56px; padding: 4px 2px; border-radius: var(--radius-control); text-align: center; color: var(--color-ink); text-decoration: none; }
 .step-bar .step-bar-label { font-weight: 600; white-space: nowrap; }
 .step-bar small { font-size: var(--text-xs); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

@@ -84,7 +84,7 @@ describe("staff layout with a signed-in session", () => {
     ["/home", "/consultations"],
     ["/consultations/c-103/visit", "/consultations"],
     ["/consultations/c-101/print", "/consultations"],
-    ["/patients/00000000-0000-4000-8000-0000000000a1", "/patients"],
+    ["/patients/00000000-0000-4000-8000-0000000000a1/edit", "/patients"],
     ["/consultations/new", "/consultations"],
     ["/patients/new", "/patients"],
   ])("keeps the parent menu active on %s", async (path, activeHref) => {

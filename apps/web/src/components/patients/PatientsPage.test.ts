@@ -9,7 +9,7 @@ import { getPatient } from "../../services/patients";
 import { usePatientListStore } from "../../stores/patientList";
 import { installFakePatientApi, seedFakePatients } from "../../test/patientApi";
 import { signInForTest, syntheticMe } from "../../test/session";
-import { appRoot, bodyFind, bodyGet, chooseOption, closeOptionList, openOptions, topModalLayer } from "../../test/dom";
+import { appRoot, bodyFind, bodyGet, chooseOption, openOptions, topModalLayer } from "../../test/dom";
 
 // 환자 관리 화면(T05)의 실제 API 연결 동작. 서버는 가짜 환자 API(합성 데이터, 네트워크 흉내)이며
 // 실제 서버 규칙(기관 경계·암호화·중복 잠금·버전)은 api-core 테스트와 로컬 통합 검사(npm run patients:check-local)에서 따로 확인합니다.
@@ -60,7 +60,10 @@ async function submitForm(wrapper: Wrapper) {
 
 describe("환자 목록: 실제 API 연결", () => {
   it("lists the organization's patients with masked phones and a secondary registration entry", async () => {
-    const { wrapper, api } = await openApp("/patients");
+    const patients = seedFakePatients();
+    patients[0].address = { residence: "DOMESTIC", addressLine1: "합성 국내 주소" };
+    patients[2].address = { residence: "OVERSEAS", country: "US", city: "Example City", addressLine1: "Example Street" };
+    const { wrapper, api } = await openApp("/patients", { patients });
     expect(wrapper.text()).not.toContain("환자 관리는 실제 서버에 연결되어 있습니다");
     expect(wrapper.find('nav[aria-label="현재 위치"]').exists()).toBe(false);
     expect(wrapper.find('.page-heading a[href="/patients/new"]').exists()).toBe(false);
@@ -76,13 +79,16 @@ describe("환자 목록: 실제 API 연결", () => {
     expect(wrapper.find(".preview-badge").exists()).toBe(false);   // Task 5: 실제 연결 화면에는 개발용 배지 없음
     expect(api.patientRequests()).toEqual([expect.objectContaining({ method: "POST", path: "/patients/search", body: { query: "" }, authorization: expect.stringMatching(/^Bearer /) })]);
     expect(rows(wrapper)).toHaveLength(3);
-    const first = rows(wrapper)[0].text();
-    expect(first).toContain("합성 환자 가");
-    expect(first).toContain("010-****-1201");
-    expect(first).toContain("여성 · 1984년생");
-    expect(first).toContain("1회 · 최근 담당 시술자 김");
-    expect(rows(wrapper)[1].text()).toContain("전화번호 없음");
-    expect(rows(wrapper)[2].text()).toContain("미입력 · 등록 시 57세");
+    expect(wrapper.findAll("thead th").map(th => th.text())).toEqual(["등록일", "이름", "전화번호", "성별", "회차"]);
+    expect(rows(wrapper).map(row => row.findAll("td").map(cell => cell.text()))).toEqual([
+      ["2026. 09. 01.", "합성 환자 가", "010-****-1201", "여성", "1회"],
+      ["2026. 08. 20.", "합성 환자 나", "전화번호 없음", "남성", "2회"],
+      ["2026. 07. 17.", "합성 환자 라", "02-****-5678", "미입력", "3회"],
+    ]);
+    expect(rows(wrapper)[0].get("a.row-link").text()).toBe("합성 환자 가");
+    expect(wrapper.find(".record-cards").exists()).toBe(false);
+    expect(wrapper.findAll("th.desktop-only").map(column => column.text())).toEqual(["성별", "회차"]);
+    expect(wrapper.text()).not.toContain("합성 국내 주소");
     expect(wrapper.text()).not.toContain("1201-");
     // 목록 행에 합성 상담 접수로 가는 행동을 두지 않음(상담 접수는 T06). 좌측 메뉴의 '신규 상담 접수'는 합성 시안 화면 링크입니다.
     expect(wrapper.get("#main-content").find('a[href^="/consultations/new"]').exists()).toBe(false);
@@ -99,9 +105,9 @@ describe("환자 목록: 실제 API 연결", () => {
     expect(wrapper.find(".result-summary").exists()).toBe(false);
     expect(wrapper.get('form[role="search"] .patient-search-reset button').text()).toBe("검색어 지우기");
 
-    await wrapper.get('a[href="/patients/00000000-0000-4000-8000-0000000000a2"]').trigger("click");
+    await wrapper.get('a[href="/patients/00000000-0000-4000-8000-0000000000a2/edit"]').trigger("click");
     await flushPromises();
-    const back = wrapper.findAll("a").find((link) => link.text() === "고객 목록으로")!;
+    const back = wrapper.findAll("a").find((link) => link.text() === "수정 취소")!;
     expect(back.attributes("href")).toBe("/patients");
     await back.trigger("click");
     await flushPromises();
@@ -206,7 +212,7 @@ describe("환자 목록: 실제 API 연결", () => {
 });
 
 describe("신규 환자 등록", () => {
-  it("checks required fields locally, registers, and opens the new patient's detail", async () => {
+  it("checks required fields locally, registers, and opens the new customer in the edit form", async () => {
     const { wrapper, api, router } = await openApp("/patients/new");
     expect(wrapper.text()).not.toContain("환자 관리는 실제 서버에 연결되어 있습니다");
     expect(wrapper.find('input[placeholder="합성 이름만 입력"]').exists()).toBe(false);
@@ -233,9 +239,9 @@ describe("신규 환자 등록", () => {
     await submitForm(wrapper);
     const created = api.patientRequests().find((item) => item.method === "POST" && item.path === "/patients")!;
     expect(created.body).toEqual({ name: "합성 새 환자", phone: "010-0000-9999", sex: "FEMALE", birthYear: 1990, ageAtRegistration: null, acknowledgedDuplicateIds: [] });
-    expect(router.currentRoute.value.path).toMatch(/^\/patients\/00000000-0000-4000-8000-00000000f001$/);
+    expect(router.currentRoute.value.path).toMatch(/^\/patients\/00000000-0000-4000-8000-00000000f001\/edit$/);
     expect(wrapper.text()).toContain("고객을 등록했습니다");
-    expect(wrapper.text()).toContain("010-****-9999");
+    expect(wrapper.get<HTMLInputElement>("#edit-phone").element.value).toBe("01000009999");
   });
 
   it("filters calling codes by country and keeps the national phone example separate from the input value", async () => {
@@ -268,7 +274,7 @@ describe("신규 환자 등록", () => {
     const candidates = wrapper.get('ul[aria-label="중복 후보 고객"]');
     expect(candidates.text()).toContain("합성 환자 가");
     expect(candidates.text()).toContain("010-****-1201");
-    expect(candidates.get("a").attributes("href")).toBe("/patients/00000000-0000-4000-8000-0000000000a1");
+    expect(candidates.get("a").attributes("href")).toBe("/patients/00000000-0000-4000-8000-0000000000a1/edit");
     expect(api.state.patients).toHaveLength(3);
     await submitForm(wrapper);
     expect(wrapper.text()).toContain("중복 후보를 먼저 확인해 주세요");
@@ -343,89 +349,43 @@ describe("신규 환자 등록", () => {
   });
 });
 
-describe("환자 상세·수정·회차", () => {
-  const a1 = "/patients/00000000-0000-4000-8000-0000000000a1";
-  const a4 = "/patients/00000000-0000-4000-8000-0000000000a4";
+describe("고객 정보 수정", () => {
+  const a1 = "/patients/00000000-0000-4000-8000-0000000000a1/edit";
+  const a4 = "/patients/00000000-0000-4000-8000-0000000000a4/edit";
 
-  it.each([
-    ["INTAKE", "intake", "다음: 접수"], ["QUESTIONNAIRE", "intake", "다음: 접수"],
-    ["IN_VISIT", "visit", "다음: 방문상담"], ["ANALYSIS_REVIEW", "analysis", "다음: 분석"], ["FINALIZED", "result", "최종결과"],
-  ] as const)("회차 %s는 %s 단계로 열고 FINALIZED만 최종결과를 표시한다", async (status, target, action) => {
-    const { wrapper } = await openApp(a1, {}, fake => { fake.state.patients[0].consultations[0].status = status; });
-    const history = wrapper.get("#consultation-history");
-    expect(history.findAll("thead th").map(cell => cell.text())).toContain("상태");
-    expect(history.findAll("thead th").map(cell => cell.text())).not.toContain("상태·담당");
-    for (const selector of ["tbody tr", "li.record-card"]) {
-      const row = history.get(selector);
-      expect(row.get("a.row-link").attributes("href")).toBe(`/consultations/00000000-0000-4000-8000-000000000101/${target}`);
-      expect(row.get("a.next-action").text()).toBe(action);
-      expect(row.get("a.next-action").attributes("href")).toBe(`/consultations/00000000-0000-4000-8000-000000000101/${target}`);
-      expect(row.text().includes("최종결과")).toBe(status === "FINALIZED");
-      expect(row.text()).toContain("판정 불가");
-      expect(row.text()).not.toMatch(/원답 없음|지원하지 않는 질문지/);
-    }
+  it("redirects a saved detail URL to edit without loading consultation history", async () => {
+    const { wrapper, router, api } = await openApp("/patients/00000000-0000-4000-8000-0000000000a1#consultation-history");
+    expect(router.currentRoute.value.fullPath).toBe(a1);
+    expect(wrapper.get("h1").text()).toBe("고객 정보 수정");
+    expect(wrapper.find("#consultation-history").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("상담 이력 보기");
+    expect(api.patientRequests().map(item => item.path)).toEqual(["/patients/00000000-0000-4000-8000-0000000000a1"]);
   });
 
-  it("shows masked phone with an explicit reveal, server history with kept-apart types, and marks unconnected parts", async () => {
-    const { wrapper } = await openApp(a4);
-    expect(wrapper.get("h1").text()).toBe("합성 환자 라");
-    expect(wrapper.text()).toContain("02-****-5678");
-    expect(wrapper.text()).not.toContain("02-1234-5678");
-    await button(wrapper, "번호 보기").trigger("click");
-    expect(wrapper.text()).toContain("02-1234-5678");
-    await button(wrapper, "번호 가리기").trigger("click");
-    expect(wrapper.text()).not.toContain("02-1234-5678");
-    const history = rows(wrapper);
-    expect(history.map((row) => row.get("a.row-link strong").text())).toEqual(["3회", "2회", "1회"]);
-    expect(history[0].text()).toContain("시술자 확인: 발톱 + 통증·인솔");
-    expect(history[0].text()).toContain("내 담당 · 수정 가능");
-    expect(history[0].get("td:nth-child(3) .list-tablet-detail").text()).toBe("담당 시술자 김(내 담당) · 수정 가능");
-    expect(history[1].text()).toContain("의료기관 우선");
-    expect(history[1].text()).not.toContain("내 담당");
-    expect(history[1].text()).toContain("조회 전용");
-    expect(history[1].get("td:nth-child(3) .list-tablet-detail").text()).toBe("담당 시술자 이 · 조회 전용");
-    expect(history.map(row => row.get("a.row-link").attributes("href"))).toEqual([
-      "/consultations/00000000-0000-4000-8000-000000000104/analysis", "/consultations/00000000-0000-4000-8000-000000000304/result", "/consultations/00000000-0000-4000-8000-000000000404/result",
-    ]);
-    expect(history[0].text()).not.toContain("최종결과");
-    expect(history[1].get("a.next-action").text()).toBe("최종결과");
-    expect(history[2].get("a.next-action").text()).toBe("최종결과");
-    expect(wrapper.get('#main-content a.primary-link[href^="/consultations/new"]').attributes("href")).toBe("/consultations/new?patientId=00000000-0000-4000-8000-0000000000a4");
-    expect(wrapper.text()).not.toContain("삭제된 상담은 이 목록에 나오지 않습니다");
-    const admin = await openApp(a4, { role: "ADMIN" });
-    expect(admin.wrapper.get("#main-content").text()).toContain("삭제된 상담은 이 목록에 나오지 않습니다");
-  });
-
-  it("shows a not-found state for unknown or other-organization patients and retries a failed history load", async () => {
-    const missing = await openApp("/patients/00000000-0000-4000-8000-0000000000ee");
+  it("shows a not-found state and retries a failed edit load", async () => {
+    const missing = await openApp("/patients/00000000-0000-4000-8000-0000000000ee/edit");
     expect(missing.wrapper.get(".empty-panel").text()).toContain("다른 기관의 고객이거나");
-    const { wrapper } = await openApp(a1, {}, (api) => api.failNext("GET", "/patients/00000000-0000-4000-8000-0000000000a1/consultations", { status: 0, network: true }));
-    expect(wrapper.get("h1").text()).toBe("합성 환자 가");
-    expect(wrapper.text()).toContain("상담 회차를 불러오지 못했습니다");
+    const { wrapper } = await openApp(a1, {}, api => api.failNext("GET", "/patients/00000000-0000-4000-8000-0000000000a1", { status: 0, network: true }));
+    expect(wrapper.text()).toContain("고객 정보를 불러오지 못했습니다");
     await button(wrapper, "다시 시도").trigger("click");
     await flushPromises();
-    expect(rows(wrapper)).toHaveLength(1);
+    expect(wrapper.get<HTMLInputElement>("#edit-name").element.value).toBe("합성 환자 가");
   });
 
-  it("saves edits with the version the user saw and reports unchanged saves", async () => {
-    const { wrapper, api } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
+  it("saves edits with the version the user saw and returns to the list", async () => {
+    const { wrapper, api, router } = await openApp(a1);
     await wrapper.get("#edit-name").setValue("합성 환자 가(수정)");
     await submitForm(wrapper);
     expect(api.patientRequests().find((item) => item.method === "PATCH")?.body).toEqual({
       version: 1, name: "합성 환자 가(수정)", phone: "010-0000-1201", sex: "FEMALE", birthYear: 1984, ageAtRegistration: null, acknowledgedDuplicateIds: [],
     });
-    expect(wrapper.text()).toContain("고객 정보를 저장했습니다");
-    expect(wrapper.get("h1").text()).toBe("합성 환자 가(수정)");
-    await button(wrapper, "정보 수정").trigger("click");
-    await submitForm(wrapper);
-    expect(wrapper.text()).toContain("바뀐 내용이 없습니다");
+    expect(router.currentRoute.value.path).toBe("/patients");
+    expect(rows(wrapper)[0].text()).toContain("합성 환자 가(수정)");
   });
 
   it("never overwrites a newer edit: shows the conflict with current values, keeps the input, and restarts from them on request (AT-19)", async () => {
     const { wrapper, api } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
-    await chooseOption(wrapper.get("#edit-sex"), "응답 안 함");
+    await wrapper.get('#edit-sex input[value="MALE"]').setValue(true);
     // 다른 직원이 먼저 이름을 바꿈(서버 상태만 바뀜)
     const target = api.find("00000000-0000-4000-8000-0000000000a1")!;
     Object.assign(target, { name: "합성 환자 가(다른 직원)", version: 2, updatedAt: "2026-10-05T03:00:00.000Z" });
@@ -433,20 +393,19 @@ describe("환자 상세·수정·회차", () => {
     expect(wrapper.text()).toContain("다른 사용자가 먼저 수정했습니다");
     expect(wrapper.text()).toContain("현재 저장값");
     expect(wrapper.text()).toContain("합성 환자 가(다른 직원)");
-    expect(wrapper.get("#edit-sex").text()).toBe("응답 안 함");
+    expect(wrapper.get<HTMLInputElement>('#edit-sex input[value="MALE"]').element.checked).toBe(true);
     expect(target).toMatchObject({ name: "합성 환자 가(다른 직원)", sex: "FEMALE", version: 2 });
     await button(wrapper, "내 입력 버리고 현재 값으로 다시 시작").trigger("click");
     expect((wrapper.get("#edit-name").element as HTMLInputElement).value).toBe("합성 환자 가(다른 직원)");
-    expect(wrapper.get("#edit-sex").text()).toBe("여성");
-    await chooseOption(wrapper.get("#edit-sex"), "응답 안 함");
+    expect(wrapper.get<HTMLInputElement>('#edit-sex input[value="FEMALE"]').element.checked).toBe(true);
+    await wrapper.get('#edit-sex input[value="MALE"]').setValue(true);
     await submitForm(wrapper);
-    expect(api.patientRequests().filter((item) => item.method === "PATCH").at(-1)?.body).toMatchObject({ version: 2, sex: "UNDISCLOSED" });
-    expect(target).toMatchObject({ name: "합성 환자 가(다른 직원)", sex: "UNDISCLOSED", version: 3 });
+    expect(api.patientRequests().filter((item) => item.method === "PATCH").at(-1)?.body).toMatchObject({ version: 2, sex: "MALE" });
+    expect(target).toMatchObject({ name: "합성 환자 가(다른 직원)", sex: "MALE", version: 3 });
   });
 
   it("asks about duplicate candidates when the phone changes and says the result is unknown when the response is lost", async () => {
     const { wrapper, api } = await openApp(a4);
-    await button(wrapper, "정보 수정").trigger("click");
     await wrapper.get("#edit-phone").setValue("010-0000-1201");
     await submitForm(wrapper);
     expect(wrapper.text()).toContain("바꾼 전화번호로 등록된 다른 고객이 있습니다");
@@ -461,9 +420,7 @@ describe("환자 상세·수정·회차", () => {
   });
 
   it("requires a phone when editing a patient stored without one (proposal: phone required)", async () => {
-    const { wrapper, api } = await openApp("/patients/00000000-0000-4000-8000-0000000000a2");
-    expect(wrapper.text()).toContain("전화번호 없음");
-    await button(wrapper, "정보 수정").trigger("click");
+    const { wrapper, api } = await openApp("/patients/00000000-0000-4000-8000-0000000000a2/edit");
     expect(wrapper.text()).toContain("저장된 전화번호가 없습니다");
     await submitForm(wrapper);
     expect(wrapper.text()).toContain("전화번호를 입력해 주세요.");
@@ -472,11 +429,10 @@ describe("환자 상세·수정·회차", () => {
 
   it("confirms before leaving an edit with unsaved changes", async () => {
     const { wrapper, router } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
     await wrapper.get("#edit-name").setValue("합성 작성 중");
     await router.push("/patients").catch(() => undefined);
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1");
+    expect(router.currentRoute.value.path).toBe(a1);
     expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");
     await button(wrapper, "저장하지 않고 이동").trigger("click");
     await flushPromises();
@@ -485,7 +441,7 @@ describe("환자 상세·수정·회차", () => {
 });
 
 describe("검토 보완 재현(2026-10-05)", () => {
-  const a1 = "/patients/00000000-0000-4000-8000-0000000000a1";
+  const a1 = "/patients/00000000-0000-4000-8000-0000000000a1/edit";
 
   it("D2: keeps the register screen and input while the save request is pending, shows the failure when it arrives", async () => {
     const { wrapper, api, router } = await openApp("/patients/new");
@@ -509,7 +465,6 @@ describe("검토 보완 재현(2026-10-05)", () => {
 
   it("D2: keeps the edit form while the save request is pending and shows the failure afterwards", async () => {
     const { wrapper, api, router } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
     await wrapper.get("#edit-name").setValue("합성 지연 수정");
     api.holdNext("PATCH", "/patients/");
     api.failNext("PATCH", "/patients/", { status: 0, network: true });
@@ -517,7 +472,7 @@ describe("검토 보완 재현(2026-10-05)", () => {
     await submitForm(wrapper);
     await wrapper.get('a.nav-link[href="/patients"]').trigger("click");
     await flushPromises();
-    expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1");
+    expect(router.currentRoute.value.path).toBe(a1);
     expect(bodyGet('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
     api.release();
     await flushPromises();
@@ -525,55 +480,40 @@ describe("검토 보완 재현(2026-10-05)", () => {
     expect((wrapper.get("#edit-name").element as HTMLInputElement).value).toBe("합성 지연 수정");
   });
 
-  it("D3: after a lost response for an applied save, cancelling shows the re-read values and the next edit starts from them", async () => {
-    const { wrapper, api } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
+  it("D3: a lost response for an applied save shows the re-read values and reopens from them", async () => {
+    const { wrapper, api, router } = await openApp(a1);
     await wrapper.get("#edit-name").setValue("합성 환자 가(반영됨)");
     const target = api.find("00000000-0000-4000-8000-0000000000a1")!;
     api.failNext("PATCH", "/patients/", { status: 0, network: true, apply: () => Object.assign(target, { name: "합성 환자 가(반영됨)", version: 2, updatedAt: "2026-10-05T04:00:00.000Z" }) });
     await submitForm(wrapper);
     expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다");
-    await button(wrapper, "수정 취소").trigger("click");
-    expect(wrapper.get("h1").text()).toBe("합성 환자 가(반영됨)");
-    await button(wrapper, "정보 수정").trigger("click");
-    expect((wrapper.get("#edit-name").element as HTMLInputElement).value).toBe("합성 환자 가(반영됨)");
+    expect(wrapper.get(".candidate-row").text()).toContain("합성 환자 가(반영됨)");
+    await wrapper.get('a.secondary-link[href="/patients"]').trigger("click");
+    await flushPromises();
+    await button(wrapper, "저장하지 않고 이동").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/patients");
+    await router.push(a1);
+    await flushPromises();
+    expect(wrapper.get<HTMLInputElement>("#edit-name").element.value).toBe("합성 환자 가(반영됨)");
     await wrapper.get("#edit-birth-year").setValue("1985");
     await submitForm(wrapper);
-    expect(api.patientRequests().filter((item) => item.method === "PATCH").at(-1)?.body).toMatchObject({ version: 2, birthYear: 1985 });
-    expect(target).toMatchObject({ version: 3, birthYear: 1985, name: "합성 환자 가(반영됨)" });
+    expect(api.patientRequests().filter(item => item.method === "PATCH").at(-1)?.body).toMatchObject({ version: 2, birthYear: 1985 });
   });
 
-  it("D3: after a version conflict, cancelling shows the current values (not the stale ones)", async () => {
+  it("D3: if the re-read also fails, keeps the draft and explains how to check the stored values", async () => {
     const { wrapper, api } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
-    await wrapper.get("#edit-name").setValue("합성 내 수정");
-    Object.assign(api.find("00000000-0000-4000-8000-0000000000a1")!, { name: "합성 다른 직원 수정", version: 2 });
-    await submitForm(wrapper);
-    expect(wrapper.text()).toContain("다른 사용자가 먼저 수정했습니다");
-    await button(wrapper, "수정 취소").trigger("click");
-    expect(wrapper.get("h1").text()).toBe("합성 다른 직원 수정");
-  });
-
-  it("D3: when the re-read also fails, does not present the old values as current after cancelling", async () => {
-    const { wrapper, api } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
     await wrapper.get("#edit-name").setValue("합성 결과 불명");
     api.failNext("PATCH", "/patients/", { status: 0, network: true });
     api.failNext("GET", "/patients/00000000-0000-4000-8000-0000000000a1", { status: 0, network: true });
     await submitForm(wrapper);
     expect(wrapper.text()).toContain("현재 저장값도 불러오지 못했습니다");
-    await button(wrapper, "수정 취소").trigger("click");
-    expect(wrapper.get("#main-content").text()).toContain("현재 저장값을 확인하지 못했습니다");
-    expect(wrapper.findAll("button").find((item) => item.text() === "정보 수정")?.attributes("disabled")).toBeDefined();
-    await button(wrapper, "다시 불러오기").trigger("click");
-    await flushPromises();
-    expect(wrapper.get("#main-content").text()).not.toContain("현재 저장값을 확인하지 못했습니다");
-    expect(button(wrapper, "정보 수정").attributes("disabled")).toBeUndefined();
+    expect(wrapper.get<HTMLInputElement>("#edit-name").element.value).toBe("합성 결과 불명");
   });
 });
 
 describe("검토 보완 추가 확인(2026-10-05)", () => {
-  const a1 = "/patients/00000000-0000-4000-8000-0000000000a1";
+  const a1 = "/patients/00000000-0000-4000-8000-0000000000a1/edit";
 
   it("D2: leaving while pending says the request is not cancelled; the late result is ignored", async () => {
     const { wrapper, api, router } = await openApp("/patients/new");
@@ -601,7 +541,7 @@ describe("검토 보완 추가 확인(2026-10-05)", () => {
     expect(bodyFind('[role="dialog"]')).not.toBeNull();
     api.release();
     await flushPromises();
-    expect(router.currentRoute.value.path).toMatch(/^\/patients\/00000000-0000-4000-8000-00000000f001$/);
+    expect(router.currentRoute.value.path).toMatch(/^\/patients\/00000000-0000-4000-8000-00000000f001\/edit$/);
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(wrapper.text()).toContain("고객을 등록했습니다");
   });
@@ -642,30 +582,25 @@ describe("검토 보완 추가 확인(2026-10-05)", () => {
     expect(api.state.patients).toHaveLength(51);
   });
 
-  it("D3: when the re-read finds the patient gone, finishing the edit shows the not-found state", async () => {
+  it("D3: when the re-read finds the patient gone, stops saves and offers a return to the list", async () => {
     const { wrapper, api } = await openApp(a1);
-    await button(wrapper, "정보 수정").trigger("click");
     await wrapper.get("#edit-name").setValue("합성 사라짐");
     api.failNext("PATCH", "/patients/", { status: 0, network: true });
     api.failNext("GET", "/patients/00000000-0000-4000-8000-0000000000a1", { status: 404, code: "NOT_FOUND" });
     await submitForm(wrapper);
     expect(wrapper.text()).toContain("고객을 찾을 수 없습니다");
     expect(wrapper.get("form .action-bar .primary-button").attributes("disabled")).toBeDefined();
-    await button(wrapper, "수정 취소").trigger("click");
-    expect(wrapper.get(".empty-panel").text()).toContain("고객을 찾을 수 없습니다");
+    expect(wrapper.get('a.secondary-link[href="/patients"]').text()).toBe("수정 취소");
   });
 
   it("D4: an unreadable stored phone asks for re-entry, and saving the number makes it readable again", async () => {
     const patients = seedFakePatients();
     patients[0] = { ...patients[0], phone: "UNREADABLE" };
     const { wrapper, api } = await openApp(a1, { patients });
-    expect(wrapper.text()).toContain("전화번호 확인 불가");
-    await button(wrapper, "정보 수정").trigger("click");
     expect(wrapper.text()).toContain("번호를 다시 입력해 저장하면 새로 암호화해 저장합니다");
     expect((wrapper.get("#edit-phone").element as HTMLInputElement).value).toBe("");
     await wrapper.get("#edit-phone").setValue("010-0000-1201");
     await submitForm(wrapper);
-    expect(wrapper.text()).toContain("고객 정보를 저장했습니다");
     expect(api.find("00000000-0000-4000-8000-0000000000a1")?.phone).toBe("01000001201");
     expect(wrapper.text()).toContain("010-****-1201");
   });
@@ -720,7 +655,7 @@ describe("재검토 보완(2026-10-05): 이동 확정 뒤 늦은 등록 결과",
     await flushPromises();
     api.release("GET", "/me");
     await flushPromises();
-    expect(router.currentRoute.value.path).toMatch(/^\/patients\/00000000-0000-4000-8000-00000000f001$/);
+    expect(router.currentRoute.value.path).toMatch(/^\/patients\/00000000-0000-4000-8000-00000000f001\/edit$/);
     expect(wrapper.text()).toContain("고객을 등록했습니다");
   });
 
@@ -739,71 +674,40 @@ describe("재검토 보완(2026-10-05): 이동 확정 뒤 늦은 등록 결과",
   });
 });
 
-describe("최종 보완(2026-10-05): 모바일 최근 담당자·회차 상태 필터", () => {
+describe("고객 목록과 수정 화면", () => {
   const a4 = "/patients/00000000-0000-4000-8000-0000000000a4";
-  const cards = (wrapper: Wrapper) => wrapper.findAll("ul.record-cards li");
 
-  it("shows the same recent practitioner on the mobile card as on the desktop row, and nothing invented when absent", async () => {
+  it("links the customer row directly to the registration-style edit form and saves its address", async () => {
     const patients = seedFakePatients();
-    patients.push({ ...patients[0], id: "00000000-0000-4000-8000-0000000000a9", name: "합성 이력 없음", phone: "01000009999", createdAt: "2026-06-01T00:00:00.000Z", consultations: [] });
-    const { wrapper } = await openApp("/patients", { patients });
-    const rowFor = (name: string) => rows(wrapper).find((row) => row.text().includes(name))!;
-    const cardFor = (name: string) => cards(wrapper).find((card) => card.text().includes(name))!;
-    expect(rowFor("합성 환자 가").text()).toContain("최근 담당 시술자 김");
-    expect(cardFor("합성 환자 가").text()).toContain("최근 담당 시술자 김");
-    expect(cardFor("합성 환자 가").text()).toContain("010-****-1201");
-    expect(cardFor("합성 환자 가").text()).toContain("여성 · 1984년생");
-    expect(cardFor("합성 환자 라").text()).toContain("최근 담당 시술자 김");
-    expect(cardFor("합성 이력 없음").text()).toContain("0회");
-    expect(cardFor("합성 이력 없음").text()).not.toContain("최근 담당");
-    expect(rowFor("합성 이력 없음").text()).not.toContain("최근 담당");
+    patients[0].phone = "+14155550100";
+    patients[0].address = { residence: "OVERSEAS", country: "US", city: "Example City", addressLine1: "Example Street" };
+    const { wrapper, router, api } = await openApp("/patients", { patients });
+    await rows(wrapper)[0].get("a.row-link").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe("/patients/00000000-0000-4000-8000-0000000000a1/edit");
+    expect(wrapper.get("h1").text()).toBe("고객 정보 수정");
+    expect(wrapper.find("#consultation-history").exists()).toBe(false);
+    expect(wrapper.get("#edit-calling-code").text()).toBe("+1");
+    expect(wrapper.get<HTMLInputElement>("#edit-phone").element.value).toBe("4155550100");
+    expect(wrapper.get<HTMLInputElement>('input[name="edit-residence"][value="OVERSEAS"]').element.checked).toBe(true);
+    expect(wrapper.find("#edit-age").exists()).toBe(false);
+    const city = wrapper.findAll("label").find(label => label.text() === "도시")!;
+    await city.get("input").setValue("Updated City");
+    await submitForm(wrapper);
+    expect(api.patientRequests().find(request => request.method === "PATCH")?.body).toMatchObject({
+      phone: "+14155550100", address: { residence: "OVERSEAS", country: "US", city: "Updated City", addressLine1: "Example Street" },
+    });
+    expect(router.currentRoute.value.path).toBe("/patients");
   });
 
-  it("filters rounds by status (default all), keeps newest first, and separates 'no history' from 'no match'", async () => {
-    const { wrapper } = await openApp(a4);
-    const select = wrapper.get("#history-status-filter");
-    expect(select.text()).toBe("전체");
-    expect(select.attributes("aria-describedby")).toBe("history-count");
-    expect(wrapper.get(`#${select.attributes("aria-labelledby")}`).text()).toBe("진행 상태");
-    expect((await openOptions(select)).findAll('[role="option"]').map((option) => option.text())).toEqual(["전체", "접수", "사전질문", "방문상담", "분석 검토", "종결"]);
-    await closeOptionList(select);
-    expect(wrapper.get("#history-count").text()).toBe("전체 3회");
-    await chooseOption(select, "종결");
-    expect(rows(wrapper).map((row) => row.get("a.row-link strong").text())).toEqual(["2회", "1회"]);
-    expect(wrapper.get("#history-count").text()).toBe("전체 3회 중 종결 2회");
-    await chooseOption(select, "분석 검토");
-    expect(rows(wrapper).map((row) => row.get("a.row-link strong").text())).toEqual(["3회"]);
-    await chooseOption(select, "접수");
-    expect(rows(wrapper)).toHaveLength(0);
-    expect(wrapper.get("#consultation-history .empty-panel").text()).toContain("접수 상태의 회차가 없습니다");
-    expect(wrapper.get("#history-count").text()).toBe("전체 3회 중 접수 0회");
-    await button(wrapper, "전체 보기").trigger("click");
-    expect(wrapper.get("#history-status-filter").text()).toBe("전체");
-    expect(rows(wrapper)).toHaveLength(3);
-
-    const empty = await openApp("/patients/00000000-0000-4000-8000-0000000000a1", { patients: seedFakePatients().map((item) => ({ ...item, consultations: [] })) });
-    expect(empty.wrapper.get("#consultation-history .empty-panel").text()).toContain("상담 이력이 없습니다");
-    expect(empty.wrapper.find("#history-status-filter").exists()).toBe(false);
-  });
-
-  it("does not carry the filter to another patient, and keeps working through a failed load and retry", async () => {
-    const { wrapper, router, api } = await openApp(a4);
-    await chooseOption(wrapper.get("#history-status-filter"), "종결");
-    expect(rows(wrapper)).toHaveLength(2);
-    await router.push("/patients/00000000-0000-4000-8000-0000000000a2");
-    await flushPromises();
-    expect(wrapper.get("h1").text()).toBe("합성 환자 나");
-    expect(wrapper.get("#history-status-filter").text()).toBe("전체");
-    expect(rows(wrapper)).toHaveLength(2);
-    api.failNext("GET", "/patients/00000000-0000-4000-8000-0000000000a4/consultations", { status: 0, network: true });
-    await router.push(a4);
-    await flushPromises();
-    expect(wrapper.text()).toContain("상담 회차를 불러오지 못했습니다");
-    expect(wrapper.find("#history-status-filter").exists()).toBe(false);
-    await button(wrapper, "다시 시도").trigger("click");
-    await flushPromises();
-    expect(wrapper.get("#history-count").text()).toBe("전체 3회");
-    await chooseOption(wrapper.get("#history-status-filter"), "사전질문");
-    expect(wrapper.get("#consultation-history .empty-panel").text()).toContain("사전질문 상태의 회차가 없습니다");
+  it("preserves registration-era age and undisclosed sex when changing only the name", async () => {
+    const patients = seedFakePatients();
+    patients[2].sex = "UNDISCLOSED";
+    const { wrapper, api } = await openApp(`${a4}/edit`, { patients });
+    await wrapper.get("#edit-name").setValue("합성 수정 이름");
+    await submitForm(wrapper);
+    expect(api.patientRequests().find(item => item.method === "PATCH")?.body).toMatchObject({
+      name: "합성 수정 이름", birthYear: null, ageAtRegistration: 57, sex: "UNDISCLOSED",
+    });
   });
 });

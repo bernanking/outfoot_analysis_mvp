@@ -82,7 +82,7 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     const filters = wrapper.get('[aria-labelledby="consultation-filter-title"]');
     expect(filters.get("h2").text()).toBe("조건 검색");
     expect(filters.find("#consultation-search").exists()).toBe(true);
-    expect(filters.find('.filter-chips input[value="CLOSED"]').exists()).toBe(true);
+    expect(filters.find('.filter-chips input[value="ANALYSIS"]').exists()).toBe(true);
     expect(filters.find(".filter-more").exists()).toBe(false);
     expect(filters.find('form[role="search"] .list-filter-search-options #consultation-concern-filter').exists()).toBe(true);
     const safetyFilter = filters.get("#consultation-safety-filter");
@@ -92,19 +92,22 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     });
     expect(filters.get(`#${safetyFilter.attributes("aria-labelledby")}`).text()).toBe("주의신호");
     await chooseOption(wrapper.get("#consultation-concern-filter"), "발톱");
-    expect(filters.get('[aria-label="적용한 상세 조건"]').text()).toContain("상담 유형 · 발톱");
     expect(lastSearch(api).body).toMatchObject({ concernType: "NAIL" });
     const appliedRequest = lastSearch(api);
     await chooseOption(wrapper.get("#consultation-concern-filter"), "발톱");
     expect(lastSearch(api)).toBe(appliedRequest);
+    await chooseOption(safetyFilter, "미확인 있음");
+    expect(lastSearch(api).body).toMatchObject({ concernType: "NAIL", safety: "UNREVIEWED" });
+    expect(filters.find('[aria-label="적용한 상세 조건"]').exists()).toBe(false);
     await filters.get(".consultation-filter-reset").trigger("click"); await flushPromises();
     expect(filters.find('[aria-label="적용한 상세 조건"]').exists()).toBe(false);
     expect(lastSearch(api).body).toMatchObject({ concernType: "ALL" });
   });
 
-  it("상태 칩 6개와 상세 필터를 함께 표시하고 미제출 검색어는 칩 선택으로 보내지 않는다", async () => {
+  it("상태 칩 5개와 상세 필터를 함께 표시하고 미제출 검색어는 칩 선택으로 보내지 않는다", async () => {
     const { wrapper, api } = await openApp("/consultations", { role: "ADMIN" });
-    expect(wrapper.findAll('.filter-chips input[type="radio"]').map(input => input.attributes("value"))).toEqual(["ALL", "INTAKE", "QUESTIONNAIRE", "IN_VISIT", "ANALYSIS_REVIEW", "CLOSED"]);
+    expect(wrapper.findAll('.filter-chips input[type="radio"]').map(input => input.attributes("value"))).toEqual(["ALL", "INTAKE", "QUESTIONNAIRE", "IN_VISIT", "ANALYSIS"]);
+    expect(wrapper.findAll(".filter-chips .choice-label").map(label => label.text())).toEqual(["전체", "접수", "사전질문", "방문상담", "AI 종합분석"]);
     expect(wrapper.find(".list-filter-search-options #consultation-assignee-filter").exists()).toBe(true);
     expect(wrapper.find(".list-filter-search-options #consultation-concern-filter").exists()).toBe(true);
     expect(wrapper.find(".list-filter-search-options #consultation-safety-filter").exists()).toBe(true);
@@ -190,27 +193,29 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     const search = wrapper.get("#consultation-search");
     const searchLabel = wrapper.get('label[for="consultation-search"]');
     const summary = () => wrapper.get(".result-summary strong").text();
-    expect(search.attributes("placeholder")).toBeUndefined();
+    expect(search.attributes("placeholder")).toBe("이름 일부 또는 전화번호(전체·뒤 4자리)");
     expect(searchLabel.classes()).toContain("sr-only");
     expect(searchLabel.text()).toBe("고객 이름 또는 전화번호");
+    expect(wrapper.find("#consultation-search-help").exists()).toBe(false);
     expect(summary()).toBe("최근 한달 상담 6건");
-    await wrapper.get('.filter-chips input[value="CLOSED"]').setValue();
+    await wrapper.get('.filter-chips input[value="ANALYSIS"]').setValue();
     await flushPromises();
-    expect(rows(wrapper)).toHaveLength(3);
-    expect(rows(wrapper).map((row) => row.text()).every((text) => text.includes("종결"))).toBe(true);
+    expect(rows(wrapper)).toHaveLength(4);
+    expect(rows(wrapper).every(row => row.text().includes("AI 종합분석"))).toBe(true);
     await chooseOption(wrapper.get("#consultation-assignee-filter"), "시술자 김");
     await flushPromises();
-    expect(rows(wrapper)).toHaveLength(1);
+    expect(rows(wrapper)).toHaveLength(2);
     await search.setValue("010-0000-1201");
     await wrapper.get("form[role=search]").trigger("submit");
     await flushPromises();
     expect(wrapper.get(".empty-panel").text()).toContain("조건에 맞는 상담이 없습니다");
     expect(summary()).toBe("최근 한달 상담 0건");
     const last = api.consultationRequests().filter((item) => item.path === "/consultations/search").at(-1)!;
-    expect(last.body).toEqual({ query: "010-0000-1201", status: "CLOSED", assignee: practitionerId, concernType: "ALL", safety: "ALL" });
+    expect(last.body).toEqual({ query: "010-0000-1201", status: "ANALYSIS", assignee: practitionerId, concernType: "ALL", safety: "ALL" });
     expect(last.url).not.toContain("1201");
     expect(router.currentRoute.value.fullPath).toBe("/consultations");
-    expect(useConsultationListStore(pinia)).toMatchObject({ query: "010-0000-1201", status: "CLOSED", assignee: practitionerId });
+    expect(useConsultationListStore(pinia)).toMatchObject({ query: "010-0000-1201", status: "ANALYSIS", assignee: practitionerId });
+    expect(button(wrapper, "검색어 지우기")).toBeUndefined();
     await button(wrapper, "조건 전체 초기화")!.trigger("click");
     await flushPromises();
     expect(rows(wrapper)).toHaveLength(6);
@@ -278,7 +283,7 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     const { wrapper, api } = await openApp("/consultations", { role: "ADMIN", pageSize: 1 });
     api.holdNext("POST", "/consultations/search");
     await button(wrapper, "더 보기")!.trigger("click"); await flushPromises();
-    await wrapper.get('.filter-chips input[value="CLOSED"]').setValue(); await flushPromises();
+    await wrapper.get('.filter-chips input[value="ANALYSIS"]').setValue(); await flushPromises();
     expect(button(wrapper, "더 보기")?.attributes("disabled")).toBeUndefined();
     expect(button(wrapper, "더 보기")).toBeDefined();
     api.holdNext("POST", "/consultations");
@@ -288,8 +293,8 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     expect(button(wrapper, "불러오는 중…")?.attributes("disabled")).toBeDefined();
     api.release("POST", "/consultations"); await flushPromises();
     expect(rows(wrapper)).toHaveLength(2);
-    expect(lastSearch(api).body).toMatchObject({ status: "CLOSED", cursor: "idx:1" });
-    expect(rows(wrapper).every(row => row.text().includes("종결"))).toBe(true);
+    expect(lastSearch(api).body).toMatchObject({ status: "ANALYSIS", cursor: "idx:1" });
+    expect(rows(wrapper).every(row => row.text().includes("AI 종합분석"))).toBe(true);
   });
 
   it("페이지 오류는 현재 목록을 보존하고 같은 필터와 커서로 재시도한다", async () => {
@@ -340,7 +345,7 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     expect(rows(wrapper).length).toBeGreaterThan(0);
     expect(wrapper.get<HTMLInputElement>("#consultation-search").element.value).toBe("입력 중인 다른 이름");
   });
-  it("keeps the list and explains when only the last four digits are searched, and retries a failed load", async () => {
+  it("retries a failed load, searches by the last four digits, and explains an invalid number", async () => {
     const { wrapper, api } = await openApp("/consultations", { role: "ADMIN" }, (fake) => fake.failNext("POST", "/consultations/search", { status: 0, network: true }));
     expect(wrapper.text()).toContain("목록을 가져오지 못했습니다");
     await button(wrapper, "다시 시도")!.trigger("click");
@@ -349,20 +354,25 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     await wrapper.get("#consultation-search").setValue("1201");
     await wrapper.get("form[role=search]").trigger("submit");
     await flushPromises();
-    expect(wrapper.get("#consultation-search-error").text()).toContain("전체 번호");
-    expect(rows(wrapper)).toHaveLength(6);
+    expect(rows(wrapper)).toHaveLength(1);
+    expect(rows(wrapper)[0].text()).toContain("합성 환자 가");
+    await wrapper.get("#consultation-search").setValue("120");
+    await wrapper.get("form[role=search]").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get("#consultation-search-error").text()).toContain("뒤 네 자리");
+    expect(rows(wrapper)).toHaveLength(1);
     expect(api.consultationRequests().length).toBeGreaterThan(2);
   });
 
   it("ignores a late response from an earlier search", async () => {
     const { wrapper, api } = await openApp("/consultations", { role: "ADMIN" }, (fake) => fake.holdNext("POST", "/consultations/search"));
-    await wrapper.get('.filter-chips input[value="CLOSED"]').setValue();
+    await wrapper.get('.filter-chips input[value="ANALYSIS"]').setValue();
     await flushPromises();
-    const closedCount = rows(wrapper).length;
+    const analysisCount = rows(wrapper).length;
     api.release("POST", "/consultations/search");
     await flushPromises();
-    expect(rows(wrapper)).toHaveLength(closedCount);
-    expect(rows(wrapper).every((row) => row.text().includes("종결"))).toBe(true);
+    expect(rows(wrapper)).toHaveLength(analysisCount);
+    expect(rows(wrapper).every((row) => row.text().includes("AI 종합분석"))).toBe(true);
   });
 });
 
@@ -480,7 +490,7 @@ describe("신규 상담 접수(S05)", () => {
     expect(wrapper.text()).toContain("이 접수 요청의 상담을 확인할 수 없습니다");
     expect(wrapper.text()).toContain("앞선 접수 요청의 결과를 확인하지 못했습니다");
     expect(wrapper.text()).not.toContain("아직 접수하지 않았습니다");
-    expect(wrapper.find(`a[href="/patients/${ids.a1}"]`).exists()).toBe(true);
+    expect(wrapper.get('a.text-link[href="/consultations"]').text()).toBe("상담현황");
     expect(button(wrapper, "상담 접수")!.attributes("disabled")).toBeDefined();
     await wrapper.get("form.form-stack").trigger("submit");
     await flushPromises();
@@ -621,7 +631,7 @@ describe("신규 상담 접수(S05)", () => {
     await flushPromises();
     expect(moved.wrapper.text()).toContain(notice);
     expect(moved.wrapper.text()).toContain("합성 환자 가 · 2회차 · 시술자 김");
-    if (notice.includes("확인하지 못했습니다")) expect(moved.wrapper.find(`a[href="/patients/${ids.a1}"]`).exists()).toBe(true);
+    if (notice.includes("확인하지 못했습니다")) expect(moved.wrapper.get('a.text-link[href="/consultations"]').text()).toBe("상담현황");
     expect(button(moved.wrapper, "같은 요청으로 다시 확인")).toBeUndefined();
     await expectSecondPatientIntact(moved);
   });
@@ -706,7 +716,7 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
       initialStatuses = wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text());
     });
     expect(initialText).not.toContain("공통 상담 정보를 확인하지 못했습니다");
-    expect(initialStatuses).toEqual(Array(6).fill("확인 중"));
+    expect(initialStatuses).toEqual(Array(4).fill("확인 중"));
   });
   it.each([
     [null, "질문지 링크 발급"], ["ACTIVE", "링크 복사"], ["SUBMITTED", "사전답변 확인 →"], ["EXPIRED", "새 링크 발급"], ["REVOKED", "질문지 링크 발급"],
@@ -770,7 +780,7 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
   it("처음 work 조회가 지연되어도 접수를 렌더하며 변경 후 재조회를 버리지 않는다", async () => {
     const path = `/consultations/${ids.c101}/work`;
     const { wrapper, api } = await openApp(intake, {}, fake => fake.holdNext("GET", path));
-    expect(wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text())).toEqual(["확인 중", "확인 중", "확인 중", "확인 중", "확인 중", "확인 중"]);
+    expect(wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text())).toEqual(Array(4).fill("확인 중"));
     expect(button(wrapper, "질문지 링크 발급")).toBeDefined();
     await button(wrapper, "질문지 링크 발급")!.trigger("click"); await flushPromises();
     api.release("GET", path); await flushPromises();
@@ -783,9 +793,9 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
       fake.holdNext("GET", path); fake.failNext("GET", path, { status: 503, code: "INTERNAL_ERROR" });
     });
     const statuses = () => wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text());
-    expect(statuses()).toEqual(["확인 중", "확인 중", "확인 중", "확인 중", "확인 중", "확인 중"]);
+    expect(statuses()).toEqual(Array(4).fill("확인 중"));
     api.release("GET", path); await flushPromises();
-    expect(statuses()).toEqual(["확인 불가", "확인 불가", "확인 불가", "확인 불가", "일부 확인 불가", "확인 불가"]);
+    expect(statuses()).toEqual(["확인 불가", "확인 불가", "확인 불가", "일부 확인 불가"]);
     await button(wrapper, "공통 정보 다시 불러오기")!.trigger("click"); await flushPromises();
     expect(statuses().slice(0, 3)).toEqual(["발급 필요", "제출 대기", "시작 전"]);
     expect(button(wrapper, "질문지 링크 발급")).toBeDefined();
@@ -962,7 +972,7 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
 
   it("does not offer link issuance in later stages and shows expiring and expired links honestly", async () => {
     const later = await openApp(`/consultations/00000000-0000-4000-8000-000000000104/intake`);
-    expect(later.wrapper.text()).toContain("현재 단계(분석 검토)에서는 질문지 링크를 발급하지 않습니다");
+    expect(later.wrapper.text()).toContain("현재 단계(AI 종합분석)에서는 질문지 링크를 발급하지 않습니다");
     expect(button(later.wrapper, "질문지 링크 발급")).toBeUndefined();
     const { wrapper, api } = await openApp(intake);
     await button(wrapper, "질문지 링크 발급")!.trigger("click");

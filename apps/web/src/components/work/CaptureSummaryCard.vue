@@ -18,6 +18,6 @@ const labels = { FILE: "등록됨", NOT_PROVIDED: "미등록", CAPTURE_UNAVAILAB
     </template>
     <p class="field-help">등록 여부와 품질 확인은 분석 결과가 아닙니다. 좌우별 품질은 촬영 단계에서 확인합니다.</p>
     <CaptureQr v-if="!touch && consultationId" :consultation-id="consultationId" />
-    <RouterLink v-if="mediaPath" class="text-link" :to="mediaPath">{{ touch ? '④에서 촬영 →' : '④에서 확인 →' }}</RouterLink>
+    <RouterLink v-if="mediaPath" class="text-link" :to="mediaPath">{{ touch ? '촬영 화면 열기 →' : '사진·발도장 확인 →' }}</RouterLink>
   </section>
 </template>

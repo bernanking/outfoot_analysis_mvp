@@ -28,3 +28,11 @@ export function normalizeRegistrationPhone(value: string, country: CountryCode):
   if (!phone?.isPossible() || phone.countryCallingCode !== getCountryCallingCode(country)) return null;
   return normalizePatientPhone(phone.number);
 }
+
+
+/** 등록 때와 같은 국내 번호 입력 형태로 기존 번호를 보여 줍니다. */
+export function phoneEditDraft(value: string): { country: CountryCode; value: string } {
+  const phone = parsePhoneNumberFromString(value, { defaultCountry: "KR", extract: false });
+  if (!phone?.country) return { country: "KR", value };
+  return { country: phone.country, value: phone.formatNational().replace(/\D/g, "") };
+}

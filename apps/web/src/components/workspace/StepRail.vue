@@ -42,36 +42,40 @@ export function stepStatusText(key: WorkStepKey, work: ConsultationWorkResponse 
 import { computed, ref, watch } from "vue";
 import UiSelect from "../ui/UiSelect.vue";
 import { RouterLink, useRouter } from "vue-router";
-import { workSteps } from "../../app/workSteps";
+import { workProgressSteps } from "../../app/workSteps";
 const props = defineProps<{ consultationId: string; current: WorkStepKey | null; work: ConsultationWorkResponse | null; steps: WorkStepSummary | null; definitionSupported: boolean; loading?: boolean }>();
 const router = useRouter();
-const selection = ref<WorkStepKey | null>(props.current);
-const options = computed(() => workSteps.map(step => ({
+const currentGroup = computed(() => workProgressSteps.find(step => step.routes.some(key => key === props.current))?.key ?? null);
+const selection = ref<WorkStepKey | null>(currentGroup.value);
+function progressStatus(key: WorkStepKey): string {
+  const statusKey = key === "analysis" && props.work?.consultation.status === "FINALIZED" ? "result" : key;
+  return stepStatusText(statusKey, props.work, props.steps, props.definitionSupported, props.loading);
+}
+const options = computed(() => workProgressSteps.map(step => ({
   value: step.key,
-  label: `${step.number} ${step.label} · ${stepStatusText(step.key, props.work, props.steps, props.definitionSupported, props.loading)} (${step.number}/${workSteps.length})`,
+  label: `${step.number} ${step.label} · ${progressStatus(step.key)} (${step.number}/${workProgressSteps.length})`,
 })));
-watch(() => props.current, current => { selection.value = current; });
+watch(currentGroup, current => { selection.value = current; });
 async function changeStep(value: WorkStepKey | null): Promise<void> {
-  const step = workSteps.find(item => item.key === value);
+  const step = workProgressSteps.find(item => item.key === value);
   if (!step) return;
   try {
     await router.push(step.path(props.consultationId));
   } finally {
-    if (selection.value === value) selection.value = props.current;
+    if (selection.value === value) selection.value = currentGroup.value;
   }
 }
 </script>
 <template>
   <nav class="step-rail wide-only" data-test="step-rail" aria-label="상담 단계">
     <ol>
-      <li v-for="step in workSteps" :key="step.key">
-        <RouterLink :to="step.path(consultationId)" :aria-current="current === step.key ? 'step' : undefined"><span class="step-number">{{ step.number }}</span><span class="step-label">{{ step.label }}</span><small>{{ stepStatusText(step.key, work, steps, definitionSupported, loading) }}</small></RouterLink>
+      <li v-for="step in workProgressSteps" :key="step.key">
+        <RouterLink :to="step.path(consultationId)" :aria-current="currentGroup === step.key ? 'step' : undefined"><span class="step-number">{{ step.number }}</span><span class="step-label">{{ step.label }}</span><small>{{ progressStatus(step.key) }}</small></RouterLink>
       </li>
     </ol>
   </nav>
   <nav class="step-bar narrow-only desktop-only" data-test="step-bar" aria-label="상담 단계">
-    <!-- U1: 짧은 이름 + 상태 글자. 화면에 보이는 이름은 짧게, 보조기술에는 전체 이름을 줍니다. -->
-    <RouterLink v-for="step in workSteps" :key="step.key" :to="step.path(consultationId)" :aria-current="current === step.key ? 'step' : undefined" :aria-label="`${step.number} ${step.label} · ${stepStatusText(step.key, work, steps, definitionSupported, loading)}`"><span class="step-bar-label">{{ step.number }} {{ step.shortLabel }}</span><small>{{ stepStatusText(step.key, work, steps, definitionSupported, loading) }}</small></RouterLink>
+    <RouterLink v-for="step in workProgressSteps" :key="step.key" :to="step.path(consultationId)" :aria-current="currentGroup === step.key ? 'step' : undefined" :aria-label="`${step.number} ${step.label} · ${progressStatus(step.key)}`"><span class="step-bar-label">{{ step.number }} {{ step.label }}</span><small>{{ progressStatus(step.key) }}</small></RouterLink>
   </nav>
   <UiSelect v-model="selection" class="step-select mobile-only" data-test="step-select" aria-label="상담 단계" :options="options" @change="changeStep" />
 </template>

@@ -21,6 +21,13 @@ export class PatientPhoneUnreadable extends Error {
   }
 }
 
+export class PatientAddressUnreadable extends Error {
+  constructor() {
+    super("PATIENT_ADDRESS_UNREADABLE");
+    this.name = "PatientAddressUnreadable";
+  }
+}
+
 /** base64(표준·URL 안전) 32바이트 키. 형식이 틀리면 null(값은 어디에도 남기지 않음). */
 export function parsePhoneKey(raw: string | undefined): Uint8Array | null {
   const text = raw?.trim();
@@ -86,7 +93,7 @@ export function createWebCryptoPhoneProtector(keys: { encryptionKey: Uint8Array;
         const value = await open(encrypted, addressAad(organizationId, patientId));
         return patientAddressSchema.parse(JSON.parse(value));
       } catch {
-        throw new Error("PATIENT_ADDRESS_UNREADABLE");
+        throw new PatientAddressUnreadable();
       }
     },
     async lookupHash({ organizationId, phone }) {

@@ -2,7 +2,7 @@
 // 구현체는 실행환경 진입점(현재 supabase/functions/*)에 두고, 해당 기능 작업 때 필요한 것만 만듭니다.
 // AWS 이전 시 같은 타입으로 RDS·S3·Node 구현을 붙입니다(docs/19_PLATFORM_MIGRATION.md).
 import type {
-  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, FinalDecision, PatientAddress, PatientSex, QuestionnaireLinkRevokeReason, StaffRole, WorkQueueKey,
+  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, ConsultationStatusFilter, FinalDecision, PatientAddress, PatientSex, QuestionnaireLinkRevokeReason, StaffRole, WorkQueueKey,
 } from "@outfoot/contracts";
 
 /**
@@ -195,7 +195,7 @@ export interface PatientConsultationRecord {
   practitionerConfirmed: ConcernType[];
 }
 
-export type PatientChanges = Partial<Pick<PatientRecord, "name" | "phoneEncrypted" | "phoneLookupHash" | "sex" | "birthYear" | "ageAtRegistration">>;
+export type PatientChanges = Partial<Pick<PatientRecord, "name" | "phoneEncrypted" | "phoneLookupHash" | "addressEncrypted" | "sex" | "birthYear" | "ageAtRegistration">>;
 
 /** 환자 쓰기 트랜잭션 안의 연산. 구현은 모든 쿼리를 서버 전용 역할로 한 트랜잭션에서 실행하고, 판단(권한·중복·버전)은 이 패키지가 합니다. */
 export interface PatientTransaction {
@@ -218,6 +218,7 @@ export interface PatientTransaction {
 
 export interface PatientStore {
   supportsAddress?: boolean;
+  supportsAddressUpdate?: boolean;
   search(filter: PatientSearchFilter): Promise<PatientListRow[]>;
   /** 삭제되지 않은 환자. 다른 기관·없음·삭제면 null. */
   get(organizationId: string, id: string): Promise<PatientRecord | null>;
@@ -289,8 +290,8 @@ export interface ConsultationSearchFilter {
   organizationId: string;
   patientName?: string;
   phoneLookupHash?: string;
-  /** OPEN: 종결 전 전체, CLOSED: 종결, 단계 하나, 또는 없음(전체). */
-  status?: "OPEN" | "CLOSED" | ConsultationStatus;
+  /** OPEN: 종결 전, CLOSED: 종결, ANALYSIS: 분석 검토·종결. 값 생략 시 전체. */
+  status?: Exclude<ConsultationStatusFilter, "ALL">;
   practitionerId?: string;
   after?: { createdAt: string; id: string };
   limit: number;

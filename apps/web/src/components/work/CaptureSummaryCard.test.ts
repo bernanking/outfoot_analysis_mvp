@@ -33,8 +33,8 @@ it("촬영 요약의 PC는 QR과 확인 링크, 터치는 촬영 링크 하나�
   const query=stubMatchMedia(false); const wrapper=await open(null);
   await wrapper.setProps({ consultationId: '00000000-0000-4000-8000-000000000102' });
   expect(wrapper.findAll('button').some(b=>b.text()==='휴대폰으로 촬영 (QR)')).toBe(true);
-  expect(wrapper.get('a').text()).toBe('④에서 확인 →');
+  expect(wrapper.get('a').text()).toBe('사진·발도장 확인 →');
   query.set(true); await flushPromises();
   expect(wrapper.findAll('button').some(b=>b.text().includes('QR'))).toBe(false);
-  expect(wrapper.findAll('a')).toHaveLength(1); expect(wrapper.get('a').text()).toBe('④에서 촬영 →');
+  expect(wrapper.findAll('a')).toHaveLength(1); expect(wrapper.get('a').text()).toBe('촬영 화면 열기 →');
 });

@@ -16,6 +16,7 @@ export interface FakePatient {
   name: string;
   /** 정규화한 번호. null이면 저장된 번호 없음, "UNREADABLE"이면 복호화 실패 흉내. */
   phone: string | null | "UNREADABLE";
+  address?: PatientDetail["address"];
   sex: PatientDetail["sex"];
   birthYear: number | null;
   ageAtRegistration: number | null;
@@ -96,6 +97,7 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
   const detail = (patient: FakePatient): PatientDetail => ({
     id: patient.id, name: patient.name, phone: phoneDetail(patient), sex: patient.sex, birthYear: patient.birthYear, ageAtRegistration: patient.ageAtRegistration,
     version: patient.version, createdAt: patient.createdAt, updatedAt: patient.updatedAt,
+    ...(patient.address ? { address: patient.address } : {}),
   });
   const summary = (patient: FakePatient): PatientSummary => {
     const phone = phoneDetail(patient);
@@ -186,11 +188,15 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
     }
     if (method === "POST" && path === "/consultations/search") {
       const query = String(body?.query ?? "").trim();
+      const tail = body?.queryMode === "NAME" ? null : normalizePatientPhoneTail(query);
       let mode: "ALL" | "NAME" | "PHONE" = "ALL";
       let patients = state.patients;
-      if (query !== "" && looksLikePhone(query)) {
+      if (tail !== null) {
+        mode = "PHONE";
+        patients = patients.filter((item) => item.phone?.endsWith(tail));
+      } else if (query !== "" && body?.queryMode !== "NAME" && looksLikePhone(query)) {
         const phone = normalizePatientPhone(query);
-        if (phone === null) return errorResponse(400, "VALIDATION_ERROR", { fieldErrors: { query: "전화번호는 전체 번호로 검색해 주세요(합성 안내)." } });
+        if (phone === null) return errorResponse(400, "VALIDATION_ERROR", { fieldErrors: { query: "전화번호 전체 또는 뒤 네 자리를 입력해 주세요." } });
         mode = "PHONE";
         patients = patients.filter((item) => item.phone === phone);
       } else if (query !== "") {
@@ -202,7 +208,10 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       const concernType = body?.concernType ?? "ALL";
       const safety = body?.safety ?? "ALL";
       const all = patients.flatMap((patient) => patient.consultations.map((round) => locate(round.id)!))
-        .filter(({ round }) => status === "ALL" || (status === "OPEN" ? round.status !== "FINALIZED" : status === "CLOSED" ? round.status === "FINALIZED" : round.status === status))
+        .filter(({ round }) => status === "ALL" || (status === "OPEN" ? round.status !== "FINALIZED"
+          : status === "CLOSED" ? round.status === "FINALIZED"
+          : status === "ANALYSIS" ? round.status === "ANALYSIS_REVIEW" || round.status === "FINALIZED"
+          : round.status === status))
         .filter(({ round }) => assignee === "ALL" || round.practitioner.id === (assignee === "MINE" ? state.me.user.id : assignee))
         .filter(({ round }) => concernType === "ALL" || [...round.concernTypes.patientSelected, ...round.concernTypes.practitionerConfirmed].includes(concernType as "NAIL" | "PAIN_INSOLE"))
         .filter(({ round }) => {
@@ -337,7 +346,7 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       }
       const start = typeof body?.cursor === "string" ? Number(body.cursor.replace("idx:", "")) : 0;
       const page = list.slice(start, start + pageSize);
-      return dataResponse(200, { mode, patients: page.map(summary), nextCursor: start + pageSize < list.length ? `idx:${start + pageSize}` : null });
+      return dataResponse(200, { mode, patients: page.map(patient => ({ ...summary(patient), residence: patient.address?.residence })), nextCursor: start + pageSize < list.length ? `idx:${start + pageSize}` : null });
     }
     if (method === "POST" && path === "/patients") {
       const parsed = patientCreateRequestSchema.safeParse(body);
@@ -347,7 +356,7 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       const at = nextTime();
       const patient: FakePatient = {
         id: `00000000-0000-4000-8000-00000000f${String((state.seq += 1)).padStart(3, "0")}`, name: parsed.data.name, phone: parsed.data.phone, sex: parsed.data.sex,
-        birthYear: parsed.data.birthYear, ageAtRegistration: parsed.data.ageAtRegistration, version: 1, createdAt: at, updatedAt: at, consultations: [],
+        address: parsed.data.address, birthYear: parsed.data.birthYear, ageAtRegistration: parsed.data.ageAtRegistration, version: 1, createdAt: at, updatedAt: at, consultations: [],
       };
       state.patients = [patient, ...state.patients];
       return dataResponse(201, { patient: detail(patient) });
@@ -363,7 +372,8 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       const parsed = patientUpdateRequestSchema.safeParse(body);
       if (!parsed.success) return validation(parsed.error.issues);
       const input = parsed.data;
-      const same = input.name === target.name && input.phone === target.phone && input.sex === target.sex && input.birthYear === target.birthYear && input.ageAtRegistration === target.ageAtRegistration;
+      const same = (input.address === undefined || JSON.stringify(input.address) === JSON.stringify(target.address ?? null))
+        && input.name === target.name && input.phone === target.phone && input.sex === target.sex && input.birthYear === target.birthYear && input.ageAtRegistration === target.ageAtRegistration;
       if (same) return dataResponse(200, { patient: detail(target), changed: false });
       if (input.version !== target.version) return errorResponse(409, "VERSION_CONFLICT");
       if (input.phone !== target.phone) {
@@ -371,6 +381,7 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
         if (conflict) return conflict;
       }
       Object.assign(target, { name: input.name, phone: input.phone, sex: input.sex, birthYear: input.birthYear, ageAtRegistration: input.ageAtRegistration, version: target.version + 1, updatedAt: nextTime() });
+      if (input.address !== undefined) target.address = input.address ?? undefined;
       return dataResponse(200, { patient: detail(target), changed: true });
     }
     return errorResponse(405, "METHOD_NOT_ALLOWED");

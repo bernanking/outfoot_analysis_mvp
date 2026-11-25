@@ -349,13 +349,14 @@ export const patientCreateRequestSchema = z.strictObject({
 export type PatientCreateRequest = z.input<typeof patientCreateRequestSchema>;
 
 /**
- * PATCH /patients/:id. 화면에서 본 version과 수정할 전체 값을 보냅니다(빠진 항목을 "유지"로 추측하지 않음, 비울 값은 null).
+ * PATCH /patients/:id. 화면에서 본 version과 수정할 전체 값을 보냅니다(주소는 생략하면 유지하며, 비울 값은 null).
  * 값이 모두 현재와 같으면 버전과 관계없이 변경 없이 성공합니다(재전송 안전). 다르고 버전이 다르면 409 VERSION_CONFLICT.
  */
 export const patientUpdateRequestSchema = z.strictObject({
   version: z.int().positive(),
   name: patientNameSchema,
   phone: patientPhoneInputSchema,
+  address: patientAddressSchema.nullable().optional(),
   sex: patientSexSchema.nullable(),
   birthYear: patientBirthYearSchema.nullable(),
   ageAtRegistration: patientAgeSchema.nullable(),
@@ -389,6 +390,7 @@ export const patientSummarySchema = z.object({
   id: z.uuid(),
   name: z.string().min(1),
   phone: patientPhoneSummarySchema,
+  residence: z.enum(["DOMESTIC", "OVERSEAS"]).optional(),
   sex: patientSexSchema.nullable(),
   birthYear: z.int().nullable(),
   ageAtRegistration: z.int().nullable(),
@@ -578,11 +580,11 @@ export type QuestionnaireLinkRevokeResponse = z.infer<typeof questionnaireLinkRe
 export const consultationAssigneesResponseSchema = z.object({ assignees: z.array(z.object({ id: z.uuid(), displayName: z.string().min(1) })) });
 export type ConsultationAssigneesResponse = z.infer<typeof consultationAssigneesResponseSchema>;
 
-/** 목록 상태 필터: 전체·진행 중(종결 전)·종결 또는 단계 하나. */
-export const consultationStatusFilterSchema = z.union([z.enum(["ALL", "OPEN", "CLOSED"]), consultationStatusSchema]);
+/** 목록 상태 필터. ANALYSIS는 분석 검토·종결을 묶고, 저장 상태는 각 값으로 조회할 수 있습니다. */
+export const consultationStatusFilterSchema = z.union([z.enum(["ALL", "OPEN", "CLOSED", "ANALYSIS"]), consultationStatusSchema]);
 export type ConsultationStatusFilter = z.infer<typeof consultationStatusFilterSchema>;
 /**
- * POST /consultations/search. query는 고객 이름(부분 일치) 또는 전화번호(전체 일치)다. queryMode가 NAME이면 이름만 검색한다.
+ * POST /consultations/search. query는 고객 이름 일부 또는 전화번호 전체·뒤 네 자리다. queryMode가 NAME이면 이름만 검색한다.
  * assignee: ALL·MINE(요청자 담당)·담당자 ID. 최근 접수순 커서.
  */
 export const consultationSearchRequestSchema = z.strictObject({

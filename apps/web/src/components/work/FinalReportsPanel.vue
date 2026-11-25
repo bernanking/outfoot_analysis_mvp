@@ -209,7 +209,7 @@ onUnmounted(()=>{disposed=true;generation++;window.removeEventListener("beforeun
                 <p v-if="edit.customer.direction.trim()" class="report-text">{{ edit.customer.direction }}</p>
                 <button v-if="edit.customer.direction.trim()" class="secondary-button" :disabled="!writable" @click="clearDirection">관리 방향 지우기</button><p v-else>정리한 입력을 초안으로 저장해 주세요.</p>
               </template>
-              <RouterLink v-else-if="blockerTarget(reason).to!=='field'" :to="`/consultations/${consultationId}/${blockerTarget(reason).to}`">{{ blockerTarget(reason).to==='visit'?'③ 방문상담으로 이동':'⑤ 분석으로 이동' }}</RouterLink>
+              <RouterLink v-else-if="blockerTarget(reason).to!=='field'" :to="`/consultations/${consultationId}/${blockerTarget(reason).to}`">{{ blockerTarget(reason).to==='visit'?'③ 방문상담으로 이동':'④ AI 종합분석으로 이동' }}</RouterLink>
               <button v-else-if="blockerField(reason)" class="text-button" :disabled="!writable" @click="focusField(blockerField(reason)!)">해당 작성 칸 확인</button>
             </li>
           </ul>

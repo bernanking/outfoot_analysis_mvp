@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { patientAddressSchema, type PatientAddress, type PatientSummary } from "@outfoot/contracts";
+import type { PatientSummary } from "@outfoot/contracts";
 import type { CountryCode } from "libphonenumber-js/min";
 import UiNotice from "../ui/UiNotice.vue";
-import UiSelect from "../ui/UiSelect.vue";
 import DuplicateCandidates from "./DuplicateCandidates.vue";
 import LeaveGuardDialog from "./LeaveGuardDialog.vue";
 import PatientForm from "./PatientForm.vue";
-import PatientAddressFields from "./PatientAddressFields.vue";
-import { callingCodeOptions, normalizeRegistrationPhone, registrationPhonePlaceholder } from "./patientCountry";
+import { addressDraftFrom, readAddressDraft } from "./patientAddressDraft";
+import { normalizeRegistrationPhone } from "./patientCountry";
 import { draftChanged, emptyDraft, readDraft, type PatientDraft } from "./patientDraft";
 import { ApiError } from "../../services/http";
 import { createPatient } from "../../services/patients";
@@ -27,10 +26,7 @@ const fromIntake = computed(() => route.query.from === "intake");
 const cancelPath = computed(() => fromIntake.value ? "/consultations/new" : "/patients");
 const draft = ref<PatientDraft>(emptyDraft());
 const phoneCountry = ref<CountryCode>("KR");
-const residence = ref<PatientAddress["residence"]>("DOMESTIC");
-const domestic = ref({ postalCode: "", addressLine1: "", addressLine2: "" });
-const overseas = ref({ country: "" as CountryCode | "", postalCode: "", addressLine1: "", addressLine2: "", city: "", region: "" });
-const hasAddress = (fields: Record<string, string>) => Object.values(fields).some(value => value.trim() !== "");
+const addressDraft = ref(addressDraftFrom());
 const errors = ref<Record<string, string>>({});
 const message = ref<Message | null>(null);
 const submitting = ref(false);
@@ -43,7 +39,7 @@ let disposed = false;
 onUnmounted(() => { disposed = true; });
 
 const dirty = computed(() => draftChanged(draft.value, emptyDraft())
-  || hasAddress(domestic.value) || hasAddress(overseas.value));
+  || JSON.stringify(addressDraft.value) !== JSON.stringify(addressDraftFrom()));
 // 처리 중에도 일반 이동은 확인을 받습니다(이동해도 요청은 취소되지 않음). 결과가 오면 안내를 닫고 결과를 보여 줍니다.
 const guard = useUnsavedGuard({ isDirty: () => dirty.value, isBusy: () => submitting.value });
 const overLimit = computed(() => candidates.value !== null && candidateTotal.value > candidates.value.length);
@@ -62,18 +58,10 @@ async function submit(): Promise<void> {
     sex: draft.value.sex === "UNDISCLOSED" ? "" : draft.value.sex,
     ageMode: "BIRTH_YEAR",
   }, () => normalizedPhone.value);
-  const addressFields = residence.value === "DOMESTIC" ? domestic.value : overseas.value;
-  const addressInput = hasAddress(addressFields) ? patientAddressSchema.safeParse({
-    residence: residence.value,
-    ...Object.fromEntries(Object.entries(addressFields).filter(([, value]) => value.trim() !== "")),
-  }) : undefined;
-  if (addressInput && !addressInput.success) {
-    localErrors.address = residence.value === "DOMESTIC"
-      ? "기본주소를 입력해 주세요. 우편번호는 숫자 5자리입니다."
-      : "국가, 도로명·번지, 도시를 입력해 주세요.";
-  }
+  const { address, error: addressError } = readAddressDraft(addressDraft.value);
+  if (addressError) localErrors.address = addressError;
   errors.value = localErrors;
-  if (!fields || (addressInput && !addressInput.success)) return;
+  if (!fields || addressError) return;
   if (overLimit.value) {
     message.value = { tone: "danger", title: "같은 번호 후보를 모두 확인할 수 없어 등록할 수 없습니다", body: `같은 번호로 등록된 고객이 ${candidateTotal.value}명입니다. 전화번호를 확인하거나 운영 담당자에게 문의해 주세요.` };
     return;
@@ -85,22 +73,21 @@ async function submit(): Promise<void> {
   submitting.value = true;
   try {
     const acknowledgedDuplicateIds = candidates.value && acknowledged.value ? candidates.value.map((item) => item.id) : [];
-    const result = await createPatient({ ...fields, ...(addressInput ? { address: addressInput.data } : {}), acknowledgedDuplicateIds });
+    const result = await createPatient({ ...fields, ...(address ? { address } : {}), acknowledgedDuplicateIds });
     if (disposed) return;
     // 사용자가 결과를 보지 않고 이동을 확정했다면 그 이동이 끝날 때까지 기다리고, 떠났으면 목적지를 바꾸지 않습니다.
     if (!(await guard.settleLeave()) || disposed) return;
     guard.clearBusy();
     submitting.value = false;
     draft.value = emptyDraft();
-    domestic.value = { postalCode: "", addressLine1: "", addressLine2: "" };
-    overseas.value = { country: "", postalCode: "", addressLine1: "", addressLine2: "", city: "", region: "" };
-    // 상담 접수에서 왔으면 등록한 환자를 고른 채로 접수 화면으로 돌아갑니다(T06). 그 밖에는 환자 상세로 이동합니다.
+    addressDraft.value = addressDraftFrom();
+    // 상담 접수에서 왔으면 등록한 환자를 고른 채로 접수 화면으로 돌아갑니다(T06). 고객 관리에서 등록했으면 정보 수정 화면을 엽니다.
     if (fromIntake.value) {
       await router.push({ path: "/consultations/new", query: { patientId: result.patient.id } });
       return;
     }
     usePatientListStore().pendingNotice = { patientId: result.patient.id, kind: "CREATED" };
-    await router.push(`/patients/${result.patient.id}`);
+    await router.push(`/patients/${result.patient.id}/edit`);
   } catch (error) {
     if (disposed) return;
     // 확정한 이동이 끝났으면 실패 안내를 남길 화면이 없습니다. 이동이 취소돼 화면에 남았으면 아래에서 실패를 보여 줍니다(입력 유지).
@@ -144,14 +131,7 @@ async function submit(): Promise<void> {
     <form class="form-stack" novalidate @submit.prevent="submit">
       <section class="surface-card form-stack" aria-labelledby="patient-basic-title">
         <div class="surface-heading"><h2 id="patient-basic-title">기본정보</h2></div>
-        <PatientForm v-model="draft" id-prefix="register" :errors="errors" :disabled="submitting" :phone-placeholder="registrationPhonePlaceholder(phoneCountry)" registration>
-          <template #calling-code>
-            <UiSelect id="register-calling-code" v-model="phoneCountry" aria-label="국가번호" filter-placeholder="국가 검색" :options="callingCodeOptions" :disabled="submitting" />
-          </template>
-          <template #address>
-            <PatientAddressFields v-model:residence="residence" v-model:domestic="domestic" v-model:overseas="overseas" :disabled="submitting" :error="errors.address" />
-          </template>
-        </PatientForm>
+        <PatientForm v-model="draft" v-model:phone-country="phoneCountry" v-model:address="addressDraft" id-prefix="register" :errors="errors" :disabled="submitting" />
       </section>
       <DuplicateCandidates v-if="candidates" v-model:acknowledged="acknowledged" :candidates="candidates" :total="candidateTotal" :disabled="submitting" action-label="등록" />
       <UiNotice v-if="message" live :title="message.title" :tone="message.tone">{{ message.body }}</UiNotice>

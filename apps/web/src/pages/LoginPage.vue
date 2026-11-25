@@ -75,9 +75,8 @@ async function submit(): Promise<void> {
   <main class="auth-page">
     <div class="auth-intro">
       <RouterLink class="brand brand--auth" to="/login"><UiBrandLogo /></RouterLink>
-      <p class="eyebrow">족부 상담 기록</p>
-      <h1>상담 기록을 한곳에서 관리하세요</h1>
-      <p>시술자와 관리자를 위한 업무 화면입니다. 고객은 상담별 질문지 링크로 접근합니다.</p>
+      <h1>문제성 발 전용 상담 관리 서비스</h1>
+      <p>고객별 상담 기록을 한곳에서 관리하세요.</p>
     </div>
     <section class="auth-card" aria-labelledby="login-title">
       <h2 id="login-title">로그인</h2>
