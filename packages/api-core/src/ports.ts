@@ -336,14 +336,15 @@ export interface ConsultationTransaction {
   updateConsultation(id: string, changes: { practitionerId?: string; status?: ConsultationStatus }, expectedVersion: number): Promise<ConsultationRecord | null>;
   /** 상담의 열린 링크(폐기·제출 전, 만료 여부 무관)를 잠그고 돌려줍니다. 없으면 null(열린 링크는 상담마다 최대 하나, DB 부분 유일 인덱스). */
   lockOpenLink(organizationId: string, consultationId: string): Promise<QuestionnaireLinkRecord | null>;
-  /** 상담에 제출된 링크가 있는지(T07에서 제출을 기록, T06에서는 발급을 막는 조건으로만 씀). */
-  hasSubmittedLink(organizationId: string, consultationId: string): Promise<boolean>;
+  /** 아직 유효한 제출 링크가 있는지 확인합니다. */
+  hasUnexpiredSubmittedLink(organizationId: string, consultationId: string): Promise<boolean>;
   /** 상담의 지정 링크를 잠그고 돌려줍니다. 다른 상담·기관이면 null. */
   lockLink(organizationId: string, consultationId: string, linkId: string): Promise<QuestionnaireLinkRecord | null>;
+  matchesCurrentLinkToken(organizationId: string, consultationId: string, linkId: string, tokenHash: string): Promise<boolean>;
   /** 열린 링크를 폐기합니다(폐기 시각·폐기자·사유). */
   revokeLink(linkId: string, input: { revokedBy: string; reason: QuestionnaireLinkRevokeReason }): Promise<QuestionnaireLinkRecord>;
-  /** 새 링크(토큰 해시만 저장). 만료 시각은 DB 현재 시각 + ttlHours입니다. */
-  insertLink(input: { id: string; organizationId: string; consultationId: string; tokenHash: string; issuedBy: string; ttlHours: number }): Promise<QuestionnaireLinkRecord>;
+  /** 새 링크(토큰 해시만 저장). 만료 시각은 DB 현재 시각 + ttlMonths입니다. */
+  insertLink(input: { id: string; organizationId: string; consultationId: string; tokenHash: string; issuedBy: string; ttlMonths: number }): Promise<QuestionnaireLinkRecord>;
   /** 이 트랜잭션에서 본 상담 화면 값(쓰기 직후 응답용). */
   view(organizationId: string, id: string): Promise<ConsultationView | null>;
   appendAudit(entry: AuditEntry): Promise<void>;
@@ -378,29 +379,31 @@ export interface PublicQuestionnaireLink {
   organizationActive: boolean;
 }
 
-/** 저장된 질문지 제출의 요약(원답은 담지 않음). */
+/** 현재 답변 또는 같은 요청의 제출 결과입니다. */
 export interface QuestionnaireSubmissionRecord {
   id: string;
   linkId: string;
   submissionKey: string;
   definitionVersion: string;
   submittedAt: string;
+  revision?: number;
+  answers?: Record<string, unknown>;
 }
 
 /**
  * 공개 질문지 제출 트랜잭션의 연산. 잠금 순서는 상담 → 링크입니다(T06의 직원 → 환자 → 상담 → 링크와 같은 방향, 직원·환자 행은 잠그지 않음).
- * 상담 행을 공유 잠금으로 잡아 같은 상담의 링크 재발급·폐기(상담 행 배타 잠금)와 차례로 처리하고, 열린 링크를 배타 잠금해 동시 제출을 한 건씩 처리합니다.
+ * 상담 행을 배타 잠금해 재발급·폐기·동시 제출을 직렬화합니다.
  */
 export interface PublicQuestionnaireTransaction {
-  /** 상담 행 공유 잠금. 없으면 null(기관이 다르거나 행이 없음). 논리삭제 여부·단계를 함께 돌려줍니다. */
+  /** 상담 행 배타 잠금. 없으면 null이며, 논리삭제 여부와 단계를 함께 돌려줍니다. */
   lockConsultation(organizationId: string, consultationId: string): Promise<{ status: ConsultationStatus; deleted: boolean } | null>;
-  /** 링크의 현재 상태(잠금 없이, 같은 트랜잭션 시각 기준). */
+  /** 링크의 현재 상태(만료는 DB 벽시계 기준). */
   readLink(linkId: string): Promise<PublicQuestionnaireLink | null>;
   /** 열린 링크(폐기·제출 전) 배타 잠금. 그사이 폐기·제출돼 열린 링크가 아니면 false(서버 역할 정책이 그런 행을 잠금 대상에서 뺌). */
   lockOpenLink(linkId: string): Promise<boolean>;
-  findSubmission(consultationId: string): Promise<QuestionnaireSubmissionRecord | null>;
+  findSubmission(consultationId: string, replay?: { linkId: string; submissionKey: string }): Promise<QuestionnaireSubmissionRecord | null>;
   insertSubmission(input: {
-    id: string; organizationId: string; consultationId: string; linkId: string; definitionVersion: string; submissionKey: string; answers: Record<string, unknown>;
+    id: string; organizationId: string; consultationId: string; linkId: string; definitionVersion: string; submissionKey: string; answers: Record<string, unknown>; expectedRevision?: number;
   }): Promise<QuestionnaireSubmissionRecord>;
   /** T09: 잠근 링크의 READY 사진만 검증한 뒤 제출에 불변 연결. 실패 시 false/예외로 전체 제출 롤백. */
   validateSubmissionMedia?(input: { organizationId: string; consultationId: string; linkId: string; mediaIds: readonly string[] }): Promise<boolean>;

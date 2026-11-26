@@ -2,10 +2,10 @@ import type { z } from "zod";
 import {
   consultationAssigneesResponseSchema, consultationCreateRequestSchema, consultationDetailSchema, consultationListItemSchema, consultationSearchRequestSchema,
   consultationUpdateRequestSchema, looksLikePhone, maskPatientPhone, normalizePatientPhone, normalizePatientPhoneTail, questionnaireLinkIssueRequestSchema,
-  questionnaireLinkRevokeRequestSchema, questionnaireLinkTtlHours, workQueueSummaryRequestSchema, workQueueSummarySchema,
+  questionnaireLinkRevokeRequestSchema, questionnaireLinkTtlMonths, workQueueSummaryRequestSchema, workQueueSummarySchema,
   type ConsultationAssigneesResponse, type ConsultationCreateResponse, type ConsultationDetail, type ConsultationListItem, type ConsultationMutationResponse,
   type ConsultationResponse, type ConsultationSearchResponse, type PatientSummary, type QuestionnaireLinkIssueResponse, type QuestionnaireLinkRevokeResponse,
-  type StaffRole, type WorkQueueSummary,
+  type QuestionnaireLinkTokenResponse, type StaffRole, type WorkQueueSummary,
 } from "@outfoot/contracts";
 import { RouteError } from "../../errors.ts";
 import type {
@@ -15,7 +15,7 @@ import { PatientPhoneUnreadable } from "../patients/phoneProtection.ts";
 import { decodeListCursor, encodeListCursor } from "../shared/listCursor.ts";
 import { parseRequestBody } from "../shared/requestBody.ts";
 import { canEditConsultation, canReassignConsultation, linkIssuableStatuses, questionnaireLinkState } from "./access.ts";
-import { generateQuestionnaireToken, type IssuedQuestionnaireToken } from "./questionnaireToken.ts";
+import { generateQuestionnaireToken, type createRecoverableQuestionnaireTokens, type IssuedQuestionnaireToken } from "./questionnaireToken.ts";
 
 // 상담 접수·조회·담당자 변경·질문지 링크의 업무 규칙(T06, 구현 제안 P37~P39). DB 쿼리(ConsultationStore)는 진입점이 구현합니다.
 //
@@ -29,7 +29,7 @@ import { generateQuestionnaireToken, type IssuedQuestionnaireToken } from "./que
 // 같은 접수 요청 키를 다시 보내면(응답 유실 뒤 재전송·두 번 누름) 새 회차를 만들지 않고 처음 만든 상담을 돌려줍니다. 같은 요청인지는 바뀌지 않는
 // 최초 접수 정보(환자·최초 담당자·회차)로 판정합니다(2026-10-06 검토 보완: 전에는 현재 담당자와 비교해 담당자 변경 뒤 재전송이 409).
 // 상태(P38): 생성은 접수(INTAKE), 첫 링크 발급 때 사전질문(QUESTIONNAIRE)으로만 바뀝니다. 그 밖의 단계 변경 경로는 없습니다(T07·T08·T15, DB 트리거도 막음).
-// 링크(P39): 원문 토큰은 발급 응답에 한 번만 담고 DB에는 해시만 둡니다. 재발급은 열린 링크 폐기와 새 링크 생성을 한 트랜잭션에서 합니다.
+// 링크(P39): DB에는 해시만 둡니다. 원문은 발급과 권한을 확인한 전용 조회에만 반환합니다.
 // 감사: 접수·담당자 변경·링크 발급·폐기를 업무 변경과 같은 트랜잭션으로 남기고, metadata에는 ID·회차·상태·사유만 넣습니다(이름·전화번호·토큰·해시·링크 주소 없음).
 
 export interface ConsultationServiceDeps {
@@ -37,6 +37,7 @@ export interface ConsultationServiceDeps {
   phone: PatientPhoneProtector;
   newId?: () => string;
   newToken?: () => Promise<IssuedQuestionnaireToken>;
+  deriveToken?: ReturnType<typeof createRecoverableQuestionnaireTokens>;
 }
 
 export interface ConsultationService {
@@ -46,6 +47,7 @@ export interface ConsultationService {
   create(principal: StaffPrincipal, patientId: string, body: unknown, requestId: string): Promise<{ status: 200 | 201; data: ConsultationCreateResponse }>;
   update(principal: StaffPrincipal, consultationId: string, body: unknown, requestId: string): Promise<ConsultationMutationResponse>;
   issueLink(principal: StaffPrincipal, consultationId: string, body: unknown, requestId: string): Promise<QuestionnaireLinkIssueResponse>;
+  recoverLink(principal: StaffPrincipal, consultationId: string, linkId: string): Promise<QuestionnaireLinkTokenResponse>;
   revokeLink(principal: StaffPrincipal, consultationId: string, linkId: string, body: unknown, requestId: string): Promise<QuestionnaireLinkRevokeResponse>;
   listAssignees(principal: StaffPrincipal): Promise<ConsultationAssigneesResponse>;
 }
@@ -248,17 +250,11 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
       const requestKey = input.requestKey.toLowerCase();
       const id = newId().toLowerCase();
       return deps.store.transaction(async (tx): Promise<{ status: 200 | 201; data: ConsultationCreateResponse }> => {
-        // 직원 행(요청자·지정 대상)을 먼저 한 번에 잠근 뒤 환자 행을 잠급니다. 관리자가 담당자를 고르지 않았으면 대상은 요청자 자신입니다(아래에서 거부).
-        const { actor, assignee } = await lockParticipants(tx, principal, requested ?? principal.appUserId);
-        // 시술자는 본인 담당으로만 접수합니다(다른 사람 지정은 관리자, S05). 관리자는 담당 시술자를 반드시 고릅니다.
-        // 이 검사들(현재 요청자 역할·입력 조건)과 환자 확인은 같은 요청 키 조회보다 먼저입니다. 따라서 여기서 나는 400·403·404는 그 키의 상담 유무와
-        // 무관하며(예: 담당자 없이 접수한 시술자가 관리자로 승격된 뒤 같은 요청을 다시 보내면 기존 상담이 있어도 400), 클라이언트는 이것만으로
-        // 이전 요청의 저장 여부를 단정할 수 없습니다. 키 조회 뒤의 판단(같은 요청이면 그 상담, 회차 충돌 409)만 그 키의 상담 유무를 알려 줍니다(2026-10-07 재검토 보완).
-        if (actor.role === "PRACTITIONER" && requested !== undefined && requested !== actor.appUserId) throw forbidden("consultation:assign_other");
-        if (actor.role === "ADMIN" && requested === undefined) {
-          throw new RouteError(400, "VALIDATION_ERROR", { fieldErrors: { practitionerId: fieldMessages.practitionerId }, detail: "validation:practitionerId" });
-        }
-        const practitionerId = requested ?? actor.appUserId;
+        // 현재 역할과 고객 접근 권한을 요청 키 조회 전에 확인합니다. 이때 거부돼도 이전 요청의 저장 여부는 달라지지 않습니다.
+        const { actor } = await lockParticipants(tx, principal);
+        if (actor.role !== "PRACTITIONER") throw forbidden("consultation:create_requires_practitioner");
+        if (requested !== undefined && requested !== actor.appUserId) throw forbidden("consultation:assign_other");
+        const practitionerId = actor.appUserId;
         if (!(await tx.lockPatient(organizationId, patientId))) throw notFound("patient:not_found");
         // 같은 요청 키: 응답을 못 받은 뒤 재전송·두 번 누름. 최초 접수와 같은 요청(같은 환자·최초 담당자·회차)이면 새 회차 없이 그 상담의 현재 값을
         // 돌려주고(그사이 관리자가 담당자를 바꿨어도), 다른 내용이면 저장하지 않습니다. 현재 담당자는 바뀔 수 있어 비교에 쓰지 않습니다.
@@ -270,7 +266,6 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
           if (!view) throw new RouteError(409, "REQUEST_KEY_REUSED", { detail: "consultation:request_key_deleted" });
           return { status: 200, data: { consultation: await toDetail(view, actor), created: false } };
         }
-        requireAssignee(assignee);
         const sequence = await tx.nextSequence(organizationId, patientId);
         if (input.expectedSequence !== sequence) {
           throw new RouteError(409, "SEQUENCE_CONFLICT", { detail: `consultation:sequence expected=${input.expectedSequence} next=${sequence}` });
@@ -280,7 +275,7 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
         if (!created) throw new RouteError(409, "REQUEST_KEY_REUSED", { detail: "consultation:request_key_race" });
         await tx.appendAudit(audit(principal, requestId, {
           action: "CONSULTATION_CREATED", entityType: "CONSULTATION", entityId: created.id,
-          metadata: { patientId, sequence: String(sequence), practitionerId, assignment: practitionerId === actor.appUserId ? "SELF" : "ASSIGNED" },
+          metadata: { patientId, sequence: String(sequence), practitionerId, assignment: "SELF" },
         }));
         return { status: 201, data: { consultation: await toDetail(await viewIn(tx, organizationId, created.id), actor), created: true } };
       });
@@ -322,14 +317,14 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
         const { actor, current } = await lockEditable(tx, principal, consultationId);
         if (!linkIssuableStatuses.includes(current.status)) throw new RouteError(409, "INVALID_STATE", { detail: `link:status=${current.status}` });
         // 제출된 링크가 있으면 다시 발급하지 않습니다(제출본을 덮어쓰지 않음, 재제출 정책은 T07).
-        if (await tx.hasSubmittedLink(organizationId, current.id)) throw new RouteError(409, "INVALID_STATE", { detail: "link:submitted" });
+        if (await tx.hasUnexpiredSubmittedLink(organizationId, current.id)) throw new RouteError(409, "INVALID_STATE", { detail: "link:submitted" });
         const open = await tx.lockOpenLink(organizationId, current.id);
         // 화면이 본 열린 링크와 다르면(다른 직원이 먼저 발급·폐기, 또는 이전 발급 요청이 응답을 잃고 저장됨) 아무것도 바꾸지 않습니다.
         if ((open?.id ?? null) !== expected) throw new RouteError(409, "VERSION_CONFLICT", { detail: `link:open_changed ${open ? "open" : "none"}` });
         if (open) await tx.revokeLink(open.id, { revokedBy: actor.appUserId, reason: "REISSUED" });
-        const issued = await newToken();
+        const issued = await (deps.deriveToken?.(organizationId, current.id, linkId) ?? newToken());
         const link = await tx.insertLink({
-          id: linkId, organizationId, consultationId: current.id, tokenHash: issued.tokenHash, issuedBy: actor.appUserId, ttlHours: questionnaireLinkTtlHours,
+          id: linkId, organizationId, consultationId: current.id, tokenHash: issued.tokenHash, issuedBy: actor.appUserId, ttlMonths: questionnaireLinkTtlMonths,
         });
         let statusChanged = false;
         if (current.status === "INTAKE") {
@@ -340,11 +335,24 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
         await tx.appendAudit(audit(principal, requestId, {
           action: "QUESTIONNAIRE_LINK_ISSUED", entityType: "QUESTIONNAIRE_LINK", entityId: link.id,
           metadata: {
-            consultationId: current.id, ttlHours: String(questionnaireLinkTtlHours),
+            consultationId: current.id, ttlMonths: String(questionnaireLinkTtlMonths),
             ...(open ? { replacedLinkId: open.id } : {}), ...(statusChanged ? { statusChange: "INTAKE>QUESTIONNAIRE" } : {}),
           },
         }));
         return { consultation: await toDetail(await viewIn(tx, organizationId, current.id), actor), token: issued.token };
+      });
+    },
+
+    async recoverLink(principal, consultationId, linkId) {
+      const deriveToken = deps.deriveToken;
+      if (!deriveToken) return { token: null };
+      const organizationId = principal.organizationId;
+      return deps.store.transaction(async (tx) => {
+        const { current } = await lockEditable(tx, principal, consultationId);
+        if (current.status !== "QUESTIONNAIRE") return { token: null };
+        const { token, tokenHash } = await deriveToken(organizationId, current.id, linkId);
+        const matches = await tx.matchesCurrentLinkToken(organizationId, current.id, linkId, tokenHash);
+        return { token: matches ? token : null };
       });
     },
 

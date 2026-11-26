@@ -70,12 +70,95 @@ async function changeStep(value: WorkStepKey | null): Promise<void> {
   <nav class="step-rail wide-only" data-test="step-rail" aria-label="상담 단계">
     <ol>
       <li v-for="step in workProgressSteps" :key="step.key">
-        <RouterLink :to="step.path(consultationId)" :aria-current="currentGroup === step.key ? 'step' : undefined"><span class="step-number">{{ step.number }}</span><span class="step-label">{{ step.label }}</span><small>{{ progressStatus(step.key) }}</small></RouterLink>
+        <RouterLink :to="step.path(consultationId)" :aria-current="currentGroup === step.key ? 'step' : undefined">
+          <span class="step-number">{{ step.number }}</span>
+          <span class="step-label">{{ step.label }}</span>
+          <small>{{ progressStatus(step.key) }}</small>
+        </RouterLink>
       </li>
     </ol>
   </nav>
   <nav class="step-bar narrow-only desktop-only" data-test="step-bar" aria-label="상담 단계">
-    <RouterLink v-for="step in workProgressSteps" :key="step.key" :to="step.path(consultationId)" :aria-current="currentGroup === step.key ? 'step' : undefined" :aria-label="`${step.number} ${step.label} · ${progressStatus(step.key)}`"><span class="step-bar-label">{{ step.number }} {{ step.label }}</span><small>{{ progressStatus(step.key) }}</small></RouterLink>
+    <RouterLink
+      v-for="step in workProgressSteps" :key="step.key" :to="step.path(consultationId)"
+      :aria-current="currentGroup === step.key ? 'step' : undefined"
+      :aria-label="`${step.number} ${step.label} · ${progressStatus(step.key)}`"
+    >
+      <span class="step-number" aria-hidden="true">{{ step.number }}</span>
+      <span class="step-label">{{ step.label }}</span>
+      <small>{{ progressStatus(step.key) }}</small>
+    </RouterLink>
   </nav>
   <UiSelect v-model="selection" class="step-select mobile-only" data-test="step-select" aria-label="상담 단계" :options="options" @change="changeStep" />
 </template>
+
+<style scoped>
+.step-rail, .step-bar {
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.step-rail ol {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.step-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+:is(.step-rail, .step-bar) a {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  column-gap: var(--space-2);
+  min-width: 0;
+  min-height: 56px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--color-ink);
+  line-height: 1.35;
+  text-decoration: none;
+}
+.step-number {
+  display: grid;
+  grid-row: span 2;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  background: var(--color-neutral-bg);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+.step-label {
+  font-size: var(--text-md);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+small {
+  grid-column: 2;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.step-rail, .step-bar) a:hover { background: var(--color-surface-subtle); }
+:is(.step-rail, .step-bar) a[aria-current="step"] {
+  border-color: var(--color-border-strong);
+  background: var(--color-selected);
+  color: var(--color-brand-hover);
+}
+a[aria-current="step"] .step-number {
+  background: var(--color-brand-hover);
+  color: var(--color-surface);
+}
+</style>

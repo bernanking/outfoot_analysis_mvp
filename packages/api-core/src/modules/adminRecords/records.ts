@@ -8,7 +8,7 @@ const keys:Partial<Record<typeof auditActions[number],readonly string[]>>={
  USER_CREATED:["role","resumed"],USER_DEACTIVATED:["from","to"],USER_REACTIVATED:["from","to"],USER_ROLE_CHANGED:["from","to"],USER_PROVISIONING_CANCELLED:["authUserDeleted"],
  PATIENT_CREATED:["duplicateAcknowledged","duplicateCandidateCount"],PATIENT_UPDATED:["fields","changedFields","duplicateAcknowledged","duplicateCandidateCount"],
  CONSULTATION_CREATED:["patientId","sequence","practitionerId","assignment"],CONSULTATION_REASSIGNED:["fromPractitionerId","toPractitionerId"],
- QUESTIONNAIRE_LINK_ISSUED:["consultationId","replacedLinkId","expiresAt","ttlHours","statusChange"],QUESTIONNAIRE_LINK_REVOKED:["consultationId","reason"],QUESTIONNAIRE_SUBMITTED:["consultationId","linkId","definitionVersion","concernTypes"],
+ QUESTIONNAIRE_LINK_ISSUED:["consultationId","replacedLinkId","expiresAt","ttlHours","ttlMonths","statusChange"],QUESTIONNAIRE_LINK_REVOKED:["consultationId","reason"],QUESTIONNAIRE_SUBMITTED:["consultationId","linkId","definitionVersion","concernTypes"],
  VISIT_SAVED:["revision","completionState","fieldIds"],MEDIA_RESERVED:["mediaType","laterality"],MEDIA_COMPLETED:["mediaType","laterality","replacedAssetId"],MEDIA_REMOVED:["mediaType"],MEDIA_ASSESSED:["quality","revision"],FOOTPRINT_SLOT_UPDATED:["laterality","state","revision"],
  FOOTPRINT_JOB_REQUESTED:["jobId","inputVersion","inputHash","origin"],FOOTPRINT_JOB_RETRIED:["jobId","retryOf","inputVersion","inputHash","origin"],AI_JOB_REQUESTED:["jobId","inputVersion","inputHash","origin"],AI_JOB_RETRIED:["jobId","retryOf","inputVersion","inputHash","origin"],
  FINAL_REPORT_FINALIZED:["reportId","revision","inputHash"],FINAL_REPORT_REVISED:["reportId","revision","inputHash","previousRevisionId"],CONSULTATION_DELETED:["version","reasonRecorded"],
@@ -21,7 +21,7 @@ function safeValue(key:string,value:unknown):string|null {
  if(typeof value!=="string"||value.length>150)return null;
  if(key.endsWith("Id")||key==="retryOf")return z.uuid().safeParse(value).success?value:null;
  if(key==="inputHash")return /^[a-f0-9]{64}$/.test(value)?value:null;
- if(["version","inputVersion","revision","sequence","attempt","ttlHours","duplicateCandidateCount"].includes(key))return /^\d{1,10}$/.test(value)?value:null;
+ if(["version","inputVersion","revision","sequence","attempt","ttlHours","ttlMonths","duplicateCandidateCount"].includes(key))return /^\d{1,10}$/.test(value)?value:null;
  if(key==="expiresAt"||key==="collectedAt")return z.iso.datetime({offset:true}).safeParse(value).success?value:null;
  if(key==="reason"&&value==="PASSWORD_MISMATCH")return value;
  if(key==="fieldIds")return /^(?:[A-Z][A-Z0-9_]{1,39})(?:,[A-Z][A-Z0-9_]{1,39})*$/.test(value)?value:null;

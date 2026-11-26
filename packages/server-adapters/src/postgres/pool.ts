@@ -61,7 +61,7 @@ export function createApiDatabase(config: DatabaseConfig) {
      if(config.expectedMigrations.some(e=>!applied.some(a=>a.name===e.name&&a.sha256===e.sha256)))state='SCHEMA_MISSING';
      else state=await sql.begin(async tx=>{
       await tx.unsafe('set local role outfoot_api');
-      const names=['organizations','app_users','patients','consultations','consultation_concern_types','questionnaire_links','questionnaire_submissions','visit_records',
+      const names=['organizations','app_users','patients','consultations','consultation_concern_types','questionnaire_links','questionnaire_submissions','questionnaire_submission_requests','visit_records',
        'media_assets','media_assessments','footprint_slot_records','footprint_jobs','footprint_job_events','ai_jobs','ai_job_events','final_report_drafts','final_report_revisions','final_report_requests','consultation_delete_requests','audit_logs'];
       const tables=await tx`select name,to_regclass('public.'||name) as target from unnest(${names}::text[]) name`;
       if(tables.some(t=>t.target===null))return 'SCHEMA_MISSING' as const;
@@ -69,6 +69,7 @@ export function createApiDatabase(config: DatabaseConfig) {
       await tx`select id from public.patients limit 0`;
       await tx`select id from public.consultations limit 0`;
       await tx`select id from public.visit_records limit 0`;
+      await tx`select submission_key from public.questionnaire_submission_requests limit 0`;
       await tx`select id from public.media_assets limit 0`;
       await tx`select id from public.ai_jobs limit 0`;
       await tx`select id from public.footprint_jobs limit 0`;

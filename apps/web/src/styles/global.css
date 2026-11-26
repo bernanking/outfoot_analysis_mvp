@@ -178,6 +178,14 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 18px; height: 1
 .primary-link:active, .primary-button:active:not(:disabled) { border-color: var(--color-brand-active); background: var(--color-brand-active); }
 .secondary-link, .secondary-button { border-width: 2px; }
 .secondary-link:hover, .secondary-button:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--color-control-hover); background: var(--color-surface-subtle); }
+.secondary-button.secondary-button--filled:not(:disabled):not([aria-disabled="true"]) {
+  border-color: transparent;
+  background: var(--color-selected);
+  color: var(--color-brand-hover);
+}
+.secondary-button--filled:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--color-selected-hover);
+}
 .danger-button { border-color: var(--color-danger); color: var(--color-danger); }
 .primary-button:disabled, .secondary-button:disabled, .danger-button:disabled { border-color: var(--color-disabled-border); background: var(--color-disabled-bg); color: var(--color-disabled-text); cursor: not-allowed; opacity: 1; }
 .primary-button:disabled { border-style: dashed; }
@@ -386,10 +394,21 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
 .print-document section { padding: 18px 0; border-top: 1px solid var(--color-border); }
 
 /* 로그인·오류 */
-.auth-page { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); align-items: center; gap: 64px; max-width: 1120px; margin: 0 auto; padding: 64px 32px; }
-.auth-intro h1 { max-width: 12em; margin: 12px 0 16px; font-size: clamp(32px, 2.4vw + 12px, 44px); line-height: 1.25; letter-spacing: -.035em; }
+.auth-page {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  align-content: safe center;
+  gap: 24px;
+  max-width: 600px;
+  margin: 0 auto;
+  padding: 48px 32px;
+}
+.auth-intro h1 { margin: 12px 0 16px; font-size: 32px; line-height: 1.25; letter-spacing: -.035em; }
 .auth-intro > p:last-child { max-width: 440px; margin: 0; color: var(--color-muted); line-height: 1.7; }
-.brand--auth { margin-bottom: 32px; }
+.brand--auth { margin-bottom: 16px; }
 .auth-card { padding: 32px; border: 1px solid var(--color-border); border-radius: 16px; background: white; }
 .auth-card h2 { margin: 20px 0 4px; font-size: 26px; font-weight: 700; }
 .auth-card > .muted { margin: 0; font-size: var(--text-md); }
@@ -412,9 +431,6 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
   .summary-list { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); padding-bottom: var(--space-3); }
 }
 @media (768px <= width < 1024px) {
-  .auth-page { grid-template-columns: 1fr; align-content: start; gap: 24px; max-width: 600px; padding: 48px 32px; }
-  .brand--auth { margin-bottom: 16px; }
-  .auth-intro h1 { max-width: none; font-size: 32px; }
   .staff-topbar { gap: 8px; padding: 10px 20px; }
   .staff-main { padding: 20px 16px 60px; }
   .topbar-organization { gap: 6px; }
@@ -465,7 +481,7 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
   .auth-intro { display: contents; }
   .auth-intro > *, .auth-card { width: min(100%, 440px); margin-inline: auto; }
   .brand--auth { order: 1; margin-bottom: 12px; }
-  .auth-intro h1 { order: 2; max-width: none; margin: 0 auto 16px; font-size: 22px; line-height: 1.35; letter-spacing: -.02em; }
+  .auth-intro h1 { order: 2; margin: 0 auto 16px; font-size: 22px; line-height: 1.35; letter-spacing: -.02em; }
   .auth-card { order: 3; padding: 24px 20px; }
   .auth-card h2 { margin-top: 16px; }
   .login-form { margin-top: 20px; }
@@ -528,20 +544,8 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
 @media (width >= 1280px) { .narrow-only { display: none !important; } }
 /* .mobile-only / .desktop-only(768px 경계)는 기존 global.css 규칙을 그대로 씁니다. */
 .workspace-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
-/* 정보 줄 높이는 ResizeObserver로 --context-bar-height에 기록하고, 단계 목록·요약 패널·stickyFocus 오프셋이 같은 값을 씁니다. */
-@media (width >= 1280px) { .workspace-grid { grid-template-columns: 200px minmax(0, 1fr) 280px; align-items: start; } .step-rail, .summary-panel-wide { position: sticky; top: calc(var(--context-bar-height, 56px) + 12px); max-height: calc(100vh - var(--context-bar-height, 56px) - 24px); overflow: auto; } }
-.context-bar { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; background: var(--color-bg); border-bottom: 1px solid var(--color-border); }
-.context-title { margin: 0; font-size: var(--text-lg); }
-.step-rail ol { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.step-rail a { display: grid; grid-template-columns: 28px 1fr; min-height: 52px; padding: 8px 10px; border-radius: var(--radius-control); color: var(--color-ink); text-decoration: none; }
-.step-rail a small { grid-column: 2; color: var(--color-muted); }
-.step-rail a[aria-current="step"] { background: var(--color-selected); font-weight: 700; box-shadow: inset 3px 0 0 var(--color-focus); }
-/* 768~1279px에서는 상담 단계 네 개를 한 줄로 표시합니다. */
-.step-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--color-border-strong); }
-.step-bar a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 56px; padding: 4px 2px; border-radius: var(--radius-control); text-align: center; color: var(--color-ink); text-decoration: none; }
-.step-bar .step-bar-label { font-weight: 600; white-space: nowrap; }
-.step-bar small { font-size: var(--text-xs); color: var(--color-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.step-bar a[aria-current="step"] { background: var(--color-selected); color: var(--color-brand); font-weight: 700; box-shadow: inset 0 -3px 0 var(--color-focus); }
+/* 정보 줄 높이는 ResizeObserver로 --context-bar-height에 기록해 단계 목록의 고정 위치에 반영합니다. */
+@media (width >= 1280px) { .workspace-grid { grid-template-columns: 200px minmax(0, 1fr); align-items: start; } .step-rail { position: sticky; top: calc(var(--context-bar-height, 56px) + 12px); max-height: calc(100vh - var(--context-bar-height, 56px) - 24px); overflow: auto; } }
 /* U1 태블릿(768~1023px): 본문은 위 .workspace-grid 기본값(한 열) 그대로. 하단 행동 바는 한 줄 우선, 넘치면 줄바꿈 허용. */
 @media (768px <= width < 1024px) { .work-action-bar { flex-wrap: wrap; row-gap: var(--space-2); } }
 .work-action-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--color-border-strong); background: var(--color-bg); }
@@ -553,21 +557,6 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
 .workspace-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-4); }
 .workspace-body .work-page { min-width: 0; }
 .workspace [id^="confirmation-"], .workspace #visit-safety { scroll-margin-top: calc(var(--context-bar-height, 56px) + 16px); }
-.context-bar > .narrow-only { margin-inline-start: auto; }
-.badge-button { min-height: var(--control-height); border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill); padding: 6px 12px; background: var(--color-surface); font-size: var(--text-sm); }
-button.badge-button { cursor: pointer; }
-.badge-button--warning { color: var(--color-warning); background: var(--color-warning-bg); }
-.badge-button--success { color: var(--color-success); }
-.badge-button--unavailable { border-style: dashed; color: var(--color-muted); }
-.workspace-summary { min-width: 0; padding: var(--space-4); border-radius: var(--radius-card); background: var(--color-surface-subtle); }
-.workspace-summary h2 { font-size: var(--text-card-title); }
-.workspace-summary .summary-list { display: grid; gap: var(--space-3); }
-.workspace-summary dd { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.workspace-summary ul { padding-left: 18px; }
-.workspace-summary li + li { margin-top: var(--space-3); }
-.workspace-summary li p { margin: 4px 0; }
-.workspace-summary a { display: inline-flex; align-items: center; min-height: var(--control-height); }
-.step-select { width: 100%; margin-block: var(--space-3); }
 .action-status { margin: 0; font-size: var(--text-sm); }
 .action-status--warning { color: var(--color-warning); }
 .action-status--danger { color: var(--color-danger); }

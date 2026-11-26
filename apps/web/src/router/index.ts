@@ -49,7 +49,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
           { path: "capture/:consultationId", name: "capture", component: CapturePage, meta: { requiresStaff: true, connected: true, capture: true } },
           // connected: 실제 API·업무 DB에 연결된 화면(T03 사용자 관리, T05 환자 관리, T06 상담 목록·접수·접수 상세). 나머지 직원 화면은 합성 시안입니다(상단 배지·메뉴 안내).
           { path: "consultations", name: "consultations", component: ConsultationsPage, meta: { nav: "consultations", connected: true } },
-          { path: "consultations/new", name: "consultation-new", component: IntakePage, meta: { nav: "consultations", connected: true } },
+          { path: "consultations/new", name: "consultation-new", component: IntakePage, meta: { requiresPractitioner: true, nav: "consultations", connected: true } },
           { path: "patients", name: "patients", component: PatientsPage, meta: { nav: "patients", connected: true } },
           { path: "patients/new", name: "patient-new", component: PatientsPage, meta: { nav: "patient-new", connected: true } },
           { path: "patients/:patientId/edit", name: "patient-edit", component: PatientsPage, meta: { nav: "patients", connected: true } },
@@ -84,11 +84,13 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
     if (to.name === "login") return session.status === "authenticated" ? safeRedirect(to.query.redirect) : undefined;
     if (session.status !== "authenticated") return { name: "login", query: { redirect: to.fullPath } };
     if (!verifiedNow) {
-      const result = await session.revalidate(to.meta.requiresAdmin ? ADMIN_REVALIDATE_MAX_AGE_MS : STAFF_REVALIDATE_MAX_AGE_MS);
+      const requiresRole = to.meta.requiresAdmin || to.meta.requiresPractitioner;
+      const result = await session.revalidate(requiresRole ? ADMIN_REVALIDATE_MAX_AGE_MS : STAFF_REVALIDATE_MAX_AGE_MS);
       if (session.status !== "authenticated") return { name: "login", query: { redirect: to.fullPath } };
-      if (result === "UNAVAILABLE" && to.meta.requiresAdmin) return "/error";
+      if (result === "UNAVAILABLE" && requiresRole) return "/error";
     }
     if (to.meta.requiresAdmin && !session.isAdmin) return "/403";
+    if (to.meta.requiresPractitioner && session.role !== "PRACTITIONER") return "/403";
     // 논리삭제된 상담(합성 시안 데이터)은 관리자 기록 조회에서만 열 수 있습니다. 시술자에게는 존재를 드러내지 않습니다.
     // 실제 연결된 접수 상세(T06)는 서버가 삭제된 상담을 404로 답하므로 이 합성 시안 판정과 무관합니다.
     if (consultationFor(to.params.consultationId)?.deleted && !session.isAdmin) return "/404";

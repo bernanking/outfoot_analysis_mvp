@@ -44,13 +44,15 @@ export function orderedIds(order) {
 }
 
 /** 결과 분류. errors는 PostgreSQL 오류 코드 문자열 배열(오류 원문 없음). 교착·시간 초과가 없고 두 작업이 모두 끝났는지와 기대 결과를 봅니다. */
-export function judgeLockCase({ first, accountOp }, outcome) {
+export function judgeLockCase({ first, accountOp, consultationOp }, outcome) {
   const deadlock = outcome.errors.some((error) => error === "40P01");
   if (outcome.timedOut) return { ok: false, reason: "시간 초과(끝나지 않음)" };
   if (deadlock) return { ok: false, reason: "교착 40P01" };
   if (outcome.account !== "OK") return { ok: false, reason: `계정관리 ${outcome.account}` };
-  // 상담 먼저: 상담 배정이 먼저 커밋되고 계정 변경이 뒤따름. 계정관리 먼저: 대상이 더는 사용 중 시술자가 아니어서 배정 거부(400).
-  const expected = first === "consultation" ? "OK" : "VALIDATION_ERROR";
+  // 계정 변경이 먼저 커밋되면 신규 접수는 요청자의 현재 자격을, 담당자 변경은 배정 대상의 자격을 확인합니다.
+  const expected = first === "consultation" ? "OK"
+    : consultationOp !== "create" ? "VALIDATION_ERROR"
+    : accountOp === "deactivate" ? "ACCOUNT_DISABLED" : "FORBIDDEN";
   if (outcome.consultation !== expected) return { ok: false, reason: `상담 ${outcome.consultation}(기대 ${expected}, 계정 변경 ${accountOp})` };
   if (!outcome.waited) return { ok: false, reason: "뒤 작업이 앞 작업의 잠금을 기다리지 않음(직렬화 미확인)" };
   return { ok: true, reason: first === "consultation" ? "계정관리가 상담 커밋을 기다림" : "상담이 계정관리 커밋을 기다림" };
@@ -235,8 +237,9 @@ export async function runLockCheck({ local }, deps = {}) {
       const consultations = core.createConsultationService({ store: pausedConsultationStore, phone });
       const accounts = core.createAccountAdmin({ store: pausedAccountStore, authAdmin: fakeAuthAdmin, authEmailDomain: "staff.outfoot.test" });
 
+      const practitioner = { ...principal, appUserId: target, role: "PRACTITIONER", loginId: `lck${tag}.target`, displayName: "검사 대상 시술자" };
       const runConsultation = () => (item.consultationOp === "create"
-        ? consultations.create(principal, patientId, { practitionerId: target, expectedSequence: 2, requestKey: randomUUID() }, "lockcheck")
+        ? consultations.create(practitioner, patientId, { expectedSequence: 2, requestKey: randomUUID() }, "lockcheck")
         : consultations.update(principal, consultationId, { version: 1, practitionerId: target }, "lockcheck"));
       const runAccount = () => accounts.update(principal, target, item.accountOp === "deactivate" ? { version: 1, status: "INACTIVE" } : { version: 1, role: "ADMIN" }, "lockcheck");
       // 결과 요약만 남기는 거부하지 않는 약속(동기 예외도 결과로 바꿈).

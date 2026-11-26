@@ -1,6 +1,5 @@
-import { questionnaireV1 } from "@outfoot/questionnaire-definitions";
 import { describe, expect, it } from "vitest";
-import { linkBadge, linkExpiringSoonMs, safetyBadge, safetySummary, workSafetyBadge } from "./consultationFormat";
+import { linkBadge, linkExpiringSoonMs, safetyBadge, safetySummary } from "./consultationFormat";
 
 // 질문지 링크 상태 표시(T06, 2026-10-07 날짜 의존 테스트 보완). 화면 시각(now)을 직접 넘겨 실행 날짜와 무관하게 경계를 확인합니다.
 // 만료·폐기·제출은 서버 상태(state)로만 정하고, 화면 시각은 서버가 ACTIVE로 답한 링크의 "만료 예정"(남은 시간 24시간 이하)만 정합니다.
@@ -42,14 +41,5 @@ describe("목록 주의 표시(건수만 있는 곳)", () => {
   it("건수가 없으면 사유를 단정하지 않는다(‘원답 없음’을 붙이지 않음)", () => {
     expect(safetySummary({})).toBe("판정 불가");
     expect(safetySummary({ safetyFlagCount: null, unreviewedSafetyFlagCount: null })).not.toContain("원답 없음");
-  });
-});
-describe("작업 공간 주의 표시(서버가 보낸 제출 원답으로 구분)", () => {
-  const flag = (reviewStatus: "UNCONFIRMED" | "CONFIRMED") => ({ questionId: "C05", label: "합성 주의", values: ["출혈"], reviewStatus, note: "" });
-  it("제출이 없으면 ‘원답 없음’, 제출은 있으나 정의 버전이 없으면 ‘지원하지 않는 질문지’, 지원 버전이면 건수", () => {
-    expect(workSafetyBadge({ submission: null, safetyFlags: [] })).toEqual({ label: "판정 불가 · 원답 없음", tone: "unavailable" });
-    expect(workSafetyBadge({ submission: { definitionVersion: "unsupported-v0" } as never, safetyFlags: [] })).toEqual({ label: "판정 불가 · 지원하지 않는 질문지", tone: "unavailable" });
-    expect(workSafetyBadge({ submission: { definitionVersion: questionnaireV1.version } as never, safetyFlags: [] })).toEqual({ label: "주의 없음", tone: "neutral" });
-    expect(workSafetyBadge({ submission: { definitionVersion: questionnaireV1.version } as never, safetyFlags: [flag("UNCONFIRMED"), flag("CONFIRMED")] })).toEqual({ label: "주의 미확인 1", tone: "warning" });
   });
 });

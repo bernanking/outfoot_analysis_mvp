@@ -9,7 +9,7 @@ import type {
 } from "../../ports.ts";
 import { createWebCryptoPhoneProtector } from "../patients/phoneProtection.ts";
 import { createConsultationService } from "./consultations.ts";
-import { generateQuestionnaireToken, hashQuestionnaireToken } from "./questionnaireToken.ts";
+import { createRecoverableQuestionnaireTokens, generateQuestionnaireToken, hashQuestionnaireToken } from "./questionnaireToken.ts";
 
 // 상담 업무 규칙(T06) 테스트. 저장소는 메모리 가짜(트랜잭션은 성공 시에만 반영)이고, 전화번호 보호는 실제 WebCrypto 구현과 테스트 전용 키를 씁니다.
 // 실제 DB 쿼리·권한·잠금·동시성은 pgTAP(t06_consultations)과 로컬 통합 검사(npm run consultations:check-local)에서 따로 확인합니다.
@@ -37,7 +37,7 @@ interface StaffRow { id: string; organizationId: string; displayName: string; ro
 interface ConsultationRow extends ConsultationRecord { deleted: boolean }
 interface LinkRow extends Omit<QuestionnaireLinkRecord, "expired" | "issuedByName"> { organizationId: string; tokenHash: string; revokedBy: string | null }
 
-async function setup() {
+async function setup(recoverable = false) {
   const state = {
     clock: Date.parse("2026-10-06T00:00:00.000Z"),
     organizations: new Map<string, "ACTIVE" | "INACTIVE">([[orgA, "ACTIVE"], [orgB, "ACTIVE"]]),
@@ -148,12 +148,16 @@ async function setup() {
           const row = draft.links.find((item) => item.organizationId === organizationId && item.consultationId === consultationId && !item.revokedAt && !item.submittedAt);
           return row ? toLink(row) : null;
         },
-        async hasSubmittedLink(organizationId, consultationId) {
-          return draft.links.some((item) => item.organizationId === organizationId && item.consultationId === consultationId && item.submittedAt);
+        async hasUnexpiredSubmittedLink(organizationId, consultationId) {
+          return draft.links.some((item) => item.organizationId === organizationId && item.consultationId === consultationId && item.submittedAt && !toLink(item).expired);
         },
         async lockLink(organizationId, consultationId, linkId) {
           const row = draft.links.find((item) => item.organizationId === organizationId && item.consultationId === consultationId && item.id === linkId);
           return row ? toLink(row) : null;
+        },
+        async matchesCurrentLinkToken(organizationId, consultationId, linkId, tokenHash) {
+          const latest = draft.links.filter((row) => row.organizationId === organizationId && row.consultationId === consultationId).at(-1);
+          return !!latest && latest.id === linkId && latest.tokenHash === tokenHash && !latest.revokedAt && !toLink(latest).expired;
         },
         async revokeLink(linkId, input) {
           const row = draft.links.find((item) => item.id === linkId)!;
@@ -165,7 +169,7 @@ async function setup() {
           const at = tick();
           const row: LinkRow = {
             id: input.id, organizationId: input.organizationId, consultationId: input.consultationId, tokenHash: input.tokenHash, issuedById: input.issuedBy,
-            issuedAt: at, expiresAt: new Date(Date.parse(at) + input.ttlHours * 3600_000).toISOString(), revokedAt: null, revokedBy: null, revokeReason: null, submittedAt: null,
+            issuedAt: at, expiresAt: new Date(Date.parse(at) + input.ttlMonths * 31 * 86400_000).toISOString(), revokedAt: null, revokedBy: null, revokeReason: null, submittedAt: null,
           };
           draft.links.push(row);
           return toLink(row);
@@ -186,6 +190,7 @@ async function setup() {
   let idCounter = 0;
   const service = createConsultationService({
     store, phone,
+    deriveToken: recoverable ? createRecoverableQuestionnaireTokens("synthetic-secret-for-link-recovery") : undefined,
     newId: () => `00000000-0000-4000-a000-${String(++idCounter).padStart(12, "0")}`,
     newToken: async () => { const issued = await generateQuestionnaireToken(); calls.generated.push(issued.token); return issued; },
   });
@@ -217,23 +222,21 @@ describe("상담 접수(T06, P37)", () => {
     expect(JSON.stringify(state.audits)).not.toMatch(/합성 환자|0100|2000/);
   });
 
-  it("lets a practitioner assign only themself and requires admins to pick an active practitioner of the same organization", async () => {
-    const { service } = await setup();
+  it("allows only a practitioner to create a consultation for themself", async () => {
+    const { service, state } = await setup();
     await expectRouteError(createFor(service, kim, { practitionerId: ids.lee }), 403, "FORBIDDEN");
-    const missing = await expectRouteError(createFor(service, park, {}), 400, "VALIDATION_ERROR");
-    expect(missing.fieldErrors?.practitionerId).toBeDefined();
-    for (const practitionerId of [ids.choi, ids.park, ids.otherOrg, "00000000-0000-4000-8000-0000000000ff"]) {
-      const refused = await expectRouteError(createFor(service, park, { practitionerId }), 400, "VALIDATION_ERROR");
-      expect(refused.fieldErrors?.practitionerId).toBe("담당 시술자를 선택해 주세요. 사용 중인 같은 기관 시술자만 지정할 수 있습니다.");
-    }
-    const assigned = await createFor(service, park, { practitionerId: ids.lee });
-    expect(assigned.data.consultation).toMatchObject({ practitioner: { id: ids.lee }, permissions: { canEdit: true, canReassign: true } });
+    await expectRouteError(createFor(service, park, {}), 403, "FORBIDDEN");
+    await expectRouteError(createFor(service, park, { practitionerId: ids.lee }), 403, "FORBIDDEN");
+    expect(state.consultations).toHaveLength(0);
+    expect(state.audits).toHaveLength(0);
+    const created = await createFor(service, lee, { practitionerId: ids.lee });
+    expect(created.data.consultation.practitioner.id).toBe(ids.lee);
   });
 
-  it("locks the requester and the assignee together in one staff lock before the patient or the consultation (lock order, 2026-10-06 review)", async () => {
+  it("locks the creating practitioner before the patient and both staff before a reassignment", async () => {
     const { service, state, calls } = await setup();
-    await createFor(service, park, { practitionerId: ids.lee });
-    expect(calls.locks).toEqual(["staff:관리자 박+시술자 이", "patient"]);
+    await createFor(service, lee, {});
+    expect(calls.locks).toEqual(["staff:시술자 이", "patient"]);
     calls.locks.length = 0;
     await service.update(park, state.consultations[0].id, { version: 1, practitionerId: ids.kim }, "req-update");
     expect(calls.locks).toEqual(["staff:관리자 박+시술자 김", "consultation"]);
@@ -270,7 +273,7 @@ describe("상담 접수(T06, P37)", () => {
     expect(state.consultations).toHaveLength(1);
     expect(state.audits).toHaveLength(1);
     await expectRouteError(createFor(service, kim, {}, ids.patient2), 409, "REQUEST_KEY_REUSED");
-    await expectRouteError(createFor(service, park, { practitionerId: ids.lee }), 409, "REQUEST_KEY_REUSED");
+    await expectRouteError(createFor(service, lee, {}), 409, "REQUEST_KEY_REUSED");
   });
 
   it("returns the first consultation for the same request even after an admin reassigned it (lost response → reassign → resend, review fix)", async () => {
@@ -280,24 +283,25 @@ describe("상담 접수(T06, P37)", () => {
     const replay = await createFor(service, kim, {});
     expect(replay.status).toBe(200);
     expect(replay.data).toMatchObject({ created: false, consultation: { id: first.data.consultation.id, sequence: 1, practitioner: { id: ids.lee } } });
-    const byAdmin = await createFor(service, park, { practitionerId: ids.lee, requestKey: key(5) }, ids.patient2);
-    await service.update(park, byAdmin.data.consultation.id, { version: 1, practitionerId: ids.kim }, "req-move-2");
-    expect((await createFor(service, park, { practitionerId: ids.lee, requestKey: key(5) }, ids.patient2)).data).toMatchObject({ created: false, consultation: { id: byAdmin.data.consultation.id } });
+    const byLee = await createFor(service, lee, { requestKey: key(5) }, ids.patient2);
+    await service.update(park, byLee.data.consultation.id, { version: 1, practitionerId: ids.kim }, "req-move-2");
+    expect((await createFor(service, lee, { requestKey: key(5) }, ids.patient2)).data).toMatchObject({ created: false, consultation: { id: byLee.data.consultation.id } });
     // 같은 키라도 최초 요청과 다른 내용(다른 최초 담당자·다른 회차·다른 환자)이면 계속 거부합니다.
-    await expectRouteError(createFor(service, park, { practitionerId: ids.kim, requestKey: key(5) }, ids.patient2), 409, "REQUEST_KEY_REUSED");
-    await expectRouteError(createFor(service, park, { practitionerId: ids.lee, requestKey: key(5), expectedSequence: 2 }, ids.patient2), 409, "REQUEST_KEY_REUSED");
-    await expectRouteError(createFor(service, park, { practitionerId: ids.lee, requestKey: key(5) }, ids.patient), 409, "REQUEST_KEY_REUSED");
+    await expectRouteError(createFor(service, kim, { requestKey: key(5) }, ids.patient2), 409, "REQUEST_KEY_REUSED");
+    await expectRouteError(createFor(service, lee, { requestKey: key(5), expectedSequence: 2 }, ids.patient2), 409, "REQUEST_KEY_REUSED");
+    await expectRouteError(createFor(service, lee, { requestKey: key(5) }, ids.patient), 409, "REQUEST_KEY_REUSED");
     expect(state.consultations).toHaveLength(2);
     expect(state.audits.filter((item) => item.action === "CONSULTATION_CREATED")).toHaveLength(2);
   });
 
-  it("replays even if the first assignee was deactivated since, refuses keys of deleted consultations without a new round, and keeps keys per organization", async () => {
+  it("replays even if the reassigned practitioner was deactivated since, refuses keys of deleted consultations without a new round, and keeps keys per organization", async () => {
     const { service, state } = await setup();
-    const first = await createFor(service, park, { practitionerId: ids.lee });
+    const first = await createFor(service, kim, {});
+    await service.update(park, first.data.consultation.id, { version: 1, practitionerId: ids.lee }, "req-move");
     state.staff.find((item) => item.id === ids.lee)!.status = "INACTIVE";
-    expect((await createFor(service, park, { practitionerId: ids.lee })).data).toMatchObject({ created: false, consultation: { id: first.data.consultation.id } });
+    expect((await createFor(service, kim, {})).data).toMatchObject({ created: false, consultation: { id: first.data.consultation.id } });
     state.consultations[0].deleted = true;
-    const gone = await expectRouteError(createFor(service, park, { practitionerId: ids.lee }), 409, "REQUEST_KEY_REUSED");
+    const gone = await expectRouteError(createFor(service, kim, {}), 409, "REQUEST_KEY_REUSED");
     expect(gone.detail).toBe("consultation:request_key_deleted");
     expect(state.consultations).toHaveLength(1);
     // 다른 기관의 같은 키는 별개입니다(키는 기관 안에서만 유일, 다른 기관 상담을 돌려주지 않음).
@@ -306,21 +310,13 @@ describe("상담 접수(T06, P37)", () => {
     expect(other.data.consultation.id).not.toBe(first.data.consultation.id);
   });
 
-  it("rejects a resend by the caller's current role and input before looking up the key, so such a 400 or 403 does not mean the round is missing (re-review fix)", async () => {
+  it("rejects a replay after the practitioner is promoted without invalidating their existing consultation", async () => {
     const { service, state } = await setup();
-    // 시술자가 담당자 없이(본인 담당) 접수한 뒤 관리자로 승격되고 같은 요청을 다시 보냄: 키 조회 전 "관리자는 담당자 필수"로 400, 기존 상담은 그대로
     const first = await createFor(service, kim, {});
     state.staff.find((item) => item.id === ids.kim)!.role = "ADMIN";
-    const promoted = await expectRouteError(createFor(service, kim, {}), 400, "VALIDATION_ERROR");
-    expect(promoted.fieldErrors?.practitionerId).toBeDefined();
-    expect(state.consultations).toHaveLength(1);
-    expect(state.consultations[0].id).toBe(first.data.consultation.id);
-    // 관리자가 다른 시술자를 담당으로 접수한 뒤 시술자로 강등되고 같은 요청을 다시 보냄: 키 조회 전 403, 기존 상담은 그대로
-    const assigned = await createFor(service, park, { practitionerId: ids.lee, requestKey: key(7) }, ids.patient2);
-    state.staff.find((item) => item.id === ids.park)!.role = "PRACTITIONER";
-    await expectRouteError(createFor(service, park, { practitionerId: ids.lee, requestKey: key(7) }, ids.patient2), 403, "FORBIDDEN");
-    expect(state.consultations.map((item) => item.id)).toEqual([first.data.consultation.id, assigned.data.consultation.id]);
-    expect(state.audits.filter((item) => item.action === "CONSULTATION_CREATED")).toHaveLength(2);
+    await expectRouteError(createFor(service, kim, {}), 403, "FORBIDDEN");
+    expect(state.consultations.map((item) => item.id)).toEqual([first.data.consultation.id]);
+    expect(state.audits.filter((item) => item.action === "CONSULTATION_CREATED")).toHaveLength(1);
   });
 
   it("re-checks the caller inside the transaction: deactivated callers and inactive organizations write nothing", async () => {
@@ -348,7 +344,7 @@ describe("상담 조회·권한 표시", () => {
   it("searches by status, assignee and patient name with masked phones and an opaque cursor", async () => {
     const { service } = await setup();
     await createFor(service, kim, {});
-    await createFor(service, park, { practitionerId: ids.lee, requestKey: key(2) }, ids.patient2);
+    await createFor(service, lee, { requestKey: key(2) }, ids.patient2);
     const all = consultationSearchResponseSchema.parse((await service.search(kim, {})).data);
     expect(all.consultations.map((item) => item.patient.name)).toEqual(["합성 환자 나", "합성 환자 가"]);
     expect(all.consultations.map((item) => item.canEdit)).toEqual([false, true]);
@@ -394,7 +390,7 @@ describe("상담 조회·권한 표시", () => {
     const { service, state } = await setup();
     const first = (await createFor(service, kim, {})).data.consultation.id;
     const second = (await createFor(service, kim, { expectedSequence: 2, requestKey: key(2) })).data.consultation.id;
-    await createFor(service, park, { practitionerId: ids.lee, expectedSequence: 3, requestKey: key(3) });
+    await createFor(service, lee, { expectedSequence: 3, requestKey: key(3) });
     const withoutPhone = (await createFor(service, kim, { requestKey: key(4) }, ids.patient2)).data.consultation.id;
     const template = state.consultations.find(({ id }) => id === withoutPhone)!;
     // 빈 번호가 연달아 나와도 다음 묶음에서 일치하는 행을 찾습니다.
@@ -427,7 +423,7 @@ describe("상담 조회·권한 표시", () => {
   it("passes type and caution filters to the institution-scoped database query before pagination", async () => {
     const { service, calls } = await setup();
     await createFor(service, kim, {});
-    await createFor(service, park, { practitionerId: ids.lee, requestKey: key(2) }, ids.patient2);
+    await createFor(service, lee, { requestKey: key(2) }, ids.patient2);
     for (const concernType of ["NAIL", "PAIN_INSOLE"] as const) {
       for (const safety of ["NONE", "UNREVIEWED", "REVIEWED", "UNAVAILABLE"] as const) {
         await service.search(kim, { concernType, safety, limit: 1, status: "OPEN", assignee: "MINE" });
@@ -494,6 +490,36 @@ describe("담당자 변경(관리자, P38)", () => {
 });
 
 describe("질문지 링크(P39)", () => {
+  it("restores a new link for authorized staff only while the same link is valid", async () => {
+    const { service, state } = await setup(true);
+    const created = (await createFor(service, kim, {})).data.consultation;
+    const issued = await service.issueLink(kim, created.id, { expectedOpenLinkId: null }, "issue");
+    const linkId = issued.consultation.questionnaireLink!.id;
+    const restarted = createRecoverableQuestionnaireTokens("synthetic-secret-for-link-recovery");
+    expect((await restarted(orgA, created.id, linkId)).token === issued.token).toBe(true);
+    expect((await restarted(orgA, created.id, key(3))).token === issued.token).toBe(false);
+    expect((await service.recoverLink(kim, created.id, linkId)).token === issued.token).toBe(true);
+    expect((await service.recoverLink(park, created.id, linkId)).token === issued.token).toBe(true);
+    await expectRouteError(service.recoverLink(lee, created.id, linkId), 403, "FORBIDDEN");
+    await expectRouteError(service.recoverLink(otherOrgStaff, created.id, linkId), 404, "NOT_FOUND");
+    expect(await service.recoverLink(kim, created.id, key(3))).toEqual({ token: null });
+    expect(JSON.stringify((await service.get(kim, created.id)).data)).not.toContain(issued.token);
+    state.consultations[0].status = "IN_VISIT";
+    expect(await service.recoverLink(kim, created.id, linkId)).toEqual({ token: null });
+    state.consultations[0].status = "QUESTIONNAIRE";
+    const savedHash = state.links[0].tokenHash;
+    state.links[0].tokenHash = (await generateQuestionnaireToken()).tokenHash;
+    expect(await service.recoverLink(kim, created.id, linkId)).toEqual({ token: null });
+    state.links[0].tokenHash = savedHash;
+    state.links[0].revokedAt = state.links[0].issuedAt;
+    expect(await service.recoverLink(kim, created.id, linkId)).toEqual({ token: null });
+    state.links[0].revokedAt = null;
+    state.links[0].submittedAt = state.links[0].issuedAt;
+    expect((await service.recoverLink(kim, created.id, linkId)).token === issued.token).toBe(true);
+    state.clock = Date.parse(state.links[0].expiresAt);
+    expect(await service.recoverLink(kim, created.id, linkId)).toEqual({ token: null });
+  });
+
   it("issues a 43-character token once, stores only its hash, moves INTAKE to QUESTIONNAIRE and audits without the token", async () => {
     const { service, state, calls } = await setup();
     const created = (await createFor(service, kim, {})).data.consultation;
@@ -501,11 +527,11 @@ describe("질문지 링크(P39)", () => {
     expect(issued.token).toMatch(questionnaireTokenPattern);
     expect(questionnaireLinkPath(issued.token)).toBe(`/q#${issued.token}`);
     expect(issued.consultation).toMatchObject({ status: "QUESTIONNAIRE", version: 2, questionnaireLink: { state: "ACTIVE", revokedAt: null, issuedBy: { id: ids.kim } } });
-    expect(Date.parse(issued.consultation.questionnaireLink!.expiresAt) - Date.parse(issued.consultation.questionnaireLink!.issuedAt)).toBe(72 * 3600_000);
+    expect(Date.parse(issued.consultation.questionnaireLink!.expiresAt) - Date.parse(issued.consultation.questionnaireLink!.issuedAt)).toBe(31 * 86400_000);
     expect(state.links[0].tokenHash).toBe(await hashQuestionnaireToken(issued.token));
     expect(state.links[0].tokenHash).not.toContain(issued.token);
     const audit = state.audits.find((item) => item.action === "QUESTIONNAIRE_LINK_ISSUED")!;
-    expect(audit).toMatchObject({ entityType: "QUESTIONNAIRE_LINK", metadata: { consultationId: created.id, statusChange: "INTAKE>QUESTIONNAIRE", ttlHours: "72" } });
+    expect(audit).toMatchObject({ entityType: "QUESTIONNAIRE_LINK", metadata: { consultationId: created.id, statusChange: "INTAKE>QUESTIONNAIRE", ttlMonths: "1" } });
     expect(JSON.stringify(state.audits)).not.toContain(calls.generated[0]);
     expect(JSON.stringify(state.audits)).not.toContain(state.links[0].tokenHash);
     expect(JSON.stringify((await service.get(kim, created.id)).data)).not.toContain(issued.token);
@@ -537,11 +563,26 @@ describe("질문지 링크(P39)", () => {
     const { service, state } = await setup();
     const created = (await createFor(service, kim, {})).data.consultation;
     const first = await service.issueLink(kim, created.id, { expectedOpenLinkId: null }, "r1");
-    state.clock += 73 * 3600_000;
+    state.clock += 32 * 86400_000;
     const seen = (await service.get(kim, created.id)).data.consultation;
     expect(seen.questionnaireLink).toMatchObject({ id: first.consultation.questionnaireLink!.id, state: "EXPIRED" });
     const next = await service.issueLink(kim, created.id, { expectedOpenLinkId: seen.questionnaireLink!.id }, "r2");
     expect(next.consultation.questionnaireLink?.state).toBe("ACTIVE");
+  });
+
+  it("issues a new link after a previously submitted link expires", async () => {
+    const { service, state } = await setup();
+    const created = (await createFor(service, kim, {})).data.consultation;
+    await service.issueLink(kim, created.id, { expectedOpenLinkId: null }, "first");
+    state.links[0]!.submittedAt = state.links[0]!.issuedAt;
+    await expectRouteError(service.issueLink(kim, created.id, { expectedOpenLinkId: null }, "early"), 409, "INVALID_STATE");
+    state.clock = Date.parse(state.links[0]!.expiresAt);
+    expect((await service.get(kim, created.id)).data.consultation).toMatchObject({
+      questionnaireLink: { state: "EXPIRED" }, permissions: { canManageLink: true },
+    });
+    const fresh = await service.issueLink(kim, created.id, { expectedOpenLinkId: null }, "fresh");
+    expect(fresh.consultation.questionnaireLink?.state).toBe("ACTIVE");
+    expect(state.links).toHaveLength(2);
   });
 
   it("revokes by staff without issuing a new link and answers repeats with changed=false", async () => {

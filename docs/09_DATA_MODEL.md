@@ -1,5 +1,9 @@
 # 데이터베이스 설계 기준
 
+## 사전 질문지 수정 저장
+
+`0018_questionnaire_revisions.sql`은 상담당 질문지 행과 첨부 참조를 유지하고 답변, 제출 시각 및 개정 번호를 갱신한다. 제출 키와 처리 시각은 `questionnaire_submission_requests`에 보존하므로 같은 요청을 다시 보내도 답변을 두 번 갱신하지 않는다. 개정에는 활성 기관과 사전질문 단계, 만료되지 않고 폐기되지 않은 해당 상담 링크가 필요하다. 상담 조회와 유형 필터는 최신 답변의 C01을 사용한다.
+
 ## M06C 원본/권한 복원 · 2026-10-18
 
 업무0001~0011·role0001~0007과 Supabase 원본/checksum을 변경하지 않았다. 39개 업무/Auth/감사/registry/migration 테이블의 ID/내용/관계, schema/ACL/owner/불변 trigger, 역할 원장을 독립 복원했다. 대상 신원은 새 `outfoot_control`에 두고 해당 schema를 원본 dump에서 제외한다. 복원 receipt와 role ledger만 대상에 명시 기록한다. 기존 논리 참조/hash는 치환하지 않으며 phone 암호화/조회 키·AAD를 각각 검증한다. 세션 원본 대조 후 대상에서만 폐기한 사실과 이후 새 로그인을 분리한다. [포함/제외·정합성·증거](36_RESTORE_LOCAL.md). 새 업무 migration이나 인증 정책은 추가하지 않았다.

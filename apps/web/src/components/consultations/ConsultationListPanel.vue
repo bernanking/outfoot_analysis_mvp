@@ -210,7 +210,13 @@ onMounted(() => {
         <UiNotice live title="목록을 가져오지 못했습니다" tone="danger">{{ errorText }}</UiNotice>
         <button class="secondary-button" type="button" @click="run(attempted)">다시 시도</button>
       </template>
-      <div v-else-if="items.length === 0 && !filtered" class="empty-panel"><strong>접수된 상담이 없습니다</strong><p>첫 상담을 접수하면 이곳에 표시됩니다.</p><RouterLink class="secondary-link" to="/consultations/new">신규 상담 접수</RouterLink></div>
+      <div v-else-if="items.length === 0 && !filtered" class="empty-panel">
+        <strong>접수된 상담이 없습니다</strong>
+        <template v-if="session.role === 'PRACTITIONER'">
+          <p>첫 상담을 접수하면 이곳에 표시됩니다.</p>
+          <RouterLink class="secondary-link" to="/consultations/new">신규 상담 접수</RouterLink>
+        </template>
+      </div>
       <div v-else-if="items.length === 0" class="empty-panel"><strong>조건에 맞는 상담이 없습니다</strong><p>검색어나 조건을 바꾸거나 초기화해 주세요.</p></div>
       <template v-else>
         <DataList class="consultation-results" tablet-cards :rows="items" :columns="columns" :row-to="rowTo" primary-column="patient" label="상담 목록">

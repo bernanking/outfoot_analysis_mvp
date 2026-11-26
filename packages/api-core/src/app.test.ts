@@ -507,15 +507,16 @@ describe("consultation routes (T06)", () => {
       create: async () => { calls.push("create"); return { status: 201, data: { consultation: {}, created: true } }; },
       update: async () => { calls.push("update"); return { consultation: {}, changed: true }; },
       issueLink: async (principal: { role: string }) => { calls.push(`issue:${principal.role}`); return { consultation: {}, token: syntheticToken }; },
+      recoverLink: async () => { calls.push("recover"); return { token: syntheticToken }; },
       revokeLink: async () => { calls.push("revoke"); return { consultation: {}, changed: true }; },
       listAssignees: async () => { calls.push("assignees"); return { assignees: [] }; },
     } as unknown as ConsultationService;
     return { calls, service };
   };
 
-  it("registers eight staff routes, with only the reassignment (PATCH) limited to the current ADMIN role", () => {
+  it("registers consultation staff routes, with only reassignment limited to ADMIN", () => {
     expect(consultationRoutes.map((route) => `${route.method} ${route.path}`).sort()).toEqual([
-      "GET /consultation-assignees", "GET /consultations/:consultationId", "PATCH /consultations/:consultationId",
+      "GET /consultation-assignees", "GET /consultations/:consultationId", "GET /consultations/:consultationId/questionnaire-links/:linkId/token", "PATCH /consultations/:consultationId",
       "POST /consultations/:consultationId/questionnaire-links", "POST /consultations/:consultationId/questionnaire-links/:linkId/revoke",
       "POST /consultations/queue-summary", "POST /consultations/search", "POST /patients/:patientId/consultations",
     ]);
@@ -559,6 +560,12 @@ describe("consultation routes (T06)", () => {
     // 발급 응답의 원문 토큰은 로그에 남지 않습니다(경로 이름·상태만).
     expect(JSON.stringify(logs)).not.toContain(syntheticToken);
     expect(logs.at(-1)).toMatchObject({ route: "consultations.links.issue", status: 201 });
+    const recover = consultationRoutes.find((route) => route.name === "consultations.links.token")!;
+    const recovered = await handler(jsonRequest(recover, bearer(), {}));
+    expect(recovered.status).toBe(200);
+    expect(recovered.headers.get("cache-control")).toBe("no-store");
+    expect(await recovered.json()).toEqual({ data: { token: syntheticToken } });
+    expect(JSON.stringify(logs)).not.toContain(syntheticToken);
   });
 
   it("answers CONFIG_INVALID after authentication when the consultation service is not configured, and 404 for non-UUID IDs", async () => {

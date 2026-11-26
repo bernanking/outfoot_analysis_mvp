@@ -82,8 +82,8 @@ try{
  });
  await check('deleted sequence not reused; old intake key never creates new consultation',async()=>{
   const patient=(await x.owner`select patient_id,create_request_key,sequence from consultations where id=${c.id}`)[0]!;
-  assert.equal((await x.call('/patients/'+patient.patient_id+'/consultations','POST',{practitionerId:x.staff.user.id,expectedSequence:patient.sequence,requestKey:patient.create_request_key})).status,409);
-  const r=await x.call('/patients/'+patient.patient_id+'/consultations','POST',{practitionerId:x.staff.user.id,expectedSequence:patient.sequence+1,requestKey:randomUUID()});assert.equal(r.status,201);assert.equal(r.json.data.consultation.sequence,patient.sequence+1);
+  assert.equal((await x.call('/patients/'+patient.patient_id+'/consultations','POST',{expectedSequence:patient.sequence,requestKey:patient.create_request_key},x.staff.cookie)).status,409);
+  const r=await x.call('/patients/'+patient.patient_id+'/consultations','POST',{expectedSequence:patient.sequence+1,requestKey:randomUUID()},x.staff.cookie);assert.equal(r.status,201);assert.equal(r.json.data.consultation.sequence,patient.sequence+1);
  });
  await check('audit source actor and stable pagination exclude raw sensitive fields',async()=>{const r=await x.call('/admin/records/audit/search','POST',{limit:1});assert.equal(r.status,200);assert.ok(r.json.data.nextCursor);const next=await x.call('/admin/records/audit/search','POST',{limit:1,cursor:r.json.data.nextCursor});assert.notDeepEqual(next.json.data.records[0],r.json.data.records[0]);assert.ok(!JSON.stringify(r.json.data).includes(internal));});
  console.log('M06B E2E scenarios: '+count);

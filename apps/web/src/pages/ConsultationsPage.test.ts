@@ -55,7 +55,7 @@ describe("상담 단일 목록", () => {
     expect(wrapper.get("h1").text()).toBe("상담현황");
     expect(wrapper.text()).not.toContain("조회 범위 내 담당");
     expect(wrapper.get('a[href="/patients/new"]').text()).toBe("신규 고객");
-    expect(wrapper.get('.consultation-worklist a[href="/consultations/new"]').text()).toBe("신규 상담");
+    expect(wrapper.find('.consultation-worklist a[href="/consultations/new"]').exists()).toBe(role === "PRACTITIONER");
     expect(wrapper.get('tbody a.row-link[href$="/result"] strong').text()).toBe("합성 환자 가");
     expect(searchConsultations).toHaveBeenCalledOnce();
     expect(searchConsultations).toHaveBeenLastCalledWith(expect.objectContaining({ status: "ALL", assignee: role === "ADMIN" ? "ALL" : "MINE" }));

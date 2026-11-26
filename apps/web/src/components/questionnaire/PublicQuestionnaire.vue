@@ -20,7 +20,7 @@ import { openPublicQuestionnaire, submitPublicQuestionnaire } from "../../servic
 // (주소의 조각은 서버로 전송되지 않음, 브라우저 저장소·로그에 넣지 않음). 직원 로그인·직원 화면과 무관하며 직원 토큰을 보내지 않습니다.
 // - 질문 정의는 서버가 알려 준 버전의 공유 정의(@outfoot/questionnaire-definitions)로 그리고, 같은 정의로 숨은 답을 지운 뒤 제출합니다(서버도 다시 검증).
 // - 제출 키는 이 화면을 연 동안 하나입니다. 결과를 모르면(응답 유실·서버 오류) 답변을 고정하고 같은 키·같은 답으로 다시 확인해 한 번만 저장되게 합니다.
-// - 답변 원문은 이 화면 메모리에만 있고 저장소에 남기지 않습니다(새로 고치면 처음부터). 작성 중 창을 닫으면 브라우저가 확인합니다.
+// - 작성 중인 입력은 화면 메모리에만 있고 브라우저 저장소에 남기지 않습니다. 작성 중 창을 닫으면 브라우저가 확인합니다.
 // 동의 문구·개인정보·외부 AI 안내는 확정 전(O07)이라 표시하지 않습니다. 문항 문구·선택지는 확인 전(O03)입니다.
 
 type Phase =
@@ -31,7 +31,12 @@ type Phase =
 const route = useRoute();
 const phase = ref<Phase>({ kind: "loading" });
 const token = ref<string | null>(null);
-const submissionKey = crypto.randomUUID();
+let submissionKey = crypto.randomUUID();
+const savedRevision = ref<{ definition: QuestionnaireDefinition; version: number; answers: Record<string, AnswerValue> } | null>(null);
+const editingVersion = ref<number | null>(null);
+const edited = ref(false);
+const versionConflict = ref(false);
+const canRetryEdit = ref(false);
 const answers = reactive<Record<string, AnswerValue | undefined>>({});
 const step = ref(0);
 const returnToReview = ref(false);
@@ -57,10 +62,10 @@ const isLast = computed(() => step.value >= steps.value.length - 1);
 const progressKnown = computed(() => concernTypes.value.length > 0);
 const addedStepCount = computed(() => steps.value.filter((item) => item.scope === "nail" || item.scope === "pain").length);
 const locked = computed(() => submitting.value || unresolved.value !== null);
-const dirty = computed(() => phase.value.kind === "form" && Object.values(answers).some((value) => isAnswered(value)));
+const dirty = computed(() => phase.value.kind === "form" && (editingVersion.value === null ? Object.values(answers).some(isAnswered) : edited.value));
 // 사진 단계를 연 뒤에는 기존 첨부 목록도 확인해야 합니다. 첫 조회 실패를 사진 없음으로 제출하지 않습니다.
 const mediaBlocksSubmit = computed(() => (mediaOpened.value && !mediaState.value.loaded) || mediaState.value.busy || mediaState.value.unresolved);
-watch(current, value => { if (value?.kind === "photo") mediaOpened.value = true; });
+watch(current, value => { if (value?.kind === "photo" && editingVersion.value === null) mediaOpened.value = true; });
 
 const typeChoice = computed({
   get: () => (concernTypes.value.length === 2 ? "BOTH" : concernTypes.value[0] ?? ""),
@@ -86,6 +91,7 @@ const stepQuestions = computed(() => (current.value?.questionIds ?? []).filter((
 function setValue(id: string, value: AnswerValue | undefined): void {
   if (locked.value) return;
   answers[id] = value;
+  edited.value = true;
   if (fieldErrors.value[id]) { const next = { ...fieldErrors.value }; delete next[id]; fieldErrors.value = next; }
 }
 /** 참/거짓 칸. 켜면 이 칸이 꺼져 있을 때만 보이는 칸(예: 발길이 모름 → 발길이)의 값을 지웁니다. */
@@ -169,19 +175,43 @@ function firstMissing(): void {
 const errorCount = computed(() => reviewSections.value.flatMap((section) => section.rows).filter((row) => row.error).length);
 
 function applyOpen(result: PublicQuestionnaireOpenResponse): void {
-  if (result.state === "OPEN") {
-    const found = result.definitionVersion ? definitionByVersion(result.definitionVersion) : undefined;
-    phase.value = found ? { kind: "form", definition: found } : { kind: "version-mismatch" };
-  } else if (result.state === "SUBMITTED") phase.value = { kind: "submitted", submittedAt: result.submittedAt };
+  const found = result.definitionVersion ? definitionByVersion(result.definitionVersion) : undefined;
+  canRetryEdit.value = false;
+  savedRevision.value = found && result.revision ? { definition: found, ...result.revision } : null;
+  if (result.state === "SUBMITTED" || savedRevision.value) phase.value = { kind: "submitted", submittedAt: result.submittedAt };
+  else if (result.state === "OPEN") phase.value = found ? { kind: "form", definition: found } : { kind: "version-mismatch" };
   else phase.value = { kind: "closed", state: result.state, reissued: result.revokeReason === "REISSUED" };
 }
 
-async function load(focusResult = false): Promise<void> {
+function startEditing(): void {
+  const revision = savedRevision.value;
+  if (!revision) return;
+  for (const key of Object.keys(answers)) delete answers[key];
+  Object.assign(answers, revision.answers);
+  editingVersion.value = revision.version;
+  edited.value = false;
+  versionConflict.value = false;
+  step.value = 0;
+  returnToReview.value = false;
+  showTypeError.value = false;
+  fieldErrors.value = {};
+  mediaOpened.value = false;
+  mediaState.value = { readyIds: [], busy: false, unresolved: false, hasAssets: false, loaded: false };
+  submitMessage.value = null;
+  submissionKey = crypto.randomUUID();
+  phase.value = { kind: "form", definition: revision.definition };
+  void focusStep();
+}
+
+async function load(focusResult = false, edit = false): Promise<void> {
   if (!token.value) { phase.value = { kind: "invalid" }; return; }
   phase.value = { kind: "loading" };
   try {
     const result = await openPublicQuestionnaire(token.value);
-    if (!disposed) applyOpen(result);
+    if (!disposed) {
+      applyOpen(result);
+      if (edit && savedRevision.value) startEditing();
+    }
   } catch (error) {
     if (disposed) return;
     phase.value = error instanceof ApiError && error.code === "NOT_FOUND"
@@ -195,7 +225,7 @@ const outcomeUnknown = (error: unknown) => error instanceof ApiError && (error.c
 
 async function submit(): Promise<void> {
   const def = definition.value;
-  if (!def || !token.value || submitting.value || mediaBlocksSubmit.value) return;
+  if (!def || !token.value || submitting.value || mediaBlocksSubmit.value || versionConflict.value) return;
   const payload = unresolved.value ?? cleanAnswers(def, answerView.value);
   const mediaIds = frozenMediaIds.value ?? (concernTypes.value.includes("NAIL") ? [...mediaState.value.readyIds] : []);
   if (!unresolved.value) {
@@ -210,7 +240,8 @@ async function submit(): Promise<void> {
   submitting.value = true;
   submitMessage.value = null;
   try {
-    const result = await submitPublicQuestionnaire({ token: token.value, submissionKey, definitionVersion: def.version, answers: payload, mediaIds });
+    const result = await submitPublicQuestionnaire({ token: token.value, submissionKey, definitionVersion: def.version, answers: payload, mediaIds,
+      ...(editingVersion.value === null ? {} : { expectedSubmissionVersion: editingVersion.value }) });
     if (disposed) return;
     unresolved.value = null;
     frozenMediaIds.value = null;
@@ -221,11 +252,17 @@ async function submit(): Promise<void> {
     if (error instanceof ApiError && error.code === "QUESTIONNAIRE_ALREADY_SUBMITTED") {
       unresolved.value = null;
       frozenMediaIds.value = null;
+      canRetryEdit.value = true;
       phase.value = { kind: "submitted", submittedAt: null };
     } else if (error instanceof ApiError && (error.code === "QUESTIONNAIRE_EXPIRED" || error.code === "QUESTIONNAIRE_REVOKED" || error.code === "QUESTIONNAIRE_CLOSED")) {
       unresolved.value = null;
       frozenMediaIds.value = null;
       phase.value = { kind: "closed", state: error.code === "QUESTIONNAIRE_EXPIRED" ? "EXPIRED" : error.code === "QUESTIONNAIRE_REVOKED" ? "REVOKED" : "CLOSED", reissued: false };
+    } else if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
+      unresolved.value = null;
+      frozenMediaIds.value = null;
+      versionConflict.value = true;
+      submitMessage.value = { tone: "warning", title: "다른 창에서 새 답변을 제출했습니다", body: "현재 저장된 답변을 불러온 뒤 수정해 주세요." };
     } else if (error instanceof ApiError && error.code === "QUESTIONNAIRE_VERSION_MISMATCH") {
       unresolved.value = null;
       frozenMediaIds.value = null;
@@ -300,8 +337,10 @@ const closedText = {
     </template>
     <template v-else-if="phase.kind === 'submitted'">
       <h1 ref="stepHeading" tabindex="-1">이미 제출한 질문지입니다</h1>
-      <UiNotice title="답변이 접수되어 있습니다" tone="success">다시 작성할 필요가 없습니다. 고칠 내용이 있으면 방문하실 때 담당자에게 말씀해 주세요.</UiNotice>
+      <UiNotice title="답변이 접수되어 있습니다" tone="success">{{ savedRevision ? '유효기간 안에 답변을 수정하고 다시 제출할 수 있습니다.' : '다시 작성할 필요가 없습니다. 고칠 내용이 있으면 방문하실 때 담당자에게 말씀해 주세요.' }}</UiNotice>
       <dl v-if="phase.submittedAt" class="detail-grid"><div><dt>제출 시각</dt><dd>{{ formatTime(phase.submittedAt) }}</dd></div></dl>
+      <button v-if="savedRevision" class="primary-button" type="button" @click="startEditing">답변 수정</button>
+      <button v-else-if="canRetryEdit" class="primary-button" type="button" @click="load(true, true)">저장된 답변 불러오기</button>
     </template>
     <template v-else-if="phase.kind === 'version-mismatch'">
       <h1 ref="stepHeading" tabindex="-1">질문지가 새로 바뀌었습니다</h1>
@@ -309,9 +348,10 @@ const closedText = {
     </template>
     <template v-else-if="phase.kind === 'done'">
       <h1 ref="stepHeading" tabindex="-1">답변이 접수되었습니다</h1>
-      <p>방문하시면 담당자가 답변을 함께 다시 확인합니다. 다시 작성하지 않아도 되며, 이 창을 닫아도 됩니다.</p>
+      <p>방문하시면 담당자가 답변을 함께 확인합니다. 유효기간 안에 답변을 수정할 수 있습니다.</p>
       <UiNotice v-if="!phase.created" title="앞서 보낸 답변이 이미 접수되어 있었습니다" tone="info">같은 답변을 두 번 저장하지 않았습니다.</UiNotice>
       <dl class="detail-grid"><div><dt>제출 시각</dt><dd>{{ formatTime(phase.submittedAt) }}</dd></div></dl>
+      <button class="secondary-button" type="button" @click="load(true, true)">답변 수정</button>
     </template>
     <template v-else-if="current">
       <p class="eyebrow">{{ progressKnown ? `${step + 1} / ${steps.length} 단계` : `${step + 1}단계` }}</p>
@@ -321,13 +361,14 @@ const closedText = {
 
       <section v-if="current.kind === 'intro'" class="surface-card form-stack">
         <h2>작성 안내</h2>
-        <p>새로고침하면 처음부터 다시 작성해야 합니다.</p>
-        <p>상담 유형에 따라 질문이 달라집니다. 방문하시면 담당자가 답변을 다시 확인합니다. 제출한 뒤에는 이 화면에서 고칠 수 없습니다.</p>
+        <p>저장하지 않은 입력은 새로고침하면 사라집니다.</p>
+        <p>상담 유형에 따라 질문이 달라집니다. 방문하시면 담당자가 답변을 다시 확인합니다. 유효기간 안에는 제출한 답변을 수정할 수 있습니다.</p>
       </section>
 
       <section v-else-if="current.kind === 'photo'" class="surface-card form-stack">
         <h2>발톱 사진 · 선택</h2>
-        <p>사진 없이 제출할 수 있으며, 필요하면 방문하실 때 촬영합니다. 등록 완료한 사진 중 첨부를 선택한 사진만 질문지에 함께 제출합니다.</p>
+        <p v-if="editingVersion !== null">재제출할 때는 사진을 추가하거나 변경할 수 없습니다.</p>
+        <p v-else>사진 없이 제출할 수 있으며, 필요하면 방문하실 때 촬영합니다. 등록 완료한 사진 중 첨부를 선택한 사진만 질문지에 함께 제출합니다.</p>
       </section>
 
       <section v-else-if="current.kind === 'review'" class="form-stack">
@@ -397,14 +438,15 @@ const closedText = {
       </section>
 
       <UiNotice v-if="!concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" title="발톱 유형에서 올린 사진은 이번 답변에 첨부하지 않습니다" tone="warning">사진은 자동 삭제되지 않습니다. 아래 목록에서 필요 없는 사진을 삭제하거나, 발톱 유형을 다시 선택해 첨부할 수 있습니다.</UiNotice>
-      <MediaPanel v-if="token && mediaOpened" v-show="current.kind === 'photo' || !concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" :access="{ kind: 'public', token }" :disabled="locked" @state="mediaState = $event" />
-      <p v-if="current.kind === 'review' && concernTypes.includes('NAIL')" class="field-help">제출할 사진 {{ (frozenMediaIds ?? mediaState.readyIds).length }}장 · 등록 완료하고 첨부를 선택한 사진만 제출합니다.</p>
+      <MediaPanel v-if="token && mediaOpened && editingVersion === null" v-show="current.kind === 'photo' || !concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" :access="{ kind: 'public', token }" :disabled="locked" @state="mediaState = $event" />
+      <p v-if="current.kind === 'review' && concernTypes.includes('NAIL') && editingVersion === null" class="field-help">제출할 사진 {{ (frozenMediaIds ?? mediaState.readyIds).length }}장 · 등록 완료하고 첨부를 선택한 사진만 제출합니다.</p>
       <UiNotice v-if="mediaBlocksSubmit" title="사진 처리를 확인한 뒤 제출할 수 있습니다" tone="warning">사진 목록이나 처리 결과를 아직 확인하지 못했습니다. 사진 단계에서 목록을 다시 확인하고, 완료 확인 전 사진이 있으면 확인하거나 삭제해 주세요.</UiNotice>
       <div class="questionnaire-actions">
+        <button v-if="versionConflict" class="secondary-button" type="button" @click="load(true, true)">저장된 답변 불러오기</button>
         <button v-if="step > 0" class="secondary-button" type="button" :disabled="locked" @click="moveStep(-1)">이전</button>
         <button v-if="returnToReview && !isLast" class="secondary-button" type="button" :disabled="locked" @click="backToReview">답변 확인으로</button>
         <button v-if="!isLast" class="primary-button" type="button" @click="moveStep(1)">다음</button>
-        <button v-else class="primary-button" type="button" :disabled="submitting || mediaBlocksSubmit" @click="submit">{{ submitting ? '제출 중…' : unresolved ? '같은 답변으로 다시 확인' : '제출하기' }}</button>
+        <button v-else class="primary-button" type="button" :disabled="submitting || mediaBlocksSubmit || versionConflict" @click="submit">{{ submitting ? '제출 중…' : unresolved ? '같은 답변으로 다시 확인' : '제출하기' }}</button>
       </div>
     </template>
   </section>

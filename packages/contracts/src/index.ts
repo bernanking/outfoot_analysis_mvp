@@ -464,12 +464,14 @@ export const consultationPaths = {
   /** 담당자로 지정할 수 있는 기관 내 사용 중 시술자 목록. */
   assignees: "/consultation-assignees",
   questionnaireLinks: (consultationId: string) => `/consultations/${encodeURIComponent(consultationId)}/questionnaire-links`,
+  questionnaireLinkToken: (consultationId: string, linkId: string) =>
+    `/consultations/${encodeURIComponent(consultationId)}/questionnaire-links/${encodeURIComponent(linkId)}/token`,
   revokeQuestionnaireLink: (consultationId: string, linkId: string) =>
     `/consultations/${encodeURIComponent(consultationId)}/questionnaire-links/${encodeURIComponent(linkId)}/revoke`,
 } as const;
 
-/** 질문지 링크 유효 시간(P08 제안값, 운영 확인 전). 발급 시각부터 계산하며 서버(DB 시각)가 정합니다. */
-export const questionnaireLinkTtlHours = 72;
+/** 질문지 링크는 발급 시각부터 한국시간 달력 기준 1개월 동안 유효합니다. */
+export const questionnaireLinkTtlMonths = 1;
 /** 질문지 토큰: 32바이트 난수의 base64url(패딩 없음) 43자. DB에는 SHA-256 해시만 저장하고 원문은 발급 응답에 한 번만 담습니다(P39). */
 export const questionnaireTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 export const questionnaireTokenSchema = z.string().regex(questionnaireTokenPattern);
@@ -541,7 +543,7 @@ export type ConsultationResponse = z.infer<typeof consultationResponseSchema>;
 
 /**
  * POST /patients/:patientId/consultations(상담 접수, P37).
- * - practitionerId: 시술자는 생략하거나 본인 ID만(본인 담당), 관리자는 기관 내 사용 중 시술자 ID 필수.
+ * - 신규 접수는 시술자만 할 수 있습니다. practitionerId는 생략하거나 본인 ID를 보냅니다.
  * - expectedSequence: 화면이 본 다음 회차(환자 회차 응답의 nextSequence). 그사이 다른 접수가 저장됐으면 409 SEQUENCE_CONFLICT.
  * - requestKey: 이 접수 시도의 키(UUID, 화면이 만듦). 같은 키를 다시 보내면 새로 만들지 않고 처음 만든 상담을 돌려줍니다(응답 유실 뒤 재전송 안전).
  */
@@ -568,9 +570,11 @@ export type ConsultationMutationResponse = z.infer<typeof consultationMutationRe
  */
 export const questionnaireLinkIssueRequestSchema = z.strictObject({ expectedOpenLinkId: z.uuid().nullable() });
 export type QuestionnaireLinkIssueRequest = z.input<typeof questionnaireLinkIssueRequestSchema>;
-/** 발급 응답. token은 이 응답에만 담기며 다시 조회할 수 없습니다(서버는 해시만 저장, 응답은 no-store). */
+/** 발급 응답. 서버는 토큰 해시만 저장하며 응답은 no-store입니다. */
 export const questionnaireLinkIssueResponseSchema = z.object({ consultation: consultationDetailSchema, token: questionnaireTokenSchema });
 export type QuestionnaireLinkIssueResponse = z.infer<typeof questionnaireLinkIssueResponseSchema>;
+export const questionnaireLinkTokenResponseSchema = z.object({ token: questionnaireTokenSchema.nullable() });
+export type QuestionnaireLinkTokenResponse = z.infer<typeof questionnaireLinkTokenResponseSchema>;
 /** POST /consultations/:id/questionnaire-links/:linkId/revoke(직원 폐기). 이미 폐기된 링크면 changed=false입니다. 본문은 {}. */
 export const questionnaireLinkRevokeRequestSchema = z.strictObject({});
 export const questionnaireLinkRevokeResponseSchema = z.object({ consultation: consultationDetailSchema, changed: z.boolean() });
@@ -625,12 +629,12 @@ export type ConsultationSearchResponse = z.infer<typeof consultationSearchRespon
 
 // ── 공개 질문지(T07, 구현 제안 P40·P41) ─────────────────────────────────────────────
 // 환자는 직원 인증 없이 링크의 토큰으로만 접근합니다. 토큰은 경로·쿼리에 넣지 않고 JSON 본문(POST)으로 보내 게이트웨이 경로 기록에 남지 않게 합니다.
-// 응답에는 환자·상담 정보와 기존 답변을 담지 않고, 링크 상태와 작성할 질문지 버전만 담습니다(질문 정의는 웹이 같은 버전의 공유 정의를 씀).
+// 유효한 수정 링크는 해당 상담의 현재 답변과 개정 번호를 반환합니다. 고객 식별 정보와 다른 상담 정보는 반환하지 않습니다.
 
 export const publicQuestionnairePaths = {
   /** 링크 상태 확인(작성 시작·다시 열기). */
   open: "/public/questionnaire/open",
-  /** 원자적 제출(링크당 한 번, 같은 제출 키 재전송은 처음 결과). */
+  /** 최초 제출 또는 답변 갱신. 같은 링크와 제출 키를 다시 보내면 최초 결과를 반환합니다. */
   submit: "/public/questionnaire/submit",
 } as const;
 
@@ -642,14 +646,16 @@ export const publicQuestionnaireOpenRequestSchema = z.strictObject({ token: ques
 export type PublicQuestionnaireOpenRequest = z.input<typeof publicQuestionnaireOpenRequestSchema>;
 export const publicQuestionnaireOpenResponseSchema = z.object({
   state: publicQuestionnaireStateSchema,
-  /** 작성할 질문지 버전(OPEN일 때). 웹은 같은 버전의 공유 정의로 화면을 그리고, 다르면 새로 고침을 안내합니다. */
+  /** 작성 또는 수정 단계에 사용하는 질문지 정의 버전입니다. */
   definitionVersion: z.string().min(1).max(64).nullable(),
-  /** OPEN일 때 링크 만료 시각. */
+  /** 작성 또는 수정이 가능한 링크의 만료 시각입니다. */
   expiresAt: z.iso.datetime({ offset: true }).nullable(),
-  /** SUBMITTED일 때 제출 시각. */
+  /** 편집 가능한 최근 답변의 제출 시각입니다. */
   submittedAt: z.iso.datetime({ offset: true }).nullable(),
   /** REVOKED일 때 사유(재발급이면 새 링크가 있음). */
   revokeReason: questionnaireLinkRevokeReasonSchema.nullable(),
+  /** 유효한 링크에서만 그 상담의 최신 제출을 수정할 수 있습니다. */
+  revision: z.object({ version: z.int().positive(), answers: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.number(), z.boolean()])) }).optional(),
 });
 export type PublicQuestionnaireOpenResponse = z.infer<typeof publicQuestionnaireOpenResponseSchema>;
 
@@ -659,6 +665,7 @@ export const publicQuestionnaireSubmitRequestSchema = z.strictObject({
   token: questionnaireTokenSchema,
   /** 화면이 이 제출 시도마다 만든 키. 결과를 모르면 같은 키로 다시 보내 한 번만 저장합니다. */
   submissionKey: z.uuid(),
+  expectedSubmissionVersion: z.int().positive().optional(),
   definitionVersion: z.string().min(1).max(64),
   /** 문항 ID → 답. 형식·분기·필수·허용값은 서버가 같은 버전 정의로 다시 검증합니다. */
   answers: z.record(z.string().max(40), z.unknown()),

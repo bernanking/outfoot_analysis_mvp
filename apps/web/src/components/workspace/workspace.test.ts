@@ -10,7 +10,7 @@ import { button, deferred, mountWorkspace, savedWork } from "./workspaceTest";  
 import { useSessionStore } from "../../stores/session";
 
 describe("상담 작업 공간", () => {
-  it("요약 재조회 실패는 지난 성공 대신 확인 불가이며 세션 종료 후 늦은 요약은 버린다", async () => {
+  it("단계 재조회 실패는 지난 성공 대신 확인 불가이며 세션 종료 후 늦은 상태는 버린다", async () => {
     const { wrapper, api, pinia, auth } = await mountWorkspace({ route: "visit" });
     api.getConsultationWork.mockResolvedValueOnce(workFixture());
     api.getWorkSteps.mockRejectedValueOnce(new Error("offline"));
@@ -19,7 +19,6 @@ describe("상담 작업 공간", () => {
     expect(wrapper.get('[data-test="step-rail"]').text()).toContain("일부 확인 불가");
     const late = deferred<Awaited<ReturnType<typeof api.getWorkSteps>>>(); api.getWorkSteps.mockReturnValueOnce(late.promise);
     await button(wrapper, "단계 상태 다시 확인").trigger("click");
-    await button(wrapper, "요약·주의").trigger("click");
     useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken); await flushPromises();
     late.resolve({ capture: null, ai: "SUCCEEDED_CURRENT", footprint: "SUCCEEDED_CURRENT", result: { state: "FINALIZED", revision: 99, inputCurrentness: "CURRENT" } }); await flushPromises();
     expect(wrapper.text()).not.toContain("합성 환자 다"); expect(wrapper.text()).not.toContain("확정 r99");
@@ -47,7 +46,9 @@ describe("상담 작업 공간", () => {
   it("가로 단계 막대는 짧은 이름·상태와 전체 접근성 이름을 유지한다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit" });
     const bar = wrapper.get('[data-test="step-bar"]'); const links = bar.findAll("a");
-    expect(links.map(link => link.get(".step-bar-label").text())).toEqual(["1 접수", "2 사전질문", "3 방문상담", "4 AI 종합분석"]); expect(bar.findAll('[aria-current="step"]')).toHaveLength(1);
+    expect(links.map(link => link.get(".step-number").text())).toEqual(["1", "2", "3", "4"]);
+    expect(links.map(link => link.get(".step-label").text())).toEqual(["접수", "사전질문", "방문상담", "AI 종합분석"]);
+    expect(bar.findAll('[aria-current="step"]')).toHaveLength(1);
     expect(links[3]!.attributes("aria-label")).toBe("4 AI 종합분석 · 요청 전");
   });
   const jobStates = [null, "NONE", "NOT_CONFIGURED", "RUNNING", "SUCCEEDED_CURRENT", "SUCCEEDED_CHANGED", "FAILED", "UNKNOWN"] as const;
@@ -74,34 +75,41 @@ describe("상담 작업 공간", () => {
     expect(stepStatusText("capture", null, { capture: { left: "FILE", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 }, footprint: null, ai: null, result: null })).toBe("왼쪽만 등록됨");
     expect(stepStatusText("result", null, null)).toBe("확인 불가");
   });
-  it("정보 줄에 환자·회차·상담일·유형·담당·단계·주의·저장 상태를 한 줄로 보여 주고 주의 목록은 요약 패널에만 있다", async () => {
-    const { wrapper } = await mountWorkspace({ route: "visit" });
-    const bar = wrapper.find('[data-test="context-bar"]').text();
-    for (const part of ["합성 환자 다", "1회", "발톱 + 통증·인솔", "시술자 이", "방문상담", "주의 미확인 2"]) expect(bar).toContain(part);
-    expect(wrapper.findAll('[data-test="safety-list"]')).toHaveLength(1);
-    expect(wrapper.find('[data-test="summary-panel"] [data-test="safety-list"]').exists()).toBe(true);
+  it("상단에 고객명, 마스킹한 연락처, 상담등록일, 회차만 순서대로 표시한다", async () => {
+    const { wrapper, api } = await mountWorkspace({ route: "visit" });
+    const work = workFixture();
+    work.consultation.patient.phone = { status: "AVAILABLE", masked: "010-****-1201" };
+    api.getConsultationWork.mockResolvedValueOnce(work);
+    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    const bar = wrapper.get('[data-test="context-bar"]');
+    expect(bar.get("h1").text()).toBe("합성 환자 다");
+    expect(bar.findAll(".context-label").map(label => label.text())).toEqual(["고객명", "연락처", "상담등록일", "회차"]);
+    expect(bar.findAll("dt").map(term => term.text())).toEqual(["연락처", "상담등록일", "회차"]);
+    expect(bar.findAll("dd").map(value => value.text())).toEqual(["010-****-1201", "2026. 10. 08.", "1회"]);
+    expect(bar.find("button, [role=status], .status-badge").exists()).toBe(false);
+    for (const text of ["발톱", "시술자 이", "방문상담", "주의 미확인"]) expect(bar.text()).not.toContain(text);
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("확인 2");
   });
   it("원답 없는 상담은 판정 불가로 표시하고 방문 입력 대신 링크 관리로 안내한다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", submission: null });
-    expect(wrapper.find('[data-test="context-bar"]').text()).toContain("판정 불가 · 원답 없음");
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("제출 대기");
     expect(wrapper.find('[data-test="step-body"]').text()).toContain("질문지 링크");
   });
   it("담당 외 시술자는 방문 화면에서 조회 전용 표시만 보고 저장 버튼이 없다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", role: "PRACTITIONER", canSave: false });
-    expect(wrapper.find('[data-test="context-bar"]').text()).toContain("조회 전용");
+    expect(wrapper.find('[data-test="workspace-tools"]').text()).toContain("조회 전용");
     expect(wrapper.find('[data-test="work-action-bar"] .primary-button').exists()).toBe(false);
   });
   it("관리자는 서버가 canSave=true를 주면 방문 저장 버튼이 보인다(최종확정 제한은 ⑥에서만)", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", role: "ADMIN", canSave: true });
-    expect(wrapper.find('[data-test="context-bar"]').text()).not.toContain("조회 전용");
+    expect(wrapper.find('[data-test="workspace-tools"]').text()).not.toContain("조회 전용");
     expect(wrapper.get('[data-test="work-action-bar"] .primary-button').text()).toBe("확인 완료로 저장");
   });
-  it("제출은 있으나 정의 버전을 지원하지 않으면 '판정 불가 · 지원하지 않는 질문지'로 표시한다", async () => {
+  it("제출은 있으나 정의 버전을 지원하지 않으면 사전질문 단계에 판정 불가를 표시한다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", definitionVersion: "unsupported-v0" });
-    expect(wrapper.get('[data-test="context-bar"]').text()).toContain("판정 불가 · 지원하지 않는 질문지");
-    expect(wrapper.get('[data-test="context-bar"]').text()).not.toContain("주의 없음");
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("판정 불가");
   });
-  it("재조회 실패 뒤에는 마지막 값 경고가 보이고, 정보 줄의 '현재 저장값 불러오기'로 다시 불러온다", async () => {
+  it("재조회 실패 뒤에는 마지막 값 경고가 보이고, 상담 본문의 '현재 저장값 불러오기'로 다시 불러온다", async () => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
     api.getConsultationWork.mockRejectedValueOnce(new Error("offline"));
     await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();

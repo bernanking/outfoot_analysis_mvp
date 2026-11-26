@@ -1,5 +1,4 @@
-import type { ConsultationDetail, ConsultationListItem, ConsultationWorkResponse, QuestionnaireLinkState } from "@outfoot/contracts";
-import { definitionByVersion } from "@outfoot/questionnaire-definitions";
+import type { ConsultationDetail, ConsultationListItem, QuestionnaireLinkState } from "@outfoot/contracts";
 import { ApiError } from "../../services/http";
 import { concernText } from "../patients/patientFormat";
 
@@ -16,8 +15,6 @@ export function linkBadge(link: { state: QuestionnaireLinkState; expiresAt: stri
   if (link.state === "REVOKED") return { label: "폐기", tone: "warning" };
   return { label: "제출 완료", tone: "success" };
 }
-
-export const revokeReasonLabel = { REISSUED: "재발급으로 폐기", REVOKED_BY_STAFF: "직접 폐기" } as const;
 
 /** 상담 유형: 환자 선택(질문지 제출 전이면 환자 미선택)과 시술자 확인을 나눠 보여 줍니다. */
 export function consultationTypeText(item: Pick<ConsultationListItem, "concernTypes">): string {
@@ -56,11 +53,4 @@ export function safetyBadge(item: { safetyFlagCount?: number | null; unreviewedS
 }
 export function safetySummary(item: { safetyFlagCount?: number | null; unreviewedSafetyFlagCount?: number | null }): string {
   return safetyBadge(item).label;
-}
-/** 작업 공간용. 서버가 보낸 제출 원답(work.submission)과 정의 버전 지원 여부로만 사유를 구분합니다. */
-export function workSafetyBadge(work: Pick<ConsultationWorkResponse, "submission" | "safetyFlags">): SafetyBadge {
-  if (!work.submission) return { label: "판정 불가 · 원답 없음", tone: "unavailable" };
-  if (!definitionByVersion(work.submission.definitionVersion)) return { label: "판정 불가 · 지원하지 않는 질문지", tone: "unavailable" };
-  const unconfirmed = work.safetyFlags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length;
-  return safetyBadge({ safetyFlagCount: work.safetyFlags.length, unreviewedSafetyFlagCount: unconfirmed });
 }

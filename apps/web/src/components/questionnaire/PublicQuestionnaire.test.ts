@@ -73,6 +73,27 @@ async function fillAll(wrapper: VueWrapper, type: "NAIL" | "PAIN_INSOLE" | "BOTH
 }
 const submits = (api: ReturnType<typeof installFakePublicQuestionnaireApi>) => api.state.requests.filter((item) => item.path === "/public/questionnaire/submit");
 
+it("reopens saved answers and replaces them on a deliberate second submission", async () => {
+  const api = installFakePublicQuestionnaireApi();
+  const first = await open();
+  await fillAll(first, "NAIL");
+  await click(first, "제출하기");
+  expect(first.get("h1").text()).toBe("답변이 접수되었습니다");
+
+  const reopened = await open();
+  await click(reopened, "답변 수정");
+  for (let index = 0; index < 10 && !reopened.find("#answer-C02").exists(); index++) await click(reopened, "다음");
+  const complaint = reopened.get<HTMLTextAreaElement>("#answer-C02");
+  expect(complaint.element.value).toBe("합성 답변 문구");
+  await complaint.setValue("변경한 합성 답변");
+  for (let index = 0; index < 20 && button(reopened, "다음"); index++) await click(reopened, "다음");
+  await click(reopened, "제출하기");
+  expect(reopened.get("h1").text()).toBe("답변이 접수되었습니다");
+  expect(submits(api)[1]!.body).toMatchObject({ expectedSubmissionVersion: 1, answers: { C02: "변경한 합성 답변" } });
+  expect(submits(api)[1]!.body?.submissionKey).not.toBe(submits(api)[0]!.body?.submissionKey);
+  expect(api.state.submission).toMatchObject({ version: 2, answers: { C02: "변경한 합성 답변" } });
+});
+
 describe("공개 질문지 열기(T07)", () => {
   it("reads the token only from the address fragment, sends it in the body without staff authorization, and opens the intro", async () => {
     const api = installFakePublicQuestionnaireApi();
@@ -439,12 +460,12 @@ describe("Task20 공개 질문지 재배치", () => {
   });
   it("안내에 새로고침 안내를 한 번 두고 첫 이전 버튼과 본문 live를 제거한다", async () => {
     installFakePublicQuestionnaireApi(); const wrapper = await open();
-    expect(wrapper.text().split("새로고침하면 처음부터 다시 작성해야 합니다.")).toHaveLength(2);
+    expect(wrapper.text().split("저장하지 않은 입력은 새로고침하면 사라집니다.")).toHaveLength(2);
     expect(button(wrapper, "이전")).toBeUndefined();
     expect(wrapper.get(".questionnaire-body").attributes("aria-live")).toBeUndefined();
     await click(wrapper, "다음");
     expect(button(wrapper, "이전")).toBeDefined();
-    expect(wrapper.text()).not.toContain("새로고침하면 처음부터 다시 작성해야 합니다.");
+    expect(wrapper.text()).not.toContain("저장하지 않은 입력은 새로고침하면 사라집니다.");
   });
   it("상담 유형은 바깥 카드 안에 제목과 설명이 있는 세 선택 카드다", async () => {
     const { wrapper } = await content(); const card = wrapper.get('[data-question-id="C01"]');

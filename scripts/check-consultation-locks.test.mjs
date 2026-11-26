@@ -23,7 +23,9 @@ test("makes target and admin IDs whose PostgreSQL uuid order matches the request
 test("fails deadlocks, timeouts, unserialized runs and unexpected results; passes only the expected serialized outcome", () => {
   const base = { timedOut: false, waited: true, errors: [], consultation: "OK", account: "OK" };
   assert.equal(judgeLockCase({ first: "consultation", accountOp: "deactivate" }, base).ok, true);
-  assert.equal(judgeLockCase({ first: "account", accountOp: "deactivate" }, { ...base, consultation: "VALIDATION_ERROR" }).ok, true);
+  assert.equal(judgeLockCase({ first: "account", accountOp: "deactivate", consultationOp: "reassign" }, { ...base, consultation: "VALIDATION_ERROR" }).ok, true);
+  assert.equal(judgeLockCase({ first: "account", accountOp: "deactivate", consultationOp: "create" }, { ...base, consultation: "ACCOUNT_DISABLED" }).ok, true);
+  assert.equal(judgeLockCase({ first: "account", accountOp: "promote", consultationOp: "create" }, { ...base, consultation: "FORBIDDEN" }).ok, true);
   assert.deepEqual(judgeLockCase({ first: "consultation", accountOp: "deactivate" }, { ...base, errors: ["40P01"], account: "40P01" }), { ok: false, reason: "교착 40P01" });
   assert.equal(judgeLockCase({ first: "consultation", accountOp: "promote" }, { ...base, timedOut: true }).ok, false);
   assert.equal(judgeLockCase({ first: "consultation", accountOp: "promote" }, { ...base, waited: false }).ok, false);

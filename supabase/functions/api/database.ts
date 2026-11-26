@@ -166,6 +166,14 @@ function withSafetyCounts<T extends SafetyInputs>({ safetySubmission, safetyVisi
     unreviewedSafetyFlagCount: supported ? flags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length : null };
 }
 // 상담 별칭 c의 같은 SQL snapshot에서 원답과 최신 방문 확인값을 가져옵니다(추가 네트워크 조회 없음).
+const latestPatientTypes = (tx: Transaction): Fragment => tx`
+  (select array(select jsonb_array_elements_text(s.answers -> 'C01'))
+   from public.questionnaire_submissions s
+   where s.organization_id = c.organization_id and s.consultation_id = c.id and jsonb_typeof(s.answers -> 'C01') = 'array')`;
+const submissionMedia = (tx: Transaction): Fragment => tx`coalesce(
+  (select array_agg(m.id order by m.id) from public.media_assets m
+   where m.organization_id = s.organization_id and m.consultation_id = s.consultation_id and m.submission_id = s.id
+     and (s.revision = 1 or s.answers -> 'C01' ? 'NAIL')), '{}')`;
 const safetyColumns = (tx: Transaction): Fragment => tx`
   (select jsonb_build_object('definitionVersion', s.definition_version, 'answers', s.answers)
     from public.questionnaire_submissions s where s.organization_id = c.organization_id and s.consultation_id = c.id) as "safetySubmission",
@@ -331,7 +339,7 @@ export function createPostgresPatientStore(sql: Sql, { addresses = false, addres
         const rows = await tx<(Omit<PatientConsultationRecord, "createdAt"> & { createdAt: Date } & SafetyInputs)[]>`
           select c.id::text as "id", c.sequence as "sequence", c.status as "status", c.final_decision as "finalDecision", c.created_at as "createdAt",
             c.practitioner_id::text as "practitionerId", u.display_name as "practitionerName",
-            coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+            coalesce(${latestPatientTypes(tx)}, (select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
               where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PATIENT_SELECTED'), '{}') as "patientSelected",
             coalesce((select v.confirmed_types from public.visit_records v
               where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
@@ -377,7 +385,7 @@ function toView(row: ViewRow): ConsultationListRow {
 
 /**
  * 상담 접수·조회·담당자·질문지 링크(T06)의 DB 연산. 모든 쿼리는 withApiRole 안(서버 전용 역할, 트랜잭션)에서 실행하며 판단은 @outfoot/api-core가 합니다.
- * 열 목록은 마이그레이션 20261006120000_t06_consultations.sql에서 outfoot_api에 연 열과 같아야 합니다. 링크의 토큰 해시는 쓰기만 하고 읽지 않습니다.
+ * 링크의 토큰 해시는 행 데이터로 돌려주지 않습니다.
  * 링크 만료(expired)는 DB 벽시계(clock_timestamp)로 판단하여 잠금 대기 시간을 포함합니다.
  */
 // Shared by search and queue counts; keep the latest-link order and wall-clock expiry identical.
@@ -391,9 +399,9 @@ const latestConsultationLink = (tx: Transaction) => tx`
       order by l.created_at desc, l.id desc limit 1
     ) ll on true`;
 const linkStateSql = (tx: Transaction) => tx`case
-  when ll.submitted_at is not null then 'SUBMITTED'
   when ll.revoked_at is not null then 'REVOKED'
   when ll.expired then 'EXPIRED'
+  when ll.submitted_at is not null then 'SUBMITTED'
   when ll.id is not null then 'ACTIVE' else null end`;
 // Display grouping only. questionnaireLinkState() and workQueueOf() define the same precedence.
 const workQueueSql = (tx: Transaction) => tx`case
@@ -422,7 +430,7 @@ export function consultationOperations() {
     select ${columns(tx)},
       p.name as "patientName", p.phone_encrypted as "patientPhoneEncrypted",
       u.display_name as "practitionerName", u.role as "practitionerRole", u.status as "practitionerStatus",
-      coalesce((select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
+      coalesce(${latestPatientTypes(tx)}, (select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
         where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PATIENT_SELECTED'), '{}') as "patientSelected",
       coalesce((select v.confirmed_types from public.visit_records v
         where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
@@ -511,15 +519,27 @@ export function consultationOperations() {
         for update of l`;
       return row ? toLink(row) : null;
     },
-    async hasSubmittedLink(organizationId, consultationId) {
+    async hasUnexpiredSubmittedLink(organizationId, consultationId) {
       const [row] = await tx<{ submitted: boolean }[]>`
         select exists (select 1 from public.questionnaire_links where organization_id = ${organizationId}::uuid and consultation_id = ${consultationId}::uuid
-          and submitted_at is not null) as submitted`;
+          and submitted_at is not null and expires_at > clock_timestamp()) as submitted`;
       return row.submitted;
     },
     async lockLink(organizationId, consultationId, linkId) {
       // 열린 링크만 잠글 수 있습니다(서버 역할의 수정 정책이 폐기·제출된 링크를 대상에서 뺌). 폐기·제출된 링크는 이 역할로 바꿀 수 없으므로 잠그지 않고 읽습니다.
       return (await linkById(tx, organizationId, consultationId, linkId, true)) ?? linkById(tx, organizationId, consultationId, linkId, false);
+    },
+    async matchesCurrentLinkToken(organizationId, consultationId, linkId, tokenHash) {
+      const [row] = await tx<{ matches: boolean }[]>`
+        select exists (
+          select 1 from (
+            select id, token_hash, revoked_at, expires_at from public.questionnaire_links
+            where organization_id = ${organizationId}::uuid and consultation_id = ${consultationId}::uuid
+            order by created_at desc, id desc limit 1
+          ) latest
+          where id = ${linkId}::uuid and token_hash = ${tokenHash} and revoked_at is null and expires_at > clock_timestamp()
+        ) as matches`;
+      return row.matches;
     },
     async revokeLink(linkId, input) {
       const [row] = await tx<LinkRow[]>`
@@ -534,7 +554,7 @@ export function consultationOperations() {
       const [row] = await tx<LinkRow[]>`
         insert into public.questionnaire_links as l (id, organization_id, consultation_id, token_hash, issued_by, expires_at)
         values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.consultationId}::uuid, ${input.tokenHash}, ${input.issuedBy}::uuid,
-          now() + make_interval(hours => ${input.ttlHours}::int))
+          ((now() at time zone 'Asia/Seoul') + make_interval(months => ${input.ttlMonths}::int)) at time zone 'Asia/Seoul')
         returning ${linkColumns(tx)}`;
       return toLink(row);
     },
@@ -581,6 +601,7 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
           filter.concernType !== undefined ? tx`${filter.concernType} = any(coalesce(
             (select v.confirmed_types from public.visit_records v
               where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
+            ${latestPatientTypes(tx)},
             (select array_agg(distinct t.concern_type) from public.consultation_concern_types t
               where t.organization_id = c.organization_id and t.consultation_id = c.id), '{}'::text[]))` : null,
           filter.safety !== undefined ? safetyFilter(tx, filter.safety) : null,
@@ -637,8 +658,7 @@ export function createPostgresVisitStore(sql: Sql): VisitStore {
       async readSubmission(organizationId, consultationId) {
         const [row] = await tx<(Omit<ConsultationSubmission, "submittedAt"> & { submittedAt: Date })[]>`
           select s.id::text as "id", s.definition_version as "definitionVersion", s.answers as "answers", s.submitted_at as "submittedAt",
-            coalesce((select array_agg(m.id::text order by m.id) from public.media_assets m
-              where m.organization_id = s.organization_id and m.consultation_id = s.consultation_id and m.submission_id = s.id), '{}') as "mediaIds"
+            ${submissionMedia(tx)} as "mediaIds"
           from public.questionnaire_submissions s
           where s.organization_id = ${organizationId}::uuid and s.consultation_id = ${consultationId}::uuid`;
         return row ? { ...row, submittedAt: row.submittedAt.toISOString() } : null;
@@ -726,22 +746,42 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
         and l.expires_at > clock_timestamp() for update of l`;
       return rows.length === 1;
     },
-    async findSubmission(consultationId) {
+    async findSubmission(consultationId, replay) {
+      if (replay) {
+        const [row] = await tx<SubmissionRow[]>`
+          select s.id::text as "id", r.link_id::text as "linkId", r.submission_key::text as "submissionKey",
+            s.definition_version as "definitionVersion", r.submitted_at as "submittedAt"
+          from public.questionnaire_submission_requests r join public.questionnaire_submissions s on s.id = r.submission_id
+          where s.consultation_id = ${consultationId}::uuid and r.link_id = ${replay.linkId}::uuid and r.submission_key = ${replay.submissionKey}::uuid`;
+        return row ? toSubmission(row) : null;
+      }
       const [row] = await tx<SubmissionRow[]>`
-        select id::text as "id", link_id::text as "linkId", submission_key::text as "submissionKey", definition_version as "definitionVersion",
-          submitted_at as "submittedAt"
-        from public.questionnaire_submissions where consultation_id = ${consultationId}::uuid`;
+        select s.id::text as "id", s.link_id::text as "linkId", s.submission_key::text as "submissionKey",
+          s.definition_version as "definitionVersion", s.submitted_at as "submittedAt", s.answers as "answers", s.revision
+        from public.questionnaire_submissions s where s.consultation_id = ${consultationId}::uuid`;
       return row ? toSubmission(row) : null;
     },
     async insertSubmission(input) {
-      // 공개 경로는 원답(answers)을 돌려받지 않습니다(T08의 직원 전용 조회에만 원답 열을 사용).
-      const [row] = await tx<SubmissionRow[]>`
-        insert into public.questionnaire_submissions (id, organization_id, consultation_id, link_id, definition_version, submission_key, answers)
-        values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.consultationId}::uuid, ${input.linkId}::uuid, ${input.definitionVersion},
-          ${input.submissionKey}::uuid, ${tx.json(input.answers as postgres.JSONValue)})
-        returning id::text as "id", link_id::text as "linkId", submission_key::text as "submissionKey", definition_version as "definitionVersion",
-          submitted_at as "submittedAt"`;
-      return toSubmission(row);
+      const answers = tx.json(input.answers as postgres.JSONValue);
+      const [row] = input.expectedRevision === undefined
+        ? await tx<{ submittedAt: Date }[]>`
+          insert into public.questionnaire_submissions (id, organization_id, consultation_id, link_id, definition_version, submission_key, answers)
+          values (${input.id}::uuid, ${input.organizationId}::uuid, ${input.consultationId}::uuid, ${input.linkId}::uuid, ${input.definitionVersion}, ${input.submissionKey}::uuid, ${answers})
+          returning submitted_at as "submittedAt"`
+        : await tx<{ submittedAt: Date }[]>`
+          update public.questionnaire_submissions set answers = ${answers}, revision = revision + 1,
+            submitted_at = clock_timestamp(), edit_link_id = ${input.linkId}::uuid
+          where id = ${input.id}::uuid and organization_id = ${input.organizationId}::uuid
+            and consultation_id = ${input.consultationId}::uuid and revision = ${input.expectedRevision}
+          returning submitted_at as "submittedAt"`;
+      if (!row) throw new Error("질문지 제출 저장 실패");
+      await tx`insert into public.questionnaire_submission_requests (link_id, submission_key, submission_id, submitted_at)
+        values (${input.linkId}::uuid, ${input.submissionKey}::uuid, ${input.id}::uuid, ${row.submittedAt})`;
+      if (input.expectedRevision !== undefined) {
+        await tx`update public.consultations set version = version + 1
+          where id = ${input.consultationId}::uuid and organization_id = ${input.organizationId}::uuid`;
+      }
+      return { id: input.id, linkId: input.linkId, submissionKey: input.submissionKey, definitionVersion: input.definitionVersion, submittedAt: row.submittedAt.toISOString() };
     },
     async validateSubmissionMedia(input) {
       if (input.mediaIds.length > 4 || new Set(input.mediaIds).size !== input.mediaIds.length) return false;

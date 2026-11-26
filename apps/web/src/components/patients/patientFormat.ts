@@ -2,6 +2,14 @@ import type { ConcernType, ConsultationStatus, FinalDecision, PatientAddress, Pa
 
 // 환자 화면(T05) 표시 형식. 성별 값·문구는 O03 확정 전 구현 제안입니다.
 
+export const patientListColumns = [
+  { key: "date", label: "등록일", class: "num" },
+  { key: "name", label: "이름" },
+  { key: "phone", label: "전화번호", class: "num" },
+  { key: "sex", label: "성별", class: "desktop-only" },
+  { key: "rounds", label: "회차", class: "desktop-only num" },
+];
+
 export const sexOptions: ReadonlyArray<{ value: PatientSex; label: string }> = [
   { value: "FEMALE", label: "여성" }, { value: "MALE", label: "남성" }, { value: "UNDISCLOSED", label: "응답 안 함" },
 ];

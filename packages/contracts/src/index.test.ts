@@ -6,7 +6,7 @@ import {
   formatPatientPhone, loginIdSchema, loginIdToAuthEmail, looksLikePhone, maskPatientPhone, meResponseSchema, normalizeLoginId, normalizePatientPhone,
   patientCreateRequestSchema, patientDuplicateCandidateLimit, patientPhoneSummarySchema, patientSearchRequestSchema, patientUpdateRequestSchema,
   consultationCreateRequestSchema, consultationPaths, consultationSearchRequestSchema, consultationUpdateRequestSchema, questionnaireLinkIssueRequestSchema,
-  questionnaireLinkPath, questionnaireLinkSummarySchema, questionnaireLinkTtlHours, questionnaireTokenPattern,
+  questionnaireLinkPath, questionnaireLinkSummarySchema, questionnaireLinkTtlMonths, questionnaireTokenPattern,
   publicQuestionnaireOpenRequestSchema, publicQuestionnaireOpenResponseSchema, publicQuestionnairePaths, publicQuestionnaireSubmitMaxBytes,
   publicQuestionnaireSubmitRequestSchema, publicQuestionnaireSubmitResponseSchema,
 } from "./index";
@@ -211,7 +211,7 @@ describe("consultation contracts (T06)", () => {
     expect(questionnaireTokenPattern.test(token)).toBe(true);
     expect(questionnaireLinkPath(token)).toBe(`/q#${token}`);
     expect(() => questionnaireLinkPath("short")).toThrow();
-    expect(questionnaireLinkTtlHours).toBe(72);
+    expect(questionnaireLinkTtlMonths).toBe(1);
     const summary = questionnaireLinkSummarySchema.parse({
       id: uuid, state: "ACTIVE", issuedAt: "2026-10-06T00:00:00.000Z", expiresAt: "2026-10-09T00:00:00.000Z", revokedAt: null, revokeReason: null,
       submittedAt: null, issuedBy: { id: uuid, displayName: "합성" }, token, tokenHash: "x",

@@ -58,11 +58,19 @@ export const consultationRoutes: readonly ApiRoute[] = [
   },
   {
     name: "consultations.links.issue", method: "POST", path: "/consultations/:consultationId/questionnaire-links", access: "staff",
-    // 응답의 token은 원문이 담기는 유일한 곳입니다. 로그에는 경로 이름만 남고 본문·토큰은 남지 않습니다(app.ts).
+    // 로그에는 경로 이름만 남고 본문·토큰은 남지 않습니다(app.ts).
     handle: async ({ principal, services, params, readJson, requestId }) => {
       const service = consultations(services);
       const consultationId = idParam(params, "consultationId", "consultation");
       return { status: 201, body: { data: await service.issueLink(principal, consultationId, await readJson(), requestId) } };
+    },
+  },
+  {
+    name: "consultations.links.token", method: "GET", path: "/consultations/:consultationId/questionnaire-links/:linkId/token", access: "staff",
+    handle: async ({ principal, services, params }) => {
+      const consultationId = idParam(params, "consultationId", "consultation");
+      const linkId = idParam(params, "linkId", "link");
+      return { status: 200, body: { data: await consultations(services).recoverLink(principal, consultationId, linkId) } };
     },
   },
   {

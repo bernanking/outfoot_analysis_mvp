@@ -1,21 +1,14 @@
 import {
-  publicQuestionnaireOpenRequestSchema, publicQuestionnaireSubmitRequestSchema, questionnaireTokenPattern,
+  publicQuestionnaireOpenRequestSchema, publicQuestionnaireOpenResponseSchema, publicQuestionnaireSubmitRequestSchema, questionnaireTokenPattern,
   type PublicQuestionnaireOpenResponse, type PublicQuestionnaireState, type PublicQuestionnaireSubmitResponse,
 } from "@outfoot/contracts";
-import { currentQuestionnaire, validateAnswers, type QuestionnaireDefinition } from "@outfoot/questionnaire-definitions";
+import { currentQuestionnaire, definitionByVersion, validateAnswers, type QuestionnaireDefinition } from "@outfoot/questionnaire-definitions";
 import { RouteError } from "../../errors.ts";
-import type { PublicQuestionnaireLink, PublicQuestionnaireStore, PublicQuestionnaireTransaction, QuestionnaireSubmissionRecord } from "../../ports.ts";
+import type { PublicQuestionnaireLink, PublicQuestionnaireStore, PublicQuestionnaireTransaction } from "../../ports.ts";
 import { hashQuestionnaireToken } from "../consultations/questionnaireToken.ts";
 import { parseRequestBody } from "../shared/requestBody.ts";
 
-// 공개 질문지(T07, 구현 제안 P40~P42). 환자는 직원 인증 없이 링크 토큰으로만 들어오며, 토큰은 JSON 본문으로 받습니다(경로·쿼리에 없음).
-// - 토큰 원문은 저장·기록하지 않고 SHA-256으로만 링크를 찾습니다. 형식이 틀리거나 없는 토큰·지운 상담은 같은 404로 답합니다(존재 여부 구분 없음).
-// - 응답에는 환자·상담 정보와 기존 답변을 담지 않습니다. 상태(OPEN·SUBMITTED·EXPIRED·REVOKED·CLOSED)와 작성할 질문지 버전만 줍니다.
-// - 제출은 상담 행 공유 잠금 → 열린 링크 배타 잠금 순서로 한 트랜잭션에서 원답 저장·링크 제출 기록·환자 선택 유형·감사 기록을 합니다.
-//   같은 제출 키 재전송(응답 유실·두 번 누름)은 처음 결과(200 created=false)를, 다른 제출 키는 409를 돌려줍니다. 상담마다 제출은 한 번입니다(P42).
-// - 제출이 없는 기존 상담의 환자 유형은 C01과 정확히 같을 때만 재사용합니다. 다르면 409로 거부하며 기존 유형을 바꾸거나 합치지 않습니다(P42 호환 제안).
-// - 원답은 서버가 같은 버전 정의로 다시 검증·정리한 값만 저장합니다(숨은 조건부 답변·알 수 없는 문항·허용되지 않은 값 거부).
-
+// 같은 상담의 제출은 상담 행 잠금으로 직렬화합니다. 다시 제출하면 같은 행의 답변과 개정 번호를 갱신합니다.
 export interface PublicQuestionnaireServiceDeps {
   store: PublicQuestionnaireStore;
   /** 새 제출에 쓰는 정의(기본 현재 버전). 테스트에서만 바꿉니다. */
@@ -36,14 +29,13 @@ const fieldMessages: Record<string, string> = {
 };
 const notFound = (detail: string) => new RouteError(404, "NOT_FOUND", { detail });
 
-/** 링크 상태 판단. 제출이 가장 먼저이고(제출 뒤 만료돼도 제출됨), 지운 상담은 상태를 알리지 않습니다(null → 404). */
+/** 유효 기간과 현재 상담 단계가 공개 수정 권한을 결정합니다. */
 export function publicQuestionnaireStateOf(link: PublicQuestionnaireLink): PublicQuestionnaireState | null {
   if (link.consultationDeleted) return null;
-  if (link.submittedAt) return "SUBMITTED";
   if (link.revokedAt) return "REVOKED";
   if (link.expired) return "EXPIRED";
   if (!link.organizationActive || link.consultationStatus !== "QUESTIONNAIRE") return "CLOSED";
-  return "OPEN";
+  return link.submittedAt ? "SUBMITTED" : "OPEN";
 }
 
 const closedError: Record<Exclude<PublicQuestionnaireState, "OPEN" | "SUBMITTED">, RouteError> = {
@@ -67,30 +59,34 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
     return link;
   }
 
-  /** 이미 제출된 링크: 같은 제출 키면 처음 결과, 다르면 409(덮어쓰지 않음). */
-  function settledSubmission(existing: QuestionnaireSubmissionRecord | null, submissionKey: string) {
-    if (existing && existing.submissionKey === submissionKey) {
-      return { status: 200 as const, data: { submittedAt: existing.submittedAt, created: false }, logDetail: "questionnaire:submission_replayed" };
-    }
-    throw new RouteError(409, "QUESTIONNAIRE_ALREADY_SUBMITTED", { detail: "questionnaire:already_submitted" });
-  }
+  const editableDefinition = (previousVersion?: string) =>
+    previousVersion && previousVersion !== definition.version ? definitionByVersion(previousVersion) : definition;
 
   return {
     async open(body) {
       if (!hasTokenShape(body)) throw notFound("questionnaire:token_format");
       const input = parseRequestBody(publicQuestionnaireOpenRequestSchema, body, fieldMessages);
-      const link = await findLink(input.token);
-      const state = publicQuestionnaireStateOf(link)!;
-      return {
-        data: {
-          state,
-          definitionVersion: state === "OPEN" ? definition.version : null,
-          expiresAt: state === "OPEN" ? link.expiresAt : null,
-          submittedAt: state === "SUBMITTED" ? link.submittedAt : null,
-          revokeReason: state === "REVOKED" ? link.revokeReason : null,
-        },
-        logDetail: `questionnaire:open:${state.toLowerCase()}`,
-      };
+      const found = await findLink(input.token);
+      return deps.store.transaction(async tx => {
+        const consultation = await tx.lockConsultation(found.organizationId, found.consultationId);
+        const link = consultation && !consultation.deleted ? await tx.readLink(found.linkId) : null;
+        const state = link && publicQuestionnaireStateOf(link);
+        if (!link || !state) throw notFound("questionnaire:not_found");
+        const editable = state === "OPEN" || state === "SUBMITTED";
+        const previous = editable ? await tx.findSubmission(link.consultationId) : null;
+        const editDefinition = editable ? editableDefinition(previous?.definitionVersion) : undefined;
+        return {
+          data: publicQuestionnaireOpenResponseSchema.parse({
+            state,
+            definitionVersion: editDefinition?.version ?? null,
+            expiresAt: editable ? link.expiresAt : null,
+            submittedAt: editable ? previous?.submittedAt ?? link.submittedAt : null,
+            revokeReason: state === "REVOKED" ? link.revokeReason : null,
+            ...(previous?.answers && editDefinition ? { revision: { version: previous.revision ?? 1, answers: previous.answers } } : {}),
+          }),
+          logDetail: `questionnaire:open:${state.toLowerCase()}`,
+        };
+      });
     },
 
     async submit(body, requestId) {
@@ -98,51 +94,66 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
       const input = parseRequestBody(publicQuestionnaireSubmitRequestSchema, body, fieldMessages);
       const submissionKey = input.submissionKey.toLowerCase();
       const found = await findLink(input.token);
-      // 답 검증은 잠금 전에 미리 계산하고(순수 함수), 결과 적용은 링크 상태 판단 뒤에 합니다(제출된 링크의 재전송은 답과 무관하게 처음 결과).
-      const validated = input.definitionVersion === definition.version ? validateAnswers(definition, input.answers) : null;
       return deps.store.transaction(async (tx: PublicQuestionnaireTransaction) => {
         const consultation = await tx.lockConsultation(found.organizationId, found.consultationId);
         if (!consultation || consultation.deleted) throw notFound("questionnaire:consultation_gone");
-        let link = await tx.readLink(found.linkId);
+        const link = await tx.readLink(found.linkId);
         if (!link) throw notFound("questionnaire:link_gone");
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          const state = publicQuestionnaireStateOf(link);
-          if (state === null) throw notFound("questionnaire:consultation_gone");
-          if (state === "SUBMITTED") return settledSubmission(await tx.findSubmission(link.consultationId), submissionKey);
-          if (state !== "OPEN") throw closedError[state];
-          if (!validated) throw new RouteError(409, "QUESTIONNAIRE_VERSION_MISMATCH", { detail: `questionnaire:version current=${definition.version}` });
-          if (!validated.ok) throw new RouteError(400, "VALIDATION_ERROR", { fieldErrors: validated.fieldErrors, detail: `questionnaire:invalid fields=${Object.keys(validated.fieldErrors).length}` });
-          // 상담마다 제출은 한 번(P42): 다른 링크로 이미 제출됐으면(이론상 재발급이 막혀 생기지 않음) 덮어쓰지 않습니다.
-          const previous = await tx.findSubmission(link.consultationId);
-          if (previous) return settledSubmission(previous, submissionKey);
-          if (await tx.lockOpenLink(link.linkId)) {
-            // T07 이전 합성·기존 상담에는 제출 없이 환자 선택 유형만 있을 수 있습니다. 잠금 뒤 집합을 비교하고, 충돌은 어떤 쓰기보다 먼저 거부합니다.
-            const existingTypes = await tx.readPatientConcernTypes(link.organizationId, link.consultationId);
-            if (existingTypes.length > 0 && (existingTypes.length !== validated.concernTypes.length || existingTypes.some((type) => !validated.concernTypes.includes(type)))) {
-              throw new RouteError(409, "QUESTIONNAIRE_CONCERN_CONFLICT", { detail: "questionnaire:concern_conflict" });
-            }
-            if (input.mediaIds.length > 0 && (!validated.concernTypes.includes("NAIL") || !tx.validateSubmissionMedia || !tx.attachSubmissionMedia || !await tx.validateSubmissionMedia({ organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId, mediaIds: input.mediaIds }))) {
-              throw new RouteError(409, "INVALID_STATE", { detail: "questionnaire:media_not_ready" });
-            }
-            const created = await tx.insertSubmission({
-              id: newId().toLowerCase(), organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId,
-              definitionVersion: definition.version, submissionKey, answers: validated.answers,
-            });
-            if (input.mediaIds.length > 0) await tx.attachSubmissionMedia!({ organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId, submissionId: created.id, mediaIds: input.mediaIds });
-            const submittedAt = await tx.markLinkSubmitted(link.linkId);
-            if (existingTypes.length === 0) await tx.insertPatientConcernTypes(link.organizationId, link.consultationId, validated.concernTypes);
-            await tx.appendSubmissionAudit({
-              organizationId: link.organizationId, submissionId: created.id, requestId,
-              metadata: { consultationId: link.consultationId, linkId: link.linkId, definitionVersion: definition.version, concernTypes: validated.concernTypes.join(",") },
-            });
-            return { status: 201 as const, data: { submittedAt, created: true }, logDetail: "questionnaire:submitted" };
-          }
-          // 잠금을 기다리는 동안 다른 요청이 제출·폐기했습니다. 바뀐 상태를 다시 읽어 한 번 더 판단합니다(제출됐으면 같은 키 재전송 여부).
-          const reread = await tx.readLink(link.linkId);
-          if (!reread) throw notFound("questionnaire:link_gone");
-          link = reread;
+        const state = publicQuestionnaireStateOf(link);
+        if (!state) throw notFound("questionnaire:consultation_gone");
+        if (state !== "OPEN" && state !== "SUBMITTED") throw closedError[state];
+
+        const replay = await tx.findSubmission(link.consultationId, { linkId: link.linkId, submissionKey });
+        if (replay?.linkId === link.linkId && replay.submissionKey === submissionKey) {
+          return { status: 200, data: { submittedAt: replay.submittedAt, created: false }, logDetail: "questionnaire:submission_replayed" };
         }
-        throw new RouteError(409, "QUESTIONNAIRE_CLOSED", { detail: "questionnaire:link_unstable" });
+        const previous = await tx.findSubmission(link.consultationId);
+        if ((input.expectedSubmissionVersion ?? null) !== (previous ? previous.revision ?? 1 : null)) {
+          const code = previous && input.expectedSubmissionVersion === undefined ? "QUESTIONNAIRE_ALREADY_SUBMITTED" : "VERSION_CONFLICT";
+          throw new RouteError(409, code, { detail: "questionnaire:submission_changed" });
+        }
+        const editDefinition = editableDefinition(previous?.definitionVersion);
+        if (!editDefinition || input.definitionVersion !== editDefinition.version) {
+          throw new RouteError(409, "QUESTIONNAIRE_VERSION_MISMATCH", { detail: `questionnaire:version current=${editDefinition?.version ?? "unsupported"}` });
+        }
+        const validated = validateAnswers(editDefinition, input.answers);
+        if (!validated.ok) throw new RouteError(400, "VALIDATION_ERROR", { fieldErrors: validated.fieldErrors, detail: `questionnaire:invalid fields=${Object.keys(validated.fieldErrors).length}` });
+        if (state === "OPEN" && !await tx.lockOpenLink(link.linkId)) {
+          const refreshed = await tx.readLink(link.linkId);
+          if (!refreshed) throw notFound("questionnaire:link_gone");
+          const refreshedState = publicQuestionnaireStateOf(refreshed);
+          if (refreshedState === "EXPIRED" || refreshedState === "REVOKED" || refreshedState === "CLOSED") throw closedError[refreshedState];
+          if (refreshedState === "SUBMITTED") {
+            const winner = await tx.findSubmission(link.consultationId, { linkId: link.linkId, submissionKey });
+            if (winner?.linkId === link.linkId && winner.submissionKey === submissionKey) {
+              return { status: 200, data: { submittedAt: winner.submittedAt, created: false }, logDetail: "questionnaire:submission_replayed" };
+            }
+            if (input.expectedSubmissionVersion === undefined) throw new RouteError(409, "QUESTIONNAIRE_ALREADY_SUBMITTED", { detail: "questionnaire:submission_changed" });
+          }
+          throw new RouteError(409, "VERSION_CONFLICT", { detail: "questionnaire:link_changed" });
+        }
+
+        const existingTypes = previous ? [] : await tx.readPatientConcernTypes(link.organizationId, link.consultationId);
+        if (existingTypes.length && (existingTypes.length !== validated.concernTypes.length || existingTypes.some(type => !validated.concernTypes.includes(type)))) {
+          throw new RouteError(409, "QUESTIONNAIRE_CONCERN_CONFLICT", { detail: "questionnaire:concern_conflict" });
+        }
+        const media = { organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId, mediaIds: input.mediaIds };
+        if (input.mediaIds.length > 0 && (previous || !validated.concernTypes.includes("NAIL") || !tx.validateSubmissionMedia || !tx.attachSubmissionMedia || !await tx.validateSubmissionMedia(media))) {
+          throw new RouteError(409, "INVALID_STATE", { detail: "questionnaire:media_not_ready" });
+        }
+        const created = await tx.insertSubmission({
+          id: previous?.id ?? newId().toLowerCase(), organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId,
+          definitionVersion: editDefinition.version, submissionKey, answers: validated.answers,
+          ...(previous ? { expectedRevision: previous.revision ?? 1 } : {}),
+        });
+        if (input.mediaIds.length > 0) await tx.attachSubmissionMedia!({ ...media, submissionId: created.id });
+        if (!link.submittedAt) await tx.markLinkSubmitted(link.linkId);
+        if (!previous && existingTypes.length === 0) await tx.insertPatientConcernTypes(link.organizationId, link.consultationId, validated.concernTypes);
+        await tx.appendSubmissionAudit({
+          organizationId: link.organizationId, submissionId: created.id, requestId,
+          metadata: { consultationId: link.consultationId, linkId: link.linkId, definitionVersion: editDefinition.version, concernTypes: validated.concernTypes.join(",") },
+        });
+        return { status: 201, data: { submittedAt: created.submittedAt, created: true }, logDetail: "questionnaire:submitted" };
       });
     },
   };

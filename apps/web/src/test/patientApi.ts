@@ -137,7 +137,7 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
     }
     return null;
   };
-  const linkState = (link: FakeLink): QuestionnaireLinkSummary["state"] => link.submittedAt ? "SUBMITTED" : link.revokedAt ? "REVOKED" : Date.parse(link.expiresAt) <= state.clock ? "EXPIRED" : "ACTIVE";
+  const linkState = (link: FakeLink): QuestionnaireLinkSummary["state"] => link.revokedAt ? "REVOKED" : Date.parse(link.expiresAt) <= state.clock ? "EXPIRED" : link.submittedAt ? "SUBMITTED" : "ACTIVE";
   const linkSummary = (link: FakeLink): QuestionnaireLinkSummary => ({
     id: link.id, state: linkState(link), issuedAt: link.issuedAt, expiresAt: link.expiresAt, revokedAt: link.revokedAt, revokeReason: link.revokeReason,
     submittedAt: link.submittedAt, issuedBy: { id: link.issuedById, displayName: staffOf(link.issuedById)?.displayName ?? "합성 직원" },
@@ -225,14 +225,12 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
     }
     const create = /^\/patients\/([^/]+)\/consultations$/.exec(path);
     if (method === "POST" && create) {
-      const patient = find(create[1]);
-      if (!patient) return errorResponse(404, "NOT_FOUND");
       const parsed = consultationCreateRequestSchema.safeParse(body);
       if (!parsed.success) return validation(parsed.error.issues);
-      const role = state.me.user.role;
-      if (role === "PRACTITIONER" && parsed.data.practitionerId && parsed.data.practitionerId !== state.me.user.id) return errorResponse(403, "FORBIDDEN");
-      if (role === "ADMIN" && !parsed.data.practitionerId) return errorResponse(400, "VALIDATION_ERROR", { fieldErrors: { practitionerId: "담당 시술자를 선택해 주세요(합성 안내)." } });
-      const practitionerId = parsed.data.practitionerId ?? state.me.user.id;
+      const practitionerId = state.me.user.id;
+      if (state.me.user.role !== "PRACTITIONER" || (parsed.data.practitionerId && parsed.data.practitionerId !== practitionerId)) return errorResponse(403, "FORBIDDEN");
+      const patient = find(create[1]);
+      if (!patient) return errorResponse(404, "NOT_FOUND");
       const existing = [...state.consultationExtras.entries()].find(([, extra]) => extra.requestKey === parsed.data.requestKey);
       if (existing) {
         // 실제 서버와 같이 최초 접수 정보(환자·최초 담당자·회차)로 같은 요청인지 봅니다(현재 담당자는 바뀔 수 있음). 지운 상담의 키도 거부합니다.
@@ -300,11 +298,11 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
       }
       const parsed = questionnaireLinkIssueRequestSchema.safeParse(body);
       if (!parsed.success) return validation(parsed.error.issues);
-      if (!(found.round.status === "INTAKE" || found.round.status === "QUESTIONNAIRE") || found.extra.links.some((link) => link.submittedAt)) return errorResponse(409, "INVALID_STATE");
+      if (!(found.round.status === "INTAKE" || found.round.status === "QUESTIONNAIRE") || found.extra.links.some((link) => linkState(link) === "SUBMITTED")) return errorResponse(409, "INVALID_STATE");
       if ((open?.id ?? null) !== parsed.data.expectedOpenLinkId) return errorResponse(409, "VERSION_CONFLICT");
       if (open) Object.assign(open, { revokedAt: nextTime(), revokeReason: "REISSUED" });
       const at = nextTime();
-      found.extra.links.push({ id: newId("d"), issuedAt: at, expiresAt: new Date(Date.parse(at) + 72 * 3600_000).toISOString(), revokedAt: null, revokeReason: null, submittedAt: null, issuedById: state.me.user.id });
+      found.extra.links.push({ id: newId("d"), issuedAt: at, expiresAt: new Date(Date.parse(at) + 31 * 24 * 3600_000).toISOString(), revokedAt: null, revokeReason: null, submittedAt: null, issuedById: state.me.user.id });
       if (found.round.status === "INTAKE") {
         found.round.status = "QUESTIONNAIRE";
         Object.assign(found.extra, { version: found.extra.version + 1, updatedAt: at });

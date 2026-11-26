@@ -97,7 +97,7 @@ const errorMessages: Record<ApiErrorCode, string> = {
   QUESTIONNAIRE_EXPIRED: "링크 사용 기간이 지나 제출할 수 없습니다. 상담 기관에 새 링크를 요청해 주세요.",
   QUESTIONNAIRE_REVOKED: "사용할 수 없는 링크입니다. 가장 최근에 받은 링크로 작성해 주세요.",
   QUESTIONNAIRE_CLOSED: "이 링크로는 더 이상 작성할 수 없습니다. 상담 기관에 문의해 주세요.",
-  QUESTIONNAIRE_ALREADY_SUBMITTED: "이미 제출한 질문지입니다. 고칠 내용은 방문하실 때 담당자에게 말씀해 주세요.",
+  QUESTIONNAIRE_ALREADY_SUBMITTED: "이미 제출된 질문지입니다. 현재 답변을 불러온 뒤 수정해 주세요.",
   QUESTIONNAIRE_VERSION_MISMATCH: "질문지가 바뀌었습니다. 화면을 새로 고친 뒤 다시 작성해 주세요.",
   MEDIA_LIMIT_REACHED: "파일 개수 상한을 확인해 주세요.",
   MEDIA_INVALID_FILE: "파일의 크기·형식·내용을 확인해 주세요. 완료되지 않은 업로드는 다시 전송할 수 있습니다.",

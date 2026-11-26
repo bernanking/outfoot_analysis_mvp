@@ -14,7 +14,7 @@ const session = useSessionStore();
         <h1 id="consultation-title">상담현황</h1>
         <div class="consultation-actions">
           <RouterLink class="secondary-link" to="/patients/new">신규 고객</RouterLink>
-          <RouterLink class="primary-link" to="/consultations/new">신규 상담</RouterLink>
+          <RouterLink v-if="session.role === 'PRACTITIONER'" class="primary-link" to="/consultations/new">신규 상담</RouterLink>
         </div>
       </div>
       <ConsultationListPanel />

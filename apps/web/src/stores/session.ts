@@ -125,6 +125,7 @@ export const useSessionStore = defineStore("session", () => {
   }
 
   function accept(next: MeResponse, session: SessionRef): void {
+    if (current && !sameSession(current, session)) consultationList.clearIssuedLinks();
     me.value = next;
     current = session;
     verifiedAt = Date.now();
@@ -141,6 +142,7 @@ export const useSessionStore = defineStore("session", () => {
       }
       // 같은 사용자의 새 로그인(다른 탭): 그 세션을 이어 쓰고 다음 이동 때 /me를 다시 확인합니다. 토큰 갱신은 같은 세션이라 변화 없음.
       if (!sameSession(stored, current)) {
+        consultationList.clearIssuedLinks();
         current = stored;
         verifiedAt = 0;
       }

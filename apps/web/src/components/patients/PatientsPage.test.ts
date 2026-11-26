@@ -59,7 +59,7 @@ async function submitForm(wrapper: Wrapper) {
 }
 
 describe("환자 목록: 실제 API 연결", () => {
-  it("lists the organization's patients with masked phones and a secondary registration entry", async () => {
+  it("lists the organization's patients with masked phones and a consultation registration column", async () => {
     const patients = seedFakePatients();
     patients[0].address = { residence: "DOMESTIC", addressLine1: "합성 국내 주소" };
     patients[2].address = { residence: "OVERSEAS", country: "US", city: "Example City", addressLine1: "Example Street" };
@@ -79,19 +79,40 @@ describe("환자 목록: 실제 API 연결", () => {
     expect(wrapper.find(".preview-badge").exists()).toBe(false);   // Task 5: 실제 연결 화면에는 개발용 배지 없음
     expect(api.patientRequests()).toEqual([expect.objectContaining({ method: "POST", path: "/patients/search", body: { query: "" }, authorization: expect.stringMatching(/^Bearer /) })]);
     expect(rows(wrapper)).toHaveLength(3);
-    expect(wrapper.findAll("thead th").map(th => th.text())).toEqual(["등록일", "이름", "전화번호", "성별", "회차"]);
+    expect(wrapper.findAll("thead th").map(th => th.text())).toEqual(["등록일", "이름", "전화번호", "성별", "회차", "상담 등록"]);
     expect(rows(wrapper).map(row => row.findAll("td").map(cell => cell.text()))).toEqual([
-      ["2026. 09. 01.", "합성 환자 가", "010-****-1201", "여성", "1회"],
-      ["2026. 08. 20.", "합성 환자 나", "전화번호 없음", "남성", "2회"],
-      ["2026. 07. 17.", "합성 환자 라", "02-****-5678", "미입력", "3회"],
+      ["2026. 09. 01.", "합성 환자 가", "010-****-1201", "여성", "1회", "등록"],
+      ["2026. 08. 20.", "합성 환자 나", "전화번호 없음", "남성", "2회", "등록"],
+      ["2026. 07. 17.", "합성 환자 라", "02-****-5678", "미입력", "3회", "등록"],
     ]);
     expect(rows(wrapper)[0].get("a.row-link").text()).toBe("합성 환자 가");
     expect(wrapper.find(".record-cards").exists()).toBe(false);
     expect(wrapper.findAll("th.desktop-only").map(column => column.text())).toEqual(["성별", "회차"]);
     expect(wrapper.text()).not.toContain("합성 국내 주소");
     expect(wrapper.text()).not.toContain("1201-");
-    // 목록 행에 합성 상담 접수로 가는 행동을 두지 않음(상담 접수는 T06). 좌측 메뉴의 '신규 상담 접수'는 합성 시안 화면 링크입니다.
-    expect(wrapper.get("#main-content").find('a[href^="/consultations/new"]').exists()).toBe(false);
+    const intakeLink = rows(wrapper)[0].get("td:last-child a");
+    expect(intakeLink.attributes("aria-label")).toBe("합성 환자 가 상담 등록");
+    expect(intakeLink.attributes("href")).toBe(`/consultations/new?patientId=${patients[0].id}`);
+  });
+
+  it("opens the selected customer's intake separately from editing the row", async () => {
+    const { wrapper, router, api } = await openApp("/patients");
+    const row = rows(wrapper)[1];
+    expect(row.get("a.row-link").attributes("href")).toBe("/patients/00000000-0000-4000-8000-0000000000a2/edit");
+    await row.get("td:last-child a").trigger("click");
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.fullPath).toBe("/consultations/new?patientId=00000000-0000-4000-8000-0000000000a2");
+      expect(wrapper.get(".candidate-row").text()).toContain("합성 환자 나");
+    });
+    expect(wrapper.text()).toContain("진행 중인 상담이 있습니다");
+    expect(api.consultationRequests().some(request => request.method === "POST")).toBe(false);
+  });
+
+  it("does not show consultation registration to administrators", async () => {
+    const { wrapper } = await openApp("/patients", { role: "ADMIN" });
+    expect(wrapper.findAll("thead th").map(th => th.text())).toEqual(["등록일", "이름", "전화번호", "성별", "회차"]);
+    expect(rows(wrapper)[0].find('a[href^="/consultations/new"]').exists()).toBe(false);
+    expect(rows(wrapper)[0].get("a.row-link").attributes("href")).toBe("/patients/00000000-0000-4000-8000-0000000000a1/edit");
   });
 
   it("sends the search text in the request body, never in the address, and remembers it only in memory", async () => {

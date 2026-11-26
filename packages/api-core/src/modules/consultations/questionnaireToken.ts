@@ -1,9 +1,7 @@
 import { questionnaireTokenPattern } from "@outfoot/contracts";
 
 // 질문지 링크 토큰(T06, 구현 제안 P39). 웹 표준 WebCrypto만 써서 Deno·Node 어디서나 같습니다.
-// - 원문: 32바이트(256비트) 난수를 base64url(패딩 없음)로 쓴 43자. 추측할 수 없는 길이입니다.
-// - 저장: SHA-256 16진수 64자만 DB에 둡니다. 토큰 자체가 충분히 무작위라 키 기반 해시(HMAC)가 필요하지 않고, 서버 비밀값을 하나 더 늘리지 않습니다.
-// 원문은 발급 응답에 한 번만 담고 로그·감사 기록·오류 메시지에 넣지 않습니다.
+// 32바이트 토큰은 base64url 43자입니다. DB에는 SHA-256만 저장하고 원문은 로그에 남기지 않습니다.
 
 export interface IssuedQuestionnaireToken {
   token: string;
@@ -29,4 +27,23 @@ export async function hashQuestionnaireToken(token: string): Promise<string> {
 export async function generateQuestionnaireToken(): Promise<IssuedQuestionnaireToken> {
   const token = base64Url(crypto.getRandomValues(new Uint8Array(32)));
   return { token, tokenHash: await hashQuestionnaireToken(token) };
+}
+
+type DeriveQuestionnaireToken = (organizationId: string, consultationId: string, linkId: string) => Promise<IssuedQuestionnaireToken>;
+
+/** Node API의 서버 비밀에서 질문지 전용 키를 분리합니다. 링크 ID가 달라지면 토큰도 달라집니다. */
+export function createRecoverableQuestionnaireTokens(secret: string): DeriveQuestionnaireToken {
+  const encoder = new TextEncoder();
+  const key = crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]).then((material) =>
+    crypto.subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: encoder.encode("outfoot-api"), info: encoder.encode("questionnaire-link-v1") },
+      material, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign"],
+    ),
+  );
+  return async (organizationId, consultationId, linkId) => {
+    const ids = encoder.encode(JSON.stringify([organizationId, consultationId, linkId]));
+    const signature = await crypto.subtle.sign("HMAC", await key, ids);
+    const token = base64Url(new Uint8Array(signature));
+    return { token, tokenHash: await hashQuestionnaireToken(token) };
+  };
 }

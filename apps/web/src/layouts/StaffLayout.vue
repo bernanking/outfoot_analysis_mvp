@@ -62,9 +62,13 @@ function onResize(): void {
 watch(() => route.fullPath, () => {
   if (menuOpen.value) void closeMenu("main");
 });
-// 역할이 바뀌어(/me 재확인 등) 관리자가 아니게 되면 관리자 화면·삭제된 상담 화면을 벗어납니다.
+// 역할이 바뀌면 해당 역할의 전용 화면을 벗어납니다.
 watch(() => session.role, (role) => {
-  if (role === null || role === "ADMIN") return;
+  if (role === null) return;
+  if (role === "ADMIN") {
+    if (route.meta.requiresPractitioner) void router.replace("/403");
+    return;
+  }
   if (route.meta.requiresAdmin) void router.replace("/403");
   else if (consultationFor(route.params.consultationId)?.deleted) void router.replace("/404");
 });

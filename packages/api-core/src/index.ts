@@ -15,7 +15,7 @@ export { StaffRecordInvalid, authenticateStaffRecord, createStaffAuthenticator, 
 export { createPatientService, type PatientService, type PatientServiceDeps } from "./modules/patients/patients.ts";
 export { createConsultationService, type ConsultationService, type ConsultationServiceDeps } from "./modules/consultations/consultations.ts";
 export { canEditConsultation, linkIssuableStatuses, questionnaireLinkState } from "./modules/consultations/access.ts";
-export { generateQuestionnaireToken, hashQuestionnaireToken, type IssuedQuestionnaireToken } from "./modules/consultations/questionnaireToken.ts";
+export { createRecoverableQuestionnaireTokens, generateQuestionnaireToken, hashQuestionnaireToken, type IssuedQuestionnaireToken } from "./modules/consultations/questionnaireToken.ts";
 export { PatientPhoneUnreadable, createWebCryptoPhoneProtector, parsePhoneKey, phoneCipherFormatVersion } from "./modules/patients/phoneProtection.ts";
 export type {
   AccessTokenVerification, AccessTokenVerifier, AccountRecord, AccountStore, AccountTransaction, AuditAction, AuditEntry, AuthAdmin,

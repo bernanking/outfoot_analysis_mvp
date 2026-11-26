@@ -56,7 +56,7 @@ export async function fixture(){
  adminCookie=await login(loginId,password);
  const staffLogin='m06p'+randomBytes(6).toString('hex'),created=await call('/admin/users','POST',{loginId:staffLogin,displayName:'M06A 합성 시술자',role:'PRACTITIONER'},adminCookie,randomUUID());assert.equal(created.status,201);
  const staff={...created.json.data,cookie:await login(staffLogin,created.json.data.temporaryPassword)};
- const consultation=async()=>{const p=await call('/patients','POST',{name:'M06A 합성 고객',phone:'010'+String(Math.floor(Math.random()*1e8)).padStart(8,'0')});assert.equal(p.status,201);const c=await call('/patients/'+p.json.data.patient.id+'/consultations','POST',{practitionerId:staff.user.id,expectedSequence:1,requestKey:randomUUID()});assert.equal(c.status,201);return c.json.data.consultation;};
+ const consultation=async()=>{const p=await call('/patients','POST',{name:'M06A 합성 고객',phone:'010'+String(Math.floor(Math.random()*1e8)).padStart(8,'0')});assert.equal(p.status,201);const c=await call('/patients/'+p.json.data.patient.id+'/consultations','POST',{expectedSequence:1,requestKey:randomUUID()},staff.cookie);assert.equal(c.status,201);return c.json.data.consultation;};
  const version=async(id:string)=>(await call('/consultations/'+id)).json.data.consultation.version;
  const approve=async(id:string)=>{for(const kind of ['footprint','ai'])await owner.unsafe(`insert into public.${kind}_synthetic_approvals(organization_id,consultation_id,version,scenario) values($1,$2,$3,'SUCCESS') on conflict(consultation_id,version) do nothing`,[org,id,await version(id)]);};
  const prepare=async(upload=true)=>{const c=await consultation(),base='/consultations/'+c.id;

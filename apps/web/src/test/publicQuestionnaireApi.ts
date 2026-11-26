@@ -18,7 +18,7 @@ export function installFakePublicQuestionnaireApi(options: { state?: PublicQuest
     definitionVersion: options.definitionVersion ?? currentQuestionnaire.version,
     revokeReason: options.revokeReason ?? null,
     submittedAt: null as string | null,
-    submission: null as { key: string; answers: Record<string, unknown> } | null,
+    submission: null as { key: string; answers: Record<string, unknown>; version?: number } | null,
     requests: [] as RecordedPublicRequest[],
     overrides: [] as Array<{ path: string; override: Override }>,
     holds: [] as Array<{ path: string; resolve?: () => void; consumed: boolean }>,
@@ -29,15 +29,18 @@ export function installFakePublicQuestionnaireApi(options: { state?: PublicQuest
   function respond(path: string, body: Record<string, unknown> | null): Response {
     if (!body || body.token !== syntheticQuestionnaireToken) return error(404, "NOT_FOUND");
     if (path === "/public/questionnaire/open") {
-      const open = state.linkState === "OPEN";
+      const open = state.linkState === "OPEN" || state.linkState === "SUBMITTED" && state.submission !== null;
       return data(200, {
         state: state.linkState, definitionVersion: open ? state.definitionVersion : null, expiresAt: open ? "2026-10-10T00:00:00.000Z" : null,
         submittedAt: state.linkState === "SUBMITTED" ? state.submittedAt ?? "2026-10-07T01:00:00.000Z" : null, revokeReason: state.linkState === "REVOKED" ? state.revokeReason : null,
+        ...(open && state.submission ? { revision: { version: state.submission.version ?? 1, answers: state.submission.answers } } : {}),
       });
     }
     if (path === "/public/questionnaire/submit") {
       if (state.linkState === "SUBMITTED") {
-        return state.submission?.key === body.submissionKey ? data(200, { submittedAt: state.submittedAt, created: false }) : error(409, "QUESTIONNAIRE_ALREADY_SUBMITTED");
+        if (state.submission?.key === body.submissionKey) return data(200, { submittedAt: state.submittedAt, created: false });
+        if (!state.submission || body.expectedSubmissionVersion === undefined) return error(409, "QUESTIONNAIRE_ALREADY_SUBMITTED");
+        if (body.expectedSubmissionVersion !== (state.submission.version ?? 1)) return error(409, "VERSION_CONFLICT");
       }
       const closed: Partial<Record<PublicQuestionnaireState, ApiErrorCode>> = { EXPIRED: "QUESTIONNAIRE_EXPIRED", REVOKED: "QUESTIONNAIRE_REVOKED", CLOSED: "QUESTIONNAIRE_CLOSED" };
       if (closed[state.linkState]) return error(409, closed[state.linkState]!);
@@ -46,7 +49,7 @@ export function installFakePublicQuestionnaireApi(options: { state?: PublicQuest
       if (!result.ok) return error(400, "VALIDATION_ERROR", { fieldErrors: result.fieldErrors });
       state.linkState = "SUBMITTED";
       state.submittedAt = "2026-10-07T02:30:00.000Z";
-      state.submission = { key: String(body.submissionKey), answers: result.answers };
+      state.submission = { key: String(body.submissionKey), answers: result.answers, version: state.submission ? (state.submission.version ?? 1) + 1 : 1 };
       return data(201, { submittedAt: state.submittedAt, created: true });
     }
     return error(404, "NOT_FOUND");

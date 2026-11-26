@@ -1,32 +1,89 @@
-<!-- ContextBar.vue -->
 <script setup lang="ts">
-import type { ConsultationWorkResponse } from "@outfoot/contracts";
-import { computed, ref } from "vue";
-import { progressLabelFor } from "../../app/workSteps";
-import UiStatusBadge from "../ui/UiStatusBadge.vue";
-import { workSafetyBadge } from "../consultations/consultationFormat";
-import { concernText, consultationStatusTone, formatDate } from "../patients/patientFormat";
-const props = defineProps<{ work: ConsultationWorkResponse; saveText: string; loadText?: string; readOnly: boolean; canReload: boolean; reloading: boolean; saving: boolean }>();
-const emit = defineEmits<{ openSummary: []; reload: [event: MouseEvent] }>();
-// 재조회 중 native disabled는 누른 버튼의 초점을 잃게 하므로 실행만 막습니다.
-function reload(event: MouseEvent): void { if (!props.reloading && !props.saving) emit("reload", event); }
-const status = ref<HTMLElement | null>(null);
-function focusStatus(): void { if (status.value?.isConnected && !status.value.closest("[inert]")) status.value.focus({ preventScroll: true }); }
-defineExpose({ focusStatus });
-const c = computed(() => props.work.consultation);
-// 최종 검토 R4: 사유(원답 없음·지원하지 않는 질문지)는 서버가 보낸 제출 원답으로만 구분합니다(Task 2 workSafetyBadge).
-const safety = computed(() => workSafetyBadge(props.work));
-const types = computed(() => { const original = concernText(c.value.concernTypes.patientSelected) || "유형 미선택"; const confirmed = props.work.visit?.confirmedTypes; return confirmed?.length ? `${original} → ${concernText(confirmed)}` : original; });
+import type { ConsultationDetail } from "@outfoot/contracts";
+import { formatDate, phoneText } from "../patients/patientFormat";
+
+defineProps<{ consultation: ConsultationDetail }>();
 </script>
+
 <template>
   <header class="context-bar" data-test="context-bar">
-    <h1 class="context-title">{{ c.patient.name }} · {{ c.sequence }}회</h1>
-    <span>{{ formatDate(c.createdAt) }}</span><span>{{ types }}</span><span>담당 {{ c.practitioner.displayName }}</span>
-    <UiStatusBadge :label="progressLabelFor(c.status)" :tone="consultationStatusTone[c.status]" />
-    <button class="badge-button" :class="`badge-button--${safety.tone}`" type="button" @click="emit('openSummary')">{{ safety.label }}</button>
-    <UiStatusBadge v-if="readOnly" label="조회 전용" tone="neutral" />
-    <span ref="status" tabindex="-1" class="save-status" role="status">{{ [loadText, saveText].filter(Boolean).join(" · ") }}</span>
-    <button v-if="canReload" class="secondary-button" data-test="reload-work" type="button" :disabled="saving" :aria-disabled="reloading || undefined" :aria-busy="reloading || undefined" @click="reload">현재 저장값 불러오기</button>
-    <button class="secondary-button narrow-only" type="button" @click="emit('openSummary')">요약·주의</button>
+    <div class="context-identity">
+      <span class="context-label">고객명</span>
+      <h1 class="context-title">{{ consultation.patient.name }}</h1>
+    </div>
+    <dl class="context-details">
+      <div><dt class="context-label">연락처</dt><dd>{{ phoneText(consultation.patient.phone) }}</dd></div>
+      <div><dt class="context-label">상담등록일</dt><dd><time :datetime="consultation.createdAt">{{ formatDate(consultation.createdAt) }}</time></dd></div>
+      <div><dt class="context-label">회차</dt><dd>{{ consultation.sequence }}회</dd></div>
+    </dl>
   </header>
 </template>
+
+<style scoped>
+.context-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.5fr);
+  align-items: center;
+  gap: var(--space-4);
+  margin-block-end: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.context-identity {
+  padding-inline-start: var(--space-3);
+  border-inline-start: 3px solid var(--color-brand);
+}
+.context-title {
+  margin: 2px 0 0;
+  font-size: clamp(20px, 2.6vw, 24px);
+  overflow-wrap: anywhere;
+}
+.context-label {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.context-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 0.55fr);
+  margin: 0;
+}
+.context-details > div {
+  border-inline-start: 1px solid var(--color-border);
+  padding-inline: var(--space-3) var(--space-2);
+}
+.context-details dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-base);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+@media (width < 600px) {
+  .context-bar {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+  .context-details {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.3fr) minmax(0, 0.43fr);
+    border-block-start: 1px solid var(--color-border);
+    padding-block-start: var(--space-3);
+  }
+  .context-details > div { padding-inline: var(--space-2) var(--space-1); }
+  .context-details > div:first-child {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+  .context-details dd { font-size: var(--text-md); }
+}
+</style>

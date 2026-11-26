@@ -163,18 +163,17 @@ export async function runConsultationCheck({ local, domain = defaultAuthEmailDom
       expect("같은 환자 동시 접수 2건: 201 하나·409 SEQUENCE_CONFLICT 하나, 회차 1·2만", racers.map((item) => item.status).sort().join() === "201,409"
         && racers.some((item) => code(item) === "SEQUENCE_CONFLICT") && sequences.join() === "1,2", `${racers.map(show).join(" · ")} · 회차 ${sequences.join(",")}`);
 
-      // 4) 담당자 지정 규칙: 시술자는 본인만, 관리자는 사용 중 시술자를 골라야 함(관리자·다른 기관 직원 거부)
+      // 4) 시술자는 본인 담당으로 접수하며 관리자의 접수 요청은 거부합니다.
       const otherAssign = await createConsultation(patient2.id, prac.token, { expectedSequence: 1, requestKey: randomUUID(), practitionerId: prac2.id });
       const adminNoAssignee = await createConsultation(patient2.id, adminA.token, { expectedSequence: 1, requestKey: randomUUID() });
-      const adminAsAssignee = await createConsultation(patient2.id, adminA.token, { expectedSequence: 1, requestKey: randomUUID(), practitionerId: adminA.id });
-      const otherOrgAssignee = await createConsultation(patient2.id, adminA.token, { expectedSequence: 1, requestKey: randomUUID(), practitionerId: other.id });
-      const assignedBody = { expectedSequence: 1, requestKey: randomUUID(), practitionerId: prac2.id };
-      const assigned = await createConsultation(patient2.id, adminA.token, assignedBody);
+      const adminWithAssignee = await createConsultation(patient2.id, adminA.token, { expectedSequence: 1, requestKey: randomUUID(), practitionerId: prac2.id });
+      const assignedBody = { expectedSequence: 1, requestKey: randomUUID() };
+      const assigned = await createConsultation(patient2.id, prac2.token, assignedBody);
       const consultation2 = assigned.body?.data?.consultation;
-      expect("담당자: 시술자가 다른 사람 지정 403·관리자 미지정 400·관리자 본인 400·다른 기관 직원 400·사용 중 시술자 지정 201",
-        otherAssign.status === 403 && code(otherAssign) === "FORBIDDEN" && adminNoAssignee.status === 400 && adminAsAssignee.status === 400 && otherOrgAssignee.status === 400
-        && assigned.status === 201 && consultation2?.practitioner.id === prac2.id && consultation2.permissions.canReassign === true,
-        [otherAssign, adminNoAssignee, adminAsAssignee, otherOrgAssignee, assigned].map(show).join(" · "));
+      expect("본인 담당 접수 201·시술자의 타인 지정 403·관리자 접수 403",
+        [otherAssign, adminNoAssignee, adminWithAssignee].every(item => item.status === 403 && code(item) === "FORBIDDEN")
+        && assigned.status === 201 && consultation2?.practitioner.id === prac2.id,
+        [otherAssign, adminNoAssignee, adminWithAssignee, assigned].map(show).join(" · "));
       if (!consultation2) return;
 
       // 5) 기관 경계와 기관 내 조회
@@ -203,13 +202,13 @@ export async function runConsultationCheck({ local, domain = defaultAuthEmailDom
       const token1 = issued.body?.data?.token ?? "";
       secretsToHide.push(token1);
       const link1 = issued.body?.data?.consultation?.questionnaireLink;
-      const [linkRow] = await sql`select token_hash, issued_by::text as issued_by, extract(epoch from expires_at - created_at)::int as ttl from public.questionnaire_links where consultation_id = ${consultation.id}::uuid`;
+      const [linkRow] = await sql`select token_hash, issued_by::text as issued_by, expires_at = (((created_at at time zone 'Asia/Seoul') + interval '1 month') at time zone 'Asia/Seoul') as ttl_matches from public.questionnaire_links where consultation_id = ${consultation.id}::uuid`;
       const tokenInDb = await sql`select (select count(*)::int from public.questionnaire_links where token_hash = ${token1} or id::text = ${token1}) +
         (select count(*)::int from public.audit_logs where metadata::text like ${`%${token1}%`} or metadata::text like ${`%${linkRow?.token_hash ?? "-"}%`}) as n`;
       const [linkAudit] = await sql`select metadata from public.audit_logs where action = 'QUESTIONNAIRE_LINK_ISSUED' and entity_id = ${link1?.id ?? randomUUID()}::uuid`;
-      expect("링크 발급: 동료 403, 담당자 201·토큰 43자·DB에는 SHA-256만(원문·해시가 감사에 없음)·72시간·사전질문 단계·감사(접수→사전질문)",
+      expect("링크 발급: 동료 403, 담당자 201·토큰 43자·DB에는 SHA-256만(원문·해시가 감사에 없음)·달력 기준 1개월·사전질문 단계·감사(접수→사전질문)",
         notAssignee.status === 403 && issued.status === 201 && /^[A-Za-z0-9_-]{43}$/.test(token1) && linkRow?.token_hash === sha256(token1) && linkRow.issued_by === prac.id
-        && linkRow.ttl === 72 * 3600 && tokenInDb[0].n === 0 && issued.body.data.consultation.status === "QUESTIONNAIRE" && link1?.state === "ACTIVE"
+        && linkRow.ttl_matches === true && tokenInDb[0].n === 0 && issued.body.data.consultation.status === "QUESTIONNAIRE" && link1?.state === "ACTIVE"
         && linkAudit?.metadata?.statusChange === "INTAKE>QUESTIONNAIRE", `${show(notAssignee)} · ${show(issued)}`);
       const reread = await api(`/consultations/${consultation.id}`, { token: prac.token });
       expect("다시 조회한 상세에는 링크 상태만 있고 원문 토큰 없음(재조회로 원문 복원 불가)", reread.status === 200 && !JSON.stringify(reread.body).includes(token1)
@@ -272,8 +271,8 @@ export async function runConsultationCheck({ local, domain = defaultAuthEmailDom
 
       // 12-1) 검토 보완: 접수 응답을 잃은 뒤 관리자가 담당자를 바꿨어도 같은 접수 요청(같은 본문·키)을 다시 보내면 새 회차 없이 그 상담(현재 담당자)을 돌려줌
       const [{ n: before }] = await sql`select count(*)::int as n from public.consultations where patient_id = ${patient2.id}::uuid`;
-      const replayAfterMove = await createConsultation(patient2.id, adminA.token, assignedBody);
-      const otherInitial = await createConsultation(patient2.id, adminA.token, { ...assignedBody, practitionerId: prac.id });
+      const replayAfterMove = await createConsultation(patient2.id, prac2.token, assignedBody);
+      const otherInitial = await createConsultation(patient2.id, prac.token, assignedBody);
       const [{ n: after }] = await sql`select count(*)::int as n from public.consultations where patient_id = ${patient2.id}::uuid`;
       expect("담당자 변경 뒤 같은 접수 요청 재전송: 200 created=false·같은 상담(현재 담당자)·회차 증가 없음, 같은 키에 다른 최초 담당자는 409 REQUEST_KEY_REUSED",
         replayAfterMove.status === 200 && replayAfterMove.body.data.created === false && replayAfterMove.body.data.consultation.id === consultation2.id
@@ -284,12 +283,12 @@ export async function runConsultationCheck({ local, domain = defaultAuthEmailDom
       //       그 상담이 논리삭제되면(T16 관리자 삭제를 DB에서 흉내) 같은 키 재전송은 새 회차 없이 409 REQUEST_KEY_REUSED(삭제된 상담을 되살리거나 새로 만들지 않음)
       const patient3 = (await api("/patients", { method: "POST", token: prac.token, body: { name: `${name} 셋`, phone: syntheticPhone() } })).body?.data?.patient;
       const sameBody = { expectedSequence: 1, requestKey: randomUUID(), practitionerId: prac.id };
-      const twins = await Promise.all([1, 2].map(() => createConsultation(patient3.id, adminA.token, sameBody)));
+      const twins = await Promise.all([1, 2].map(() => createConsultation(patient3.id, prac.token, sameBody)));
       const twinIds = new Set(twins.map((item) => item.body?.data?.consultation?.id));
       const [{ n: twinRows }] = await sql`select count(*)::int as n from public.consultations where patient_id = ${patient3.id}::uuid`;
       await sql`update public.consultations set deleted_at = now(), deleted_by = ${adminA.id}::uuid, deletion_reason = '합성 검사 삭제'
         where patient_id = ${patient3.id}::uuid`;
-      const afterDelete = await createConsultation(patient3.id, adminA.token, sameBody);
+      const afterDelete = await createConsultation(patient3.id, prac.token, sameBody);
       const [{ n: deletedRows }] = await sql`select count(*)::int as n from public.consultations where patient_id = ${patient3.id}::uuid`;
       expect("같은 접수 요청 동시 2건: 201 하나·200(created=false) 하나·같은 상담 1건 / 그 상담 논리삭제 뒤 같은 키 409 REQUEST_KEY_REUSED·새 회차 없음",
         twins.map((item) => item.status).sort().join(",") === "200,201" && twins.some((item) => item.body?.data?.created === false) && twinIds.size === 1 && twinRows === 1
@@ -315,13 +314,13 @@ export async function runConsultationCheck({ local, domain = defaultAuthEmailDom
       const deactivate = await api(`/admin/users/${leaver.id}`, { method: "PATCH", token: adminA.token, body: { version: leaverTarget?.version ?? 1, status: "INACTIVE" } });
       const leaverGet = await api(`/consultations/${consultation.id}`, { token: leaver.token });
       const leaverView = await api(`/consultations/${leaverConsultation.body?.data?.consultation?.id}`, { token: adminA.token });
-      const assignInactive = await createConsultation(patient.id, adminA.token, { expectedSequence: await nextSequence(patient.id, adminA.token), requestKey: randomUUID(), practitionerId: leaver.id });
+      const inactiveIntake = await createConsultation(patient.id, leaver.token, { expectedSequence: 1, requestKey: randomUUID() });
       const assigneesAfter = await api("/consultation-assignees", { token: adminA.token });
-      expect("담당자 사용 중지: 이전 토큰 403 ACCOUNT_DISABLED·배정 상담은 그대로(담당자 사용 중지 표시, 관리자 변경 가능)·새 배정 400·후보에서 빠짐",
+      expect("담당자 사용 중지: 이전 토큰 403 ACCOUNT_DISABLED·배정 상담은 그대로(담당자 사용 중지 표시, 관리자 변경 가능)·새 접수 403·후보에서 빠짐",
         leaverConsultation.status === 201 && deactivate.status === 200 && leaverGet.status === 403 && code(leaverGet) === "ACCOUNT_DISABLED"
         && leaverView.body?.data?.consultation?.practitioner?.id === leaver.id && leaverView.body.data.consultation.practitioner.status === "INACTIVE"
-        && leaverView.body.data.consultation.permissions.canReassign === true && assignInactive.status === 400
-        && !assigneesAfter.body?.data?.assignees?.some((item) => item.id === leaver.id), [leaverConsultation, deactivate, leaverGet, leaverView, assignInactive].map(show).join(" · "));
+        && leaverView.body.data.consultation.permissions.canReassign === true && inactiveIntake.status === 403 && code(inactiveIntake) === "ACCOUNT_DISABLED"
+        && !assigneesAfter.body?.data?.assignees?.some((item) => item.id === leaver.id), [leaverConsultation, deactivate, leaverGet, leaverView, inactiveIntake].map(show).join(" · "));
 
       // 15) 환자 회차 응답: 다음 회차·서버 판단 수정 가능 표시
       const rounds = await api(`/patients/${patient.id}/consultations`, { token: prac2.token });

@@ -10,7 +10,7 @@ import {withNodeAuth} from './auth.ts';
 import {open,constants} from 'node:fs/promises';
 import {
  createMediaService,createPublicQuestionnaireService,createPatientService,createConsultationService,createVisitService,createFootprintJobService,createAiJobService,
- createFinalReportService,createAdminRecordsService,createWebCryptoPhoneProtector,parsePhoneKey,type EnvReader,
+ createFinalReportService,createAdminRecordsService,createRecoverableQuestionnaireTokens,createWebCryptoPhoneProtector,parsePhoneKey,type EnvReader,
 } from '@outfoot/api-core';
 import {createApiDatabase,parseDatabaseConfig,createPostgresStaffDirectory,withApiRole,createPostgresPatientStore,createPostgresConsultationStore,createPostgresVisitStore,
  createPostgresPublicQuestionnaireStore,createPostgresFootprintJobStore,createPostgresAiJobStore,createPostgresFinalReportStore} from '@outfoot/server-adapters';
@@ -49,6 +49,7 @@ async function composeConfiguredApplication(readEnv:EnvReader,log:NodeLog) {
  let databaseIdentity:Awaited<ReturnType<typeof readDatabaseFile>>|undefined;
  let auth:AuthRuntime|undefined;
  let authOrigin:string|undefined;
+ let deriveQuestionnaireToken:ReturnType<typeof createRecoverableQuestionnaireTokens>|undefined;
  let storage:Awaited<ReturnType<typeof createRegistryStorage>>|undefined;
  let invalid=false;
  const appEnv=readEnv('APP_ENV')??'';
@@ -89,6 +90,7 @@ async function composeConfiguredApplication(readEnv:EnvReader,log:NodeLog) {
     const c=parseAuthConfig(value,appEnv);
     if(!databaseIdentity||c.identityToken!==databaseIdentity.identityToken||c.systemId!==databaseIdentity.systemId||c.host!==databaseIdentity.host||c.port!==databaseIdentity.port||c.database!==databaseIdentity.database)throw Error('AUTH_TARGET_MISMATCH');
     authOrigin=c.origin;
+    deriveQuestionnaireToken=createRecoverableQuestionnaireTokens(c.secret);
     const database=db;
     auth=await createAuthRuntime(c,createPostgresStaffDirectory(db.sql),async(id)=>{
      const [r]=await withApiRole(database.sql,tx=>tx`select staff_auth_audit.last_login(${id}::uuid) as at`);
@@ -122,7 +124,7 @@ async function composeConfiguredApplication(readEnv:EnvReader,log:NodeLog) {
     const phone=createWebCryptoPhoneProtector({encryptionKey,lookupKey});
     const addressUpdates=databaseIdentity?.expectedMigrations.some(m=>m.name==='0017_patient_address_update.sql');
     services.patientService=createPatientService({store:createPostgresPatientStore(db.sql,{addresses:true,addressUpdates}),phone});
-    services.consultationService=createConsultationService({store:createPostgresConsultationStore(db.sql),phone});
+    services.consultationService=createConsultationService({store:createPostgresConsultationStore(db.sql),phone,deriveToken:deriveQuestionnaireToken});
     services.visitService=createVisitService({store:createPostgresVisitStore(db.sql),phone});
    }
   }

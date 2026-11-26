@@ -44,7 +44,7 @@ watch(panelMode, () => {
         <UiField :id="inputId" :label="label" :label-hidden="searchLabelHidden" :error="error" :help="error ? undefined : help">
           <template #default="field"><input :id="field.id" :value="query" type="search" :placeholder="placeholder" :maxlength="maxLength" autocomplete="off" :aria-invalid="field.invalid" :aria-describedby="field.describedBy" @input="emit('update:query', ($event.target as HTMLInputElement).value)"></template>
         </UiField>
-        <button class="secondary-button" type="submit" :disabled="busy">검색</button>
+        <button class="secondary-button secondary-button--filled" type="submit" :disabled="busy">검색</button>
         <div v-if="slots.searchAction" class="list-filter-search-action"><slot name="searchAction" /></div>
       </div>
       <div v-if="slots.searchFilters" class="list-filter-search-options"><slot name="searchFilters" /></div>
@@ -118,14 +118,6 @@ watch(panelMode, () => {
 .list-filter-search :deep(.field-help),
 .list-filter-search :deep(.field-error) { margin-top: var(--space-1); }
 .list-filter-search > button { margin-top: var(--search-label-height); flex-shrink: 0; }
-.list-filter-search > button:not(:disabled) {
-  border-color: transparent;
-  background: var(--color-selected);
-  color: var(--color-brand-hover);
-}
-.list-filter-search > button:hover:not(:disabled) {
-  background: var(--color-selected-hover);
-}
 .filter-more summary { width: fit-content; min-height: 44px; padding: 10px 0; color: var(--color-brand); cursor: pointer; font-weight: 600; }
 .filter-more-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 16px; padding-block: 12px; }
 .filter-more-fields :deep(label) { display: grid; align-content: start; gap: 6px; font-weight: 600; }

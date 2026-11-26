@@ -71,6 +71,18 @@ export async function adapterScenarios(sql:postgres.Sql,owner:postgres.Sql,check
    assert.deepEqual(s.answers,submission.answers);assert.equal(s.definition_version,currentQuestionnaire.version);
    await denied(questionnaires.submit({...submission,submissionKey:request()},request()),'QUESTIONNAIRE_ALREADY_SUBMITTED');
   });
+  const revisedAnswers={...submission.answers,C02:'합성 수정 답변'};
+  await check('questionnaire revision updates one answer row and rejects stale revisions',async()=>{
+   assert.equal((await questionnaires.open({token:link.token})).data.revision?.version,1);
+   const edit={...submission,answers:revisedAnswers,submissionKey:request(),expectedSubmissionVersion:1};
+   assert.equal((await questionnaires.submit(edit,request())).status,201);
+   await denied(questionnaires.submit({...edit,submissionKey:request()},request()),'VERSION_CONFLICT');
+   assert.equal((await questionnaires.submit(submission,request())).status,200);
+   const stored=await owner`select answers,revision from public.questionnaire_submissions where consultation_id=${c.id}`;
+   assert.equal(stored.length,1);
+   assert.equal(stored[0].revision,2);
+   assert.deepEqual(stored[0].answers,revisedAnswers);
+  });
   const payload={completionState:'DRAFT',confirmedTypes:['NAIL','PAIN_INSOLE'],fields:{V04:0},additionalAnswers:{},confirmations:{}};
   const work=await visits.get(practitioner,c.id);
   await visits.save(practitioner,c.id,{version:work.consultation.version,...payload},request());
@@ -80,7 +92,7 @@ export async function adapterScenarios(sql:postgres.Sql,owner:postgres.Sql,check
    await visits.save(practitioner,c.id,{version:v.consultation.version,...payload,fields:{V04:1}},request());
    const rows=await owner`select version,fields from public.visit_records where consultation_id=${c.id} order by version`;
    assert.deepEqual(rows.map(r=>r.fields.V04),[0,1]);
-   assert.deepEqual((await owner`select answers from public.questionnaire_submissions where consultation_id=${c.id}`)[0].answers,submission.answers);
+   assert.deepEqual((await owner`select answers from public.questionnaire_submissions where consultation_id=${c.id}`)[0].answers,revisedAnswers);
    await denied(visits.save(practitioner,c.id,{version:v.consultation.version,...payload,fields:{V04:2}},request()),'VERSION_CONFLICT');
   });
   const version=(await visits.get(practitioner,c.id)).consultation.version;

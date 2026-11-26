@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import type { PatientSummary } from "@outfoot/contracts";
 import DataList from "../lists/DataList.vue";
 import FilterBar from "../lists/FilterBar.vue";
 import UiNotice from "../ui/UiNotice.vue";
-import { formatDate, phoneText, sexLabel } from "./patientFormat";
+import { formatDate, patientListColumns, phoneText, sexLabel } from "./patientFormat";
 import { ApiError } from "../../services/http";
 import { searchPatients } from "../../services/patients";
 import { usePatientListStore } from "../../stores/patientList";
+import { useSessionStore } from "../../stores/session";
 
 // 환자 목록·검색(T05, 실제 API 연결). 같은 기관 환자만 서버가 돌려줍니다. 목록의 전화번호는 가운데를 가린 값만 받습니다.
 // 검색어는 URL에 넣지 않고(이름·전화번호가 주소·방문 기록에 남지 않게) 이 탭의 메모리에만 기억합니다. 검색은 버튼·Enter로만 보냅니다.
 
 const store = usePatientListStore();
+const session = useSessionStore();
+const canRegisterConsultation = computed(() => session.role === "PRACTITIONER");
+const columns = computed(() => canRegisterConsultation.value
+  ? [...patientListColumns, { key: "register", label: "상담 등록", class: "nowrap" }]
+  : patientListColumns);
 const input = ref(store.query);
 const appliedQuery = ref(store.query);
 /** 마지막으로 보낸 검색어(실패했어도). "다시 시도"는 이 검색어로 다시 보냅니다. */
@@ -93,13 +99,6 @@ function clear(): void {
   void run("");
 }
 
-const columns = [
-  { key: "date", label: "등록일", class: "num" },
-  { key: "name", label: "이름" },
-  { key: "phone", label: "전화번호", class: "num" },
-  { key: "sex", label: "성별", class: "desktop-only" },
-  { key: "rounds", label: "회차", class: "desktop-only num" },
-];
 const rowTo = (item: PatientSummary) => `/patients/${item.id}/edit`;
 onMounted(() => { void run(store.query); });
 </script>
@@ -112,7 +111,7 @@ onMounted(() => { void run(store.query); });
         <p class="muted">이름이나 전화번호로 고객을 찾고 기본정보와 상담 회차를 확인합니다.</p>
       </div>
     </div>
-    <section class="surface-card list-card patient-list-card" aria-labelledby="patient-list-title">
+    <section class="surface-card list-card patient-list-card" :class="{ 'patient-list-card--with-intake': canRegisterConsultation }" aria-labelledby="patient-list-title">
       <h2 id="patient-list-title" class="sr-only">고객 목록</h2>
       <FilterBar
         id="patient-search" v-model:query="input" :error="queryError" :busy="state === 'loading'"
@@ -141,6 +140,13 @@ onMounted(() => { void run(store.query); });
           <template #cell-phone="{ row }">{{ phoneText(row.phone) }}</template>
           <template #cell-sex="{ row }">{{ sexLabel(row.sex) }}</template>
           <template #cell-rounds="{ row }">{{ row.consultationCount }}회</template>
+          <template #cell-register="{ row }">
+            <RouterLink
+              class="secondary-button secondary-button--filled patient-intake-link"
+              :to="{ name: 'consultation-new', query: { patientId: row.id } }"
+              :aria-label="`${row.name} 상담 등록`"
+            >등록</RouterLink>
+          </template>
         </DataList>
         <div v-if="nextCursor || moreError" class="action-row">
           <button v-if="nextCursor" class="secondary-button" type="button" :disabled="loadingMore" @click="loadMore">{{ loadingMore ? '불러오는 중…' : '더 보기' }}</button>
@@ -159,10 +165,12 @@ onMounted(() => { void run(store.query); });
 .patient-list-card > :deep(.list-filter) { margin: 0 0 var(--patient-list-inset); }
 .patient-search-reset { display: flex; justify-content: flex-end; }
 .patient-list-card :deep(.data-list .data-table) { min-width: 0; }
+/* 등록 링크를 행 전체에 걸친 고객 수정 링크 위에 둡니다. */
+.patient-intake-link { position: relative; z-index: 1; }
 
 @media (width < 768px) {
   .patient-list-card { --patient-list-inset: var(--space-4); }
   .patient-list-card :deep(.data-table :is(th, td)) { padding-inline: var(--space-1); }
-  .patient-list-card :deep(.data-table td.num) { white-space: nowrap; }
+  .patient-list-card:not(.patient-list-card--with-intake) :deep(.data-table td.num) { white-space: nowrap; }
 }
 </style>

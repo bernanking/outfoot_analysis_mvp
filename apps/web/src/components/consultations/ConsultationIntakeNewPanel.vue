@@ -2,36 +2,35 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { z } from "zod";
-import type { ConsultationAssigneesResponse, PatientConsultation, PatientDetail, PatientSummary } from "@outfoot/contracts";
-import UiBreadcrumb from "../ui/UiBreadcrumb.vue";
+import type { PatientConsultation, PatientDetail, PatientSummary } from "@outfoot/contracts";
+import DataList from "../lists/DataList.vue";
+import FilterBar from "../lists/FilterBar.vue";
 import UiNotice from "../ui/UiNotice.vue";
-import UiSelect from "../ui/UiSelect.vue";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
-import { ageText, consultationStatusLabel, phoneText } from "../patients/patientFormat";
+import { ageText, consultationStatusLabel, formatDate, patientListColumns, phoneText, sexLabel } from "../patients/patientFormat";
 import { consultationErrorText, outcomeUnknown, sessionEnded } from "./consultationFormat";
 import { ApiError } from "../../services/http";
-import { createConsultation, listAssignees } from "../../services/consultations";
+import { createConsultation } from "../../services/consultations";
 import { getPatient, listPatientConsultations, searchPatients } from "../../services/patients";
 import { useUnsavedGuard } from "../../composables/useUnsavedGuard";
 import { useConsultationListStore } from "../../stores/consultationList";
 import { useSessionStore } from "../../stores/session";
 
-// 신규 상담 접수(S05, T06 실제 API 연결, 구현 제안 P37). 환자를 고르고(검색 또는 환자 상세·신규 등록에서 넘어온 환자) 담당자를 정해 회차를 만듭니다.
-// - 담당자: 시술자는 본인, 관리자는 기관 내 사용 중 시술자 중 선택(서버가 업무 DB로 다시 확인).
+// 신규 상담 접수(S05, T06 실제 API 연결, 구현 제안 P37). 환자를 고르고 다음 회차를 만듭니다.
+// - 로그인한 시술자가 담당하며 접수 가능한 역할은 서버가 업무 DB에서 확인합니다.
 // - 회차: 환자 회차 응답의 다음 회차(nextSequence)를 확인값으로 보내, 그사이 다른 접수가 저장됐으면 서버가 저장하지 않습니다(SEQUENCE_CONFLICT).
 // - 중복 요청: 이 접수 시도마다 요청 키를 만들어 두고 결과를 모르면 같은 키로 다시 보냅니다(서버가 새 회차를 만들지 않고 처음 상담을 돌려줌).
-//   결과를 모르는 요청은 보낸 값(환자·담당자·회차·키)을 그대로 두고 다시 확인할 때 같은 값을 보냅니다. 확인 전에는 환자·담당자를 바꾸지 않으며,
+//   결과를 모르는 요청은 보낸 값(환자·회차·키)을 그대로 두고 다시 확인할 때 같은 값을 보냅니다. 확인 전에는 환자를 바꾸지 않으며,
 //   같은 키의 상담을 확인할 수 없으면(REQUEST_KEY_REUSED) "미접수"로 단정하지 않고, 새 요청 키는 사용자가 명시적으로 새 접수를 시작할 때만 만듭니다
 //   (2026-10-06 검토 보완).
 // - 처리 중 환자 변경(2026-10-07 재검토 보완): 같은 경로에서 환자(patientId)만 바뀌는 이동도 처리 중 확인을 거칩니다(guardQuery). 이동을 허용하면
-//   그 요청은 원래 환자에 묶인 채 화면에서 떨어지고, 늦게 도착한 결과(성공·회차 충돌·키 재사용·결과 불명)는 새 환자의 화면·키·회차·담당자·목적지를
+//   그 요청은 원래 환자에 묶인 채 화면에서 떨어지고, 늦게 도착한 결과(성공·회차 충돌·키 재사용·결과 불명)는 새 환자의 화면·키·회차·목적지를
 //   바꾸지 않고 원래 환자에 묶인 알림으로만 남깁니다. 결과를 적용하기 전과 환자를 다시 읽는 await 뒤마다 화면의 환자가 그대로인지 확인합니다.
 // 상담 유형은 환자가 질문지에서 고르므로 접수 단계에서 입력하지 않습니다(S05).
 
 const route = useRoute();
 const router = useRouter();
 const session = useSessionStore();
-const isAdmin = computed(() => session.isAdmin);
 const patientId = computed(() => {
   const parsed = z.uuid().safeParse(route.query.patientId);
   return parsed.success ? parsed.data : null;
@@ -43,19 +42,19 @@ const rounds = ref<PatientConsultation[]>([]);
 const nextSequence = ref<number | null>(null);
 const patientState = ref<"idle" | "loading" | "ready" | "not-found" | "error">("idle");
 const patientError = ref("");
-// 환자 검색(이름 일부·전체 전화번호, 환자 목록과 같은 규칙)
+// 고객 목록과 같은 검색 규칙을 사용하며 검색어는 주소에 넣지 않습니다.
 const searchInput = ref("");
+const registrationTarget = ref<string | null>(null);
 const searchState = ref<"idle" | "loading" | "ready" | "error">("idle");
 const searchResults = ref<PatientSummary[]>([]);
+const searchColumns = [...patientListColumns, { key: "register", label: "상담등록", class: "nowrap" }];
 const searchError = ref("");
-// 담당자
-const assignees = ref<ConsultationAssigneesResponse["assignees"]>([]);
-const assigneeOptions = computed(() => [
-  { value: "", label: "선택해 주세요" },
-  ...assignees.value.map((person) => ({ value: person.id, label: person.displayName })),
-]);
-const assigneeState = ref<"idle" | "loading" | "ready" | "error">("idle");
-const assigneeId = ref("");
+const searchFieldError = ref("");
+const searchQuery = ref<string | null>(null);
+const searchCursor = ref<string | null>(null);
+const loadingMore = ref(false);
+const moreError = ref("");
+let attemptedSearch = "";
 // 접수
 /** 이 화면의 처리 중 접수 요청. epoch는 요청을 보낼 때의 환자 선택 순번이며, 환자가 바뀌면 요청은 화면에서 떨어집니다(원래 환자에 묶임). */
 type InFlight = { attempt: IntakeAttempt; epoch: number };
@@ -63,11 +62,11 @@ type InFlight = { attempt: IntakeAttempt; epoch: number };
 const inFlight = shallowRef<InFlight | null>(null);
 const submitting = computed(() => inFlight.value !== null);
 const message = ref<Message | null>(null);
-/** 이 접수 시도의 요청 키. 환자·담당자가 바뀌면 새로 만들고, 결과를 모르는 실패 뒤에는 그대로 둡니다(재전송 시 중복 접수 없음). */
+/** 이 접수 시도의 요청 키. 환자가 바뀌면 새로 만들고, 결과를 모르는 실패 뒤에는 그대로 둡니다(재전송 시 중복 접수 없음). */
 const requestKey = ref(crypto.randomUUID());
 /** 보낸 접수 요청의 값. 결과를 모르면 다시 확인할 때 이 값을 그대로 보냅니다(label은 화면 안내용 환자·회차·담당자). */
-type IntakeAttempt = { patientId: string; practitionerId: string | null; expectedSequence: number; requestKey: string; label: string };
-/** 결과를 모르는 접수 요청(응답 유실·서버 오류 뒤). 있으면 환자·담당자를 바꾸지 않고 "같은 요청으로 다시 확인"만 합니다. */
+type IntakeAttempt = { patientId: string; expectedSequence: number; requestKey: string; label: string };
+/** 결과를 모르는 접수 요청(응답 유실·서버 오류 뒤). 있으면 환자를 바꾸지 않고 "같은 요청으로 다시 확인"만 합니다. */
 const unresolved = ref<IntakeAttempt | null>(null);
 /** 같은 요청 키의 상담을 확인할 수 없음(지워졌거나 다른 요청에 쓰인 키). 사용자가 새 접수를 시작하기 전에는 접수하지 않습니다. */
 const keyBlocked = ref(false);
@@ -93,26 +92,14 @@ onUnmounted(() => { disposed = true; });
 const guard = useUnsavedGuard({ isDirty: () => false, isBusy: () => submitting.value, guardQuery: ["patientId"] });
 
 const openRounds = computed(() => rounds.value.filter((item) => item.status !== "FINALIZED"));
-const assigneeName = computed(() => (isAdmin.value ? assignees.value.find((item) => item.id === assigneeId.value)?.displayName ?? "" : session.displayName));
 // 화면에 보이는 환자와 주소의 환자가 같을 때만 접수합니다(다음 요청 대상 = 표시 중인 환자).
-const ready = computed(() => patientState.value === "ready" && patient.value !== null && patient.value.id === patientId.value && nextSequence.value !== null
-  && (!isAdmin.value || assigneeId.value !== ""));
-const canSubmit = computed(() => !submitting.value && !keyBlocked.value && (unresolved.value !== null || ready.value));
-const summaryText = computed(() => {
-  if (unresolved.value) return `확인할 요청: ${unresolved.value.label}`;
-  if (!patient.value || nextSequence.value === null) return "고객을 선택해 주세요";
-  return `${patient.value.name} · ${nextSequence.value}회차 · ${assigneeName.value || "담당자 선택 필요"}`;
-});
-const submitLabel = computed(() => {
-  if (submitting.value) return unresolved.value ? "확인 중…" : "접수 중…";
-  return unresolved.value ? "같은 요청으로 다시 확인" : "상담 접수";
-});
-watch([patientId, assigneeId], ([nextPatient], [previousPatient]) => {
+const ready = computed(() => patientState.value === "ready" && patient.value !== null && patient.value.id === patientId.value && nextSequence.value !== null);
+const canSubmit = computed(() => session.role === "PRACTITIONER" && !submitting.value && !keyBlocked.value && (unresolved.value !== null || ready.value));
+watch(patientId, (nextPatient) => {
   // 결과를 모르는 요청은 보낸 값을 그대로 다시 보내므로 키를 바꾸지 않습니다. 다른 환자로 바뀌면(메뉴의 신규 접수 등) 그 요청을 그만두되 알림을 남깁니다.
   if (unresolved.value && nextPatient === unresolved.value.patientId) return;
   if (unresolved.value) { earlier.value = { kind: "UNKNOWN", attempt: unresolved.value }; unresolved.value = null; }
-  // 확인할 수 없는 키 상태는 다른 환자를 고르거나 "새 접수 요청 시작"을 눌러야 풀립니다(담당자만 바꿔서는 풀지 않음).
-  if (nextPatient !== previousPatient) keyBlocked.value = false;
+  keyBlocked.value = false;
   requestKey.value = crypto.randomUUID();
 });
 
@@ -146,57 +133,85 @@ async function loadPatient(id: string): Promise<void> {
   }
 }
 
-async function loadAssignees(): Promise<void> {
-  if (!isAdmin.value) return;
-  assigneeState.value = "loading";
-  try {
-    const result = await listAssignees();
-    if (disposed) return;
-    assignees.value = result.assignees;
-    if (assigneeId.value && !result.assignees.some((item) => item.id === assigneeId.value)) assigneeId.value = "";
-    assigneeState.value = "ready";
-  } catch (error) {
-    if (disposed || sessionEnded(error)) return;
-    assigneeState.value = "error";
-  }
-}
-
 let searchSequence = 0;
-async function runSearch(): Promise<void> {
+async function runSearch(query: string): Promise<void> {
   const current = ++searchSequence;
+  attemptedSearch = query;
   searchState.value = "loading";
-  searchError.value = "";
+  searchFieldError.value = "";
+  loadingMore.value = false;
+  moreError.value = "";
   try {
-    const result = await searchPatients({ query: searchInput.value.trim() });
+    const result = await searchPatients({ query });
     if (disposed || current !== searchSequence) return;
     searchResults.value = result.patients;
+    searchCursor.value = result.nextCursor;
+    searchQuery.value = query;
     searchState.value = "ready";
   } catch (error) {
     if (disposed || current !== searchSequence || sessionEnded(error)) return;
-    searchError.value = error instanceof ApiError && error.code === "VALIDATION_ERROR" && error.fieldErrors.query ? error.fieldErrors.query : consultationErrorText(error);
-    searchState.value = error instanceof ApiError && error.code === "VALIDATION_ERROR" ? "ready" : "error";
+    if (error instanceof ApiError && error.code === "VALIDATION_ERROR" && error.fieldErrors.query) {
+      searchFieldError.value = error.fieldErrors.query;
+      searchState.value = searchQuery.value === null ? "idle" : "ready";
+      return;
+    }
+    searchError.value = consultationErrorText(error);
+    searchState.value = "error";
+  }
+}
+
+async function loadMoreCustomers(): Promise<void> {
+  if (searchQuery.value === null || !searchCursor.value || loadingMore.value) return;
+  const current = searchSequence;
+  loadingMore.value = true;
+  moreError.value = "";
+  try {
+    const result = await searchPatients({ query: searchQuery.value, cursor: searchCursor.value });
+    if (disposed || current !== searchSequence) return;
+    const seen = new Set(searchResults.value.map(item => item.id));
+    searchResults.value = [...searchResults.value, ...result.patients.filter(item => !seen.has(item.id))];
+    searchCursor.value = result.nextCursor;
+  } catch (error) {
+    if (!disposed && current === searchSequence && !sessionEnded(error)) moreError.value = consultationErrorText(error);
+  } finally {
+    if (!disposed && current === searchSequence) loadingMore.value = false;
   }
 }
 
 /** 환자 선택은 주소의 환자 ID로 남깁니다(이름·전화번호는 주소에 넣지 않음). */
-function choosePatient(id: string | null): void {
-  void router.replace({ path: "/consultations/new", query: id ? { patientId: id } : {} });
+function choosePatient(id: string | null) {
+  return router.replace({ path: "/consultations/new", query: id ? { patientId: id } : {} });
 }
 
-watch(patientId, (id) => {
-  patientEpoch += 1;
+async function registerFromSearch(id: string): Promise<void> {
+  if (registrationTarget.value || patientId.value) return;
+  registrationTarget.value = id;
+  try {
+    await choosePatient(id);
+  } finally {
+    registrationTarget.value = null;
+  }
+}
+
+watch(patientId, async (id) => {
+  const epoch = ++patientEpoch;
+  const registerSelected = registrationTarget.value === id;
+  registrationTarget.value = null;
   // 처리 중 요청은 사용자가 이동을 허용한 경우에만 여기 옵니다(guardQuery). 그 요청은 원래 환자에 묶인 채 화면에서 떨어지고 결과는 알림으로만 남깁니다.
   if (inFlight.value && inFlight.value.attempt.patientId !== id) { inFlight.value = null; guard.clearBusy(); }
   message.value = null;
-  if (id) void loadPatient(id);
-  else {
+  if (id) {
+    await loadPatient(id);
+    // Only a click in the search results can register immediately. Existing open rounds need a separate confirmation.
+    if (registerSelected && epoch === patientEpoch && !disposed && openRounds.value.length === 0) await submit();
+  } else {
     // 선택을 지우면 진행 중인 이전 환자 조회 결과도 버립니다(늦은 응답이 이전 환자를 되살리지 않음).
     loadSequence += 1;
     patient.value = null; rounds.value = []; nextSequence.value = null; patientState.value = "idle";
   }
 });
 
-/** 다른 환자로 바뀐 뒤 도착한 앞선 요청의 결과를 원래 환자에 묶인 알림으로 남깁니다(지금 화면의 키·회차·담당자·목적지는 바꾸지 않음). */
+/** 다른 환자로 바뀐 뒤 도착한 앞선 요청의 결과를 원래 환자에 묶인 알림으로 남깁니다(지금 화면의 키·회차·목적지는 바꾸지 않음). */
 function keepEarlierResult(attempt: IntakeAttempt, outcome: { consultationId: string } | { error: unknown; resend: boolean }): void {
   if ("consultationId" in outcome) { earlier.value = { kind: "CREATED", attempt, consultationId: outcome.consultationId }; return; }
   const { error, resend } = outcome;
@@ -214,7 +229,10 @@ async function submit(): Promise<void> {
   if (!canSubmit.value) return;
   const resend = unresolved.value !== null;
   const attempt: IntakeAttempt | null = unresolved.value ?? (patient.value && ready.value && nextSequence.value !== null
-    ? { patientId: patient.value.id, practitionerId: isAdmin.value ? assigneeId.value : null, expectedSequence: nextSequence.value, requestKey: requestKey.value, label: summaryText.value }
+    ? {
+      patientId: patient.value.id, expectedSequence: nextSequence.value, requestKey: requestKey.value,
+      label: `${patient.value.name} · ${nextSequence.value}회차 · ${session.displayName}`,
+    }
     : null);
   if (!attempt) return;
   message.value = null;
@@ -225,7 +243,7 @@ async function submit(): Promise<void> {
   const target = attempt.patientId;
   try {
     const result = await createConsultation(target, {
-      expectedSequence: attempt.expectedSequence, requestKey: attempt.requestKey, ...(attempt.practitionerId ? { practitionerId: attempt.practitionerId } : {}),
+      expectedSequence: attempt.expectedSequence, requestKey: attempt.requestKey,
     });
     if (disposed) return;
     // 사용자가 결과를 보지 않고 이동을 확정했다면 그 이동이 끝날 때까지 기다리고, 떠났으면 목적지를 바꾸지 않습니다(T05와 같은 처리).
@@ -261,13 +279,12 @@ async function submit(): Promise<void> {
       message.value = { tone: "warning", title: "이 접수 요청의 상담을 확인할 수 없습니다", body: "같은 요청으로 만든 상담이 삭제되었거나 다른 접수 요청에 쓰인 요청입니다. 상담 회차를 다시 불러왔으니 확인한 뒤, 새로 접수하려면 '새 접수 요청 시작'을 눌러 주세요." };
     } else if (outcomeUnknown(error)) {
       unresolved.value = attempt;
-      message.value = { tone: "danger", title: "접수 결과를 확인하지 못했습니다", body: "접수됐을 수 있습니다. '같은 요청으로 다시 확인'을 누르면 같은 요청으로 확인하므로 회차가 두 번 만들어지지 않습니다. 확인하기 전에는 고객·담당자를 바꿀 수 없습니다." };
+      message.value = { tone: "danger", title: "접수 결과를 확인하지 못했습니다", body: "접수됐을 수 있습니다. '같은 요청으로 다시 확인'을 누르면 같은 요청으로 확인하므로 회차가 두 번 만들어지지 않습니다. 확인하기 전에는 고객을 바꿀 수 없습니다." };
     } else if (resend) {
       // 다시 확인하는 요청이 같은 키의 상담을 찾기 전에 거부됨(권한 변경·환자 삭제 등): 앞선 요청의 결과는 여전히 모릅니다.
       message.value = { tone: "danger", title: "접수 결과를 아직 확인하지 못했습니다", body: `${consultationErrorText(error)} 앞선 요청이 접수됐는지는 고객 상세의 상담 회차나 상담 목록에서 확인해 주세요.` };
     } else if (error instanceof ApiError && error.code === "VALIDATION_ERROR") {
       message.value = { tone: "danger", title: "접수하지 않았습니다", body: error.fieldErrors.practitionerId ?? error.fieldErrors._unknown ?? "입력값을 확인해 주세요." };
-      if (error.fieldErrors.practitionerId) void loadAssignees();
     } else if (error instanceof ApiError && error.code === "NOT_FOUND") {
       message.value = { tone: "danger", title: "고객을 찾을 수 없습니다", body: "삭제되었거나 접근할 수 없는 고객입니다. 고객을 다시 선택해 주세요." };
     } else {
@@ -281,16 +298,14 @@ async function submit(): Promise<void> {
 
 onMounted(() => {
   if (patientId.value) void loadPatient(patientId.value);
-  void loadAssignees();
 });
 </script>
 
 <template>
   <div class="page-stack">
-    <div class="page-heading"><div><UiBreadcrumb :items="[{ label: '상담 관리', to: '/consultations' }, { label: '신규 상담 접수' }]" /><h1>신규 상담 접수</h1><p class="muted">고객과 담당자를 정해 새 상담 회차를 만듭니다. 상담 유형은 고객이 질문지에서 선택합니다.</p></div></div>
-    <form class="form-stack" novalidate @submit.prevent="submit">
-      <section class="surface-card form-stack" aria-labelledby="intake-patient-title">
-        <h2 id="intake-patient-title">고객</h2>
+    <div class="page-heading"><div><h1>신규 상담 접수</h1><p class="muted">고객을 검색 후 신규 상담 등록을 진행하세요.</p></div></div>
+    <div class="form-stack">
+      <section class="surface-card form-stack intake-customer" aria-label="상담 고객 선택">
         <UiNotice v-if="patientState === 'loading'" live title="불러오는 중">고객 정보와 상담 회차를 불러오고 있습니다.</UiNotice>
         <template v-else-if="patientState === 'not-found'">
           <UiNotice live tone="danger" title="고객을 찾을 수 없습니다">삭제되었거나 다른 기관의 고객이거나 주소가 올바르지 않습니다.</UiNotice>
@@ -311,50 +326,38 @@ onMounted(() => {
           <UiNotice v-if="openRounds.length" tone="info" title="진행 중인 상담이 있습니다">
             {{ openRounds.map((item) => `${item.sequence}회(${consultationStatusLabel[item.status]} · 담당 ${item.practitioner.displayName})`).join(', ') }}. 같은 상담을 다시 만드는 것이 아닌지 확인해 주세요.
           </UiNotice>
+          <div v-if="!unresolved && !keyBlocked" class="action-row">
+            <button class="secondary-button secondary-button--filled" type="button" :disabled="!canSubmit" @click="submit">{{ submitting ? "접수 중…" : "등록" }}</button>
+          </div>
         </template>
         <template v-else>
-          <div class="filter-bar filter-bar--short" role="search">
-            <label for="intake-patient-search">이름 또는 전화번호
-              <input id="intake-patient-search" v-model="searchInput" type="search" maxlength="60" autocomplete="off" @keydown.enter.prevent="runSearch">
-              <span v-if="searchError" class="field-error">{{ searchError }}</span>
-              <span v-else class="field-help">이름 일부, 전화번호 전체 또는 뒤 네 자리로 찾을 수 있습니다.</span>
-            </label>
-            <div class="action-row"><button class="secondary-button" type="button" :disabled="searchState === 'loading'" @click="runSearch">고객 찾기</button></div>
-          </div>
+          <FilterBar
+            id="intake-patient-search" v-model:query="searchInput" :error="searchFieldError" :busy="searchState === 'loading'"
+            search-label-hidden placeholder="이름 일부 또는 전화번호(전체·뒤 4자리)" help="" @submit="runSearch(searchInput.trim())"
+          >
+            <template #searchAction><RouterLink class="secondary-link" to="/patients/new?from=intake">신규 고객</RouterLink></template>
+          </FilterBar>
           <UiNotice v-if="searchState === 'loading'" live title="찾는 중">고객을 찾고 있습니다.</UiNotice>
-          <UiNotice v-else-if="searchState === 'error'" live tone="danger" title="고객을 찾지 못했습니다">{{ searchError }}</UiNotice>
-          <fieldset v-else-if="searchState === 'ready'" class="choice-fieldset">
-            <legend class="sr-only">검색된 고객</legend>
-            <p v-if="searchResults.length === 0" class="muted">조건에 맞는 고객이 없습니다.</p>
-            <ul v-else class="candidate-list">
-              <li v-for="person in searchResults" :key="person.id" class="candidate-row">
-                <div><strong>{{ person.name }}</strong><p class="muted">{{ phoneText(person.phone) }} · {{ ageText(person) }} · 상담 {{ person.consultationCount }}회</p></div>
-                <button class="secondary-button" type="button" @click="choosePatient(person.id)">이 고객으로 접수</button>
-              </li>
-            </ul>
-          </fieldset>
-          <RouterLink class="text-link" to="/patients/new?from=intake">찾는 고객이 없으면 고객 등록</RouterLink>
-        </template>
-      </section>
-      <section class="surface-card form-stack" aria-labelledby="intake-owner-title">
-        <h2 id="intake-owner-title">담당자</h2>
-        <template v-if="isAdmin">
-          <div class="stacked-label">
-            <UiSelect
-              id="intake-assignee"
-              v-model="assigneeId"
-              label="담당 시술자"
-              :options="assigneeOptions"
-              :disabled="submitting || assigneeState !== 'ready' || unresolved !== null"
-              described-by="intake-assignee-help"
-            />
-            <span id="intake-assignee-help" class="field-help">사용 중인 같은 기관 시술자만 고를 수 있습니다.</span>
+          <template v-else-if="searchState === 'error'">
+            <UiNotice live tone="danger" title="고객을 찾지 못했습니다">{{ searchError }}</UiNotice>
+            <button class="secondary-button" type="button" @click="runSearch(attemptedSearch)">다시 시도</button>
+          </template>
+          <p v-else-if="searchState === 'ready' && searchResults.length === 0" class="muted">조건에 맞는 고객이 없습니다.</p>
+          <DataList v-else-if="searchState === 'ready'" class="intake-search-results" :rows="searchResults" :columns="searchColumns" primary-column="name" :cards="false" label="검색된 고객">
+            <template #cell-date="{ row }">{{ formatDate(row.createdAt) }}</template>
+            <template #cell-name="{ row }"><strong>{{ row.name }}</strong></template>
+            <template #cell-phone="{ row }">{{ phoneText(row.phone) }}</template>
+            <template #cell-sex="{ row }">{{ sexLabel(row.sex) }}</template>
+            <template #cell-rounds="{ row }">{{ row.consultationCount }}회</template>
+            <template #cell-register="{ row }">
+              <button class="secondary-button secondary-button--filled" type="button" :aria-label="`${row.name} 상담 등록`" :disabled="registrationTarget !== null" @click="registerFromSearch(row.id)">등록</button>
+            </template>
+          </DataList>
+          <div v-if="searchState === 'ready' && (searchCursor || moreError)" class="action-row">
+            <button v-if="searchCursor" class="secondary-button" type="button" :disabled="loadingMore" @click="loadMoreCustomers">{{ loadingMore ? "불러오는 중…" : "더 보기" }}</button>
+            <span v-if="moreError" class="field-error" role="alert">{{ moreError }}</span>
           </div>
-          <p v-if="assigneeState === 'loading'" class="muted">담당자 목록을 불러오고 있습니다.</p>
-          <p v-else-if="assigneeState === 'error'" class="field-error">담당자 목록을 불러오지 못했습니다. <button class="text-button" type="button" @click="loadAssignees">다시 불러오기</button></p>
-          <p v-else-if="assigneeState === 'ready' && assignees.length === 0" class="field-error">지정할 수 있는 사용 중 시술자가 없습니다. 사용자 관리에서 확인해 주세요.</p>
         </template>
-        <p v-else>{{ session.displayName }} <span class="muted">· 로그인한 시술자가 담당합니다. 다른 담당자는 관리자가 지정·변경합니다.</span></p>
       </section>
       <UiNotice v-if="earlier" :tone="earlier.kind === 'UNKNOWN' ? 'warning' : 'info'" :title="earlierTitle">
         <template v-if="earlier.kind === 'UNKNOWN'">
@@ -368,13 +371,14 @@ onMounted(() => {
         <template v-else>{{ earlier.attempt.label }} 요청은 접수되지 않았습니다. {{ earlier.reason }}</template>
       </UiNotice>
       <UiNotice v-if="message" live :title="message.title" :tone="message.tone">{{ message.body }}</UiNotice>
-      <div class="action-bar">
-        <RouterLink class="secondary-link" to="/consultations">취소</RouterLink>
-        <p class="muted action-bar-summary">{{ summaryText }}</p>
-        <button v-if="unresolved || keyBlocked" class="secondary-button" type="button" :disabled="submitting" @click="startNewRequest">새 접수 요청 시작</button>
-        <button class="primary-button" type="submit" :disabled="!canSubmit">{{ submitLabel }}</button>
+      <div v-if="unresolved || keyBlocked" class="form-stack">
+        <p v-if="unresolved" class="muted">확인할 요청: {{ unresolved.label }}</p>
+        <div class="action-row">
+          <button v-if="unresolved" class="secondary-button secondary-button--filled" type="button" :disabled="!canSubmit" @click="submit">{{ submitting ? "확인 중…" : "같은 요청으로 다시 확인" }}</button>
+          <button class="secondary-button" type="button" :disabled="submitting" @click="startNewRequest">새 접수 요청 시작</button>
+        </div>
       </div>
-    </form>
+    </div>
     <LeaveGuardDialog
       v-if="guard.pending.value" :pending="guard.pending.value"
       unsaved-title="접수하지 않았습니다" unsaved-text="선택한 내용은 저장되지 않습니다."
@@ -383,3 +387,11 @@ onMounted(() => {
     />
   </div>
 </template>
+
+<style scoped>
+.intake-customer :deep(.list-filter) { margin: 0; }
+.intake-search-results :deep(.table-scroll > table.data-table) { min-width: 0; }
+@media (width < 768px) {
+  .intake-search-results :deep(.data-table :is(th, td)) { padding-inline: var(--space-1); }
+}
+</style>

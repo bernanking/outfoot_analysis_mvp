@@ -43,6 +43,7 @@ async function setup(options: { status?: ConsultationStatus; existingTypes?: Con
       organizationActive: true,
     } as Row,
     submissions: [] as StoredSubmission[],
+    receipts: [] as StoredSubmission[],
     concernTypes: (options.existingTypes ?? []).map((type) => ({ consultationId, type, createdAt: "2026-10-01T00:00:00.000Z" })) as Array<{ consultationId: string; type: ConcernType; createdAt?: string }>,
     audits: [] as Array<{ submissionId: string; requestId: string; metadata: Record<string, string> }>,
     calls: [] as string[],
@@ -61,7 +62,7 @@ async function setup(options: { status?: ConsultationStatus; existingTypes?: Con
       return hash === state.row.link.tokenHash ? viewOf(state.row) : null;
     },
     async transaction(work) {
-      const draft = { row: structuredClone(state.row), submissions: [...state.submissions], concernTypes: [...state.concernTypes], audits: [...state.audits] };
+      const draft = { row: structuredClone(state.row), submissions: [...state.submissions], receipts: [...state.receipts], concernTypes: [...state.concernTypes], audits: [...state.audits] };
       const tx: PublicQuestionnaireTransaction = {
         async lockConsultation(organizationId, id) {
           state.calls.push("lockConsultation");
@@ -73,16 +74,22 @@ async function setup(options: { status?: ConsultationStatus; existingTypes?: Con
           if (state.beforeLock) { state.beforeLock(draft.row, draft.submissions); state.beforeLock = null; }
           return id === linkId && !draft.row.link.revokedAt && !draft.row.link.submittedAt;
         },
-        async findSubmission(id) {
-          const found = draft.submissions.find((item) => item.consultationId === id);
-          return found ? { id: found.id, linkId: found.linkId, submissionKey: found.submissionKey, definitionVersion: found.definitionVersion, submittedAt: found.submittedAt } : null;
+        async findSubmission(id, replay) {
+          const pool = replay ? [...draft.receipts, ...draft.submissions] : draft.submissions;
+          return pool.find(item => item.consultationId === id && (!replay || item.linkId === replay.linkId && item.submissionKey === replay.submissionKey)) ?? null;
         },
         async insertSubmission(input) {
           state.calls.push("insertSubmission");
-          if (draft.submissions.some((item) => item.consultationId === input.consultationId)) throw new Error("제출 유일 제약 위반");
-          const record = { id: input.id, linkId: input.linkId, submissionKey: input.submissionKey, definitionVersion: input.definitionVersion, submittedAt: now(), answers: input.answers, consultationId: input.consultationId };
-          draft.submissions.push(record);
-          return { id: record.id, linkId: record.linkId, submissionKey: record.submissionKey, definitionVersion: record.definitionVersion, submittedAt: record.submittedAt };
+          const index = draft.submissions.findIndex(item => item.consultationId === input.consultationId);
+          const previous = draft.submissions[index];
+          if (previous?.revision !== input.expectedRevision) throw new Error("questionnaire revision conflict");
+          const record = {
+            id: input.id, linkId: input.linkId, submissionKey: input.submissionKey, definitionVersion: input.definitionVersion,
+            submittedAt: now(), answers: input.answers, consultationId: input.consultationId, revision: (previous?.revision ?? 0) + 1,
+          };
+          if (previous) draft.submissions[index] = record; else draft.submissions.push(record);
+          draft.receipts.push({ ...record, answers: {} });
+          return record;
         },
         async validateSubmissionMedia(input) { state.calls.push("validateSubmissionMedia"); return options.mediaReady === true && input.organizationId === org && input.consultationId === consultationId && input.linkId === linkId; },
         async attachSubmissionMedia() { state.calls.push("attachSubmissionMedia"); if (options.mediaFailure) throw new Error("synthetic media binding failure"); },
@@ -108,6 +115,7 @@ async function setup(options: { status?: ConsultationStatus; existingTypes?: Con
       const result = await work(tx);
       state.row = draft.row;
       state.submissions = draft.submissions;
+      state.receipts = draft.receipts;
       state.concernTypes = draft.concernTypes;
       state.audits = draft.audits;
       return result;
@@ -147,7 +155,7 @@ describe("공개 질문지 열기(T07)", () => {
     await routeError(service.open({ token }), 404, "NOT_FOUND");
   });
 
-  it("reports submitted, revoked (with reason), expired and closed links without a definition", async () => {
+  it("reports expired and revoked links even after submission and denies closed links", async () => {
     const { service, state, token } = await setup();
     state.clock = Date.parse("2026-10-10T00:00:00.000Z");
     expect((await service.open({ token })).data).toMatchObject({ state: "EXPIRED", definitionVersion: null, expiresAt: null });
@@ -157,15 +165,15 @@ describe("공개 질문지 열기(T07)", () => {
     state.row.link.revokedAt = null;
     state.row.link.revokeReason = null;
     state.row.link.submittedAt = "2026-10-09T00:00:00.000Z";
-    expect((await service.open({ token })).data).toMatchObject({ state: "SUBMITTED", submittedAt: "2026-10-09T00:00:00.000Z" });
+    expect((await service.open({ token })).data).toMatchObject({ state: "EXPIRED", submittedAt: null });
     const later = await setup({ status: "IN_VISIT" });
     expect((await later.service.open({ token: later.token })).data.state).toBe("CLOSED");
     later.state.row.consultation.status = "QUESTIONNAIRE";
     later.state.row.organizationActive = false;
     expect((await later.service.open({ token: later.token })).data.state).toBe("CLOSED");
-    // 제출 뒤 만료돼도 제출됨이 먼저입니다.
+    // 제출 뒤에도 링크 만료가 우선입니다.
     const submittedLater = { linkId, organizationId: org, consultationId, expiresAt: "", expired: true, revokedAt: null, revokeReason: null, submittedAt: "2026-10-09T00:00:00.000Z", consultationStatus: "QUESTIONNAIRE" as const, consultationDeleted: false, organizationActive: true };
-    expect(publicQuestionnaireStateOf(submittedLater)).toBe("SUBMITTED");
+    expect(publicQuestionnaireStateOf(submittedLater)).toBe("EXPIRED");
     expect(publicQuestionnaireStateOf({ ...submittedLater, consultationDeleted: true })).toBeNull();
   });
 });
@@ -232,9 +240,25 @@ describe("공개 질문지 제출(T07, P40~P42)", () => {
     expect(state.submissions).toHaveLength(1);
     expect(state.submissions[0].answers.C02).toBe("합성 불편");
     expect(state.audits).toHaveLength(1);
-    // 제출 뒤에는 만료·버전과 관계없이 같은 키 재전송은 처음 결과입니다.
     state.clock = Date.parse("2026-10-11T00:00:00.000Z");
-    expect((await service.submit(submitBody(token, { definitionVersion: "old" }), "req-4")).status).toBe(200);
+    await routeError(service.submit(submitBody(token), "req-4"), 409, "QUESTIONNAIRE_EXPIRED");
+  });
+
+  it("returns the current answers, overwrites one row, and rejects stale or expired edits", async () => {
+    const { service, state, token } = await setup();
+    const first = await service.submit(submitBody(token), "first");
+    const opened = await service.open({ token });
+    expect(opened.data).toMatchObject({ state: "SUBMITTED", revision: { version: 1, answers: { C02: "합성 불편" } } });
+    state.clock += 60_000;
+    const edit = { ...submitBody(token, { submissionKey: key(2), answers: { ...answers, C02: "수정 답변" } }), expectedSubmissionVersion: 1 };
+    expect((await service.submit(edit, "edit")).status).toBe(201);
+    expect(state.submissions).toHaveLength(1);
+    expect(state.submissions[0]).toMatchObject({ revision: 2, answers: { C02: "수정 답변" } });
+    expect(await service.submit(submitBody(token), "replay")).toMatchObject({ status: 200, data: { submittedAt: first.data.submittedAt, created: false } });
+    await routeError(service.submit({ ...edit, submissionKey: key(3) }, "stale"), 409, "VERSION_CONFLICT");
+    state.clock = state.row.link.expiresAt;
+    expect((await service.open({ token })).data).not.toHaveProperty("revision");
+    await routeError(service.submit({ ...edit, submissionKey: key(4), expectedSubmissionVersion: 2 }, "expired"), 409, "QUESTIONNAIRE_EXPIRED");
   });
 
   it("refuses expired, revoked and closed links and an old definition version, storing nothing", async () => {

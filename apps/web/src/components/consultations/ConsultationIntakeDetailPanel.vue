@@ -1,31 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
-import { questionnaireLinkTtlHours, type ConsultationAssigneesResponse, type ConsultationDetail } from "@outfoot/contracts";
-import UiDialog from "../ui/UiDialog.vue";
+import { type ConsultationAssigneesResponse, type ConsultationDetail } from "@outfoot/contracts";
 import UiNotice from "../ui/UiNotice.vue";
 import UiSelect from "../ui/UiSelect.vue";
-import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
-import { progressLabelFor } from "../../app/workSteps";
-import { formatDateTime, phoneText } from "../patients/patientFormat";
-import { consultationErrorText, linkBadge, outcomeUnknown, practitionerText, revokeReasonLabel, sessionEnded } from "./consultationFormat";
+import { consultationErrorText, outcomeUnknown, practitionerText, sessionEnded } from "./consultationFormat";
 import { ApiError } from "../../services/http";
-import { getConsultation, issueQuestionnaireLink, listAssignees, questionnaireLinkUrl, reassignConsultation, revokeQuestionnaireLink } from "../../services/consultations";
+import { getConsultation, getQuestionnaireLinkToken, issueQuestionnaireLink, listAssignees, questionnaireLinkUrl, reassignConsultation } from "../../services/consultations";
 import { useUnsavedGuard } from "../../composables/useUnsavedGuard";
 import { useConsultationListStore } from "../../stores/consultationList";
 
 // 접수 상세(S05, T06 실제 API 연결, 구현 제안 P38·P39). 같은 기관 직원은 조회하고, 담당 시술자·관리자만 질문지 링크를 다루며, 관리자만 담당자를 바꿉니다.
 // 권한·단계·링크 상태는 서버가 판단한 값(permissions·questionnaireLink)을 그대로 따르고, 화면에서 숨기는 것만으로 막지 않습니다(서버가 다시 확인).
-// 질문지 링크 원문은 발급 응답에만 담기므로 이 화면의 메모리에만 두고(브라우저 저장소·주소에 넣지 않음) 화면을 떠나거나 새로 고치면 다시 볼 수 없습니다.
-// 그때 다시 전달하려면 재발급(이전 링크 폐기)합니다. 자동 문자·카카오·이메일 발송은 없습니다.
+// 유효한 링크 원문은 서버에서 다시 확인할 수 있고, 브라우저 저장소·주소에 넣지 않습니다.
 
 type Message = { tone: "info" | "warning" | "danger" | "success"; title: string; body: string };
 const props = defineProps<{ consultationId: string }>();
 const emit = defineEmits<{ changed: [] }>();
+const consultationList = useConsultationListStore();
 const consultation = ref<ConsultationDetail | null>(null);
-// 본문의 변경·재조회가 공통 정보 줄에 오래된 담당자/링크 상태를 남기지 않도록 다시 조회합니다.
-watch(consultation, (_current, previous) => { if (previous) emit("changed"); });
 const loadState = ref<"loading" | "ready" | "not-found" | "error">("loading");
 const loadError = ref("");
 /** STALE: 처리 결과를 확인하려고 다시 읽지 못해 화면 값이 이미 바뀌었을 수 있음(다시 불러온 뒤 작업). */
@@ -33,11 +27,8 @@ const currentness = ref<"CURRENT" | "STALE">("CURRENT");
 const pageMessage = ref<Message | null>(null);
 const linkMessage = ref<Message | null>(null);
 const assignMessage = ref<Message | null>(null);
-/** 방금 발급한 링크(원문 포함). 발급한 링크 ID와 함께 두고, 그 링크가 더는 사용 가능 상태가 아니면 감춥니다. */
-const issued = ref<{ linkId: string; url: string } | null>(null);
 const copyState = ref<"idle" | "copied" | "failed">("idle");
-const busy = ref<"issue" | "revoke" | "reassign" | null>(null);
-const confirm = ref<"reissue" | "revoke" | null>(null);
+const busy = ref<"issue" | "reassign" | null>(null);
 const assignees = ref<ConsultationAssigneesResponse["assignees"]>([]);
 const assigneeOptions = computed(() => {
   const practitioner = consultation.value?.practitioner;
@@ -58,28 +49,49 @@ let assigneeSequence = 0;
 const assigneeChoice = ref("");
 let disposed = false;
 let loadSequence = 0;
-onUnmounted(() => { disposed = true; issued.value = null; });
+onUnmounted(() => { disposed = true; });
 const guard = useUnsavedGuard({ isDirty: () => false, isBusy: () => busy.value !== null });
 
 const link = computed(() => consultation.value?.questionnaireLink ?? null);
-const badge = computed(() => linkBadge(link.value));
 const permissions = computed(() => consultation.value?.permissions ?? { canEdit: false, canManageLink: false, canReassign: false });
+const showIssueButton = computed(() => permissions.value.canManageLink || (
+  permissions.value.canEdit && consultation.value?.status === "QUESTIONNAIRE" && link.value?.state === "SUBMITTED"
+));
+const canIssueLink = computed(() => permissions.value.canManageLink && currentness.value === "CURRENT" && busy.value === null &&
+  (!link.value || link.value.state === "REVOKED" || link.value.state === "EXPIRED"));
 /** 화면이 본 열린 링크(사용 가능·만료). 발급 요청의 확인값으로 보냅니다. */
-const openLinkId = computed(() => (link.value && (link.value.state === "ACTIVE" || link.value.state === "EXPIRED") ? link.value.id : null));
-const issuedNow = computed(() => (issued.value && link.value?.id === issued.value.linkId && link.value.state === "ACTIVE" ? issued.value : null));
-const linkGuide = computed(() => {
-  if (!link.value) return "아직 질문지 링크가 없습니다. 링크를 발급해 고객에게 전달합니다.";
-  if (link.value.state === "ACTIVE") return issuedNow.value ? "링크를 복사해 고객에게 전달합니다." : "유효한 링크가 있습니다. 링크 원문은 발급 직후에만 볼 수 있어, 다시 전달하려면 재발급해 주세요(이전 링크는 폐기됩니다).";
-  if (link.value.state === "EXPIRED") return "기존 링크는 유효 시간이 지나 사용할 수 없습니다. 새 링크를 발급해 전달합니다.";
-  if (link.value.state === "REVOKED") return "기존 링크는 폐기되어 사용할 수 없습니다. 필요하면 새 링크를 발급합니다.";
-  return "고객이 질문지를 제출했습니다. 제출된 링크로는 다시 제출할 수 없습니다.";
+const openLinkId = computed(() => (link.value && !link.value.submittedAt && (link.value.state === "ACTIVE" || link.value.state === "EXPIRED") ? link.value.id : null));
+const copyableLink = computed(() => showIssueButton.value && (link.value?.state === "ACTIVE" || link.value?.state === "SUBMITTED") ? link.value : null);
+const issuedLink = computed(() => {
+  const saved = consultationList.getIssuedLink(props.consultationId);
+  return currentness.value === "CURRENT" && saved?.linkId === copyableLink.value?.id ? saved : undefined;
 });
-/** 링크를 다룰 수 없는 이유(서버가 준 권한·단계로 설명). */
-const linkLockedReason = computed(() => {
-  if (!consultation.value || permissions.value.canManageLink) return "";
-  if (!permissions.value.canEdit) return "담당 시술자와 관리자만 질문지 링크를 발급·폐기할 수 있습니다.";
-  if (link.value?.state === "SUBMITTED") return "제출된 질문지는 다시 발급하지 않습니다(상담마다 제출 1회, 고칠 내용은 방문 때 확인해 기록).";
-  return `현재 단계(${progressLabelFor(consultation.value.status)})에서는 질문지 링크를 발급하지 않습니다(접수·사전질문 단계만).`;
+watch(consultation, (current, previous) => {
+  if (!current) return;
+  const saved = consultationList.getIssuedLink(current.id);
+  if (saved && saved.linkId !== copyableLink.value?.id) {
+    consultationList.forgetIssuedLink(current.id);
+  }
+  if (previous) emit("changed");
+});
+
+// 1개월은 브라우저 타이머 한도보다 길 수 있습니다. 발급 가능 여부는 만료 시각에 서버에서 다시 확인합니다.
+const maxTimeoutMs = 2_147_483_647;
+const expiryRetryMs = 60_000;
+watch([link, showIssueButton, busy, currentness], ([currentLink, visible, pending, state], _previous, onCleanup) => {
+  if (!visible || pending || state !== "CURRENT" || !currentLink || (currentLink.state !== "ACTIVE" && currentLink.state !== "SUBMITTED")) return;
+  const expiresAt = Date.parse(currentLink.expiresAt);
+  let timer: ReturnType<typeof setTimeout>;
+  function checkAfter(delay: number) {
+    timer = setTimeout(() => {
+      const remaining = expiresAt - Date.now();
+      if (remaining > 0) checkAfter(remaining);
+      else void load();
+    }, Math.min(delay, maxTimeoutMs));
+  }
+  const remaining = expiresAt - Date.now();
+  checkAfter(remaining > 0 ? remaining : expiryRetryMs);
+  onCleanup(() => clearTimeout(timer));
 });
 
 async function load(): Promise<boolean> {
@@ -93,13 +105,30 @@ async function load(): Promise<boolean> {
     if (assigneeChoice.value === "" || assigneeChoice.value === result.consultation.practitioner.id) assigneeChoice.value = result.consultation.practitioner.id;
     // 담당자 변경 권한이 있으면 후보 목록을 처음 한 번 불러옵니다(첫 조회가 실패한 뒤 "다시 시도"로 회복한 경우도 여기서 불러옴).
     if (result.consultation.permissions.canReassign && assigneeState.value === "idle") void loadAssignees();
+    if (copyableLink.value && !issuedLink.value) void restoreIssuedLink(result.consultation.id, copyableLink.value.id, current);
     return true;
   } catch (error) {
     if (disposed || current !== loadSequence || sessionEnded(error)) return false;
-    if (error instanceof ApiError && error.code === "NOT_FOUND") loadState.value = "not-found";
+    if (error instanceof ApiError && error.code === "NOT_FOUND") {
+      consultationList.forgetIssuedLink(props.consultationId);
+      loadState.value = "not-found";
+    }
     else if (consultation.value) { currentness.value = "STALE"; loadError.value = consultationErrorText(error); }
     else { loadError.value = consultationErrorText(error); loadState.value = "error"; }
     return false;
+  }
+}
+
+async function restoreIssuedLink(consultationId: string, linkId: string, sequence: number): Promise<void> {
+  const sessionGeneration = consultationList.issuedLinkGeneration;
+  const isCurrent = () => !disposed && sequence === loadSequence && currentness.value === "CURRENT" &&
+    consultationList.issuedLinkGeneration === sessionGeneration && consultation.value?.id === consultationId && copyableLink.value?.id === linkId;
+  try {
+    const { token } = await getQuestionnaireLinkToken(consultationId, linkId);
+    if (token && isCurrent()) consultationList.rememberIssuedLink(consultationId, { linkId, url: questionnaireLinkUrl(token) });
+  } catch (error) {
+    if (!isCurrent() || sessionEnded(error) || (error instanceof ApiError && (error.code === "NOT_FOUND" || error.code === "FORBIDDEN"))) return;
+    linkMessage.value ??= { tone: "warning", title: "링크 주소를 불러오지 못했습니다", body: "화면을 새로고침해 다시 시도해 주세요." };
   }
 }
 
@@ -126,60 +155,33 @@ async function refreshAfter(messageRef: typeof linkMessage, next: Message): Prom
 }
 
 async function issue(): Promise<void> {
-  if (!consultation.value || busy.value) return;
-  confirm.value = null;
+  if (!canIssueLink.value) return;
   linkMessage.value = null;
   copyState.value = "idle";
   busy.value = "issue";
   const expected = openLinkId.value;
+  const consultationId = props.consultationId;
+  const sessionGeneration = consultationList.issuedLinkGeneration;
   try {
-    const result = await issueQuestionnaireLink(props.consultationId, expected);
-    if (disposed) return;
-    if (!(await guard.settleLeave()) || disposed) return;
+    const result = await issueQuestionnaireLink(consultationId, expected);
+    if (sessionGeneration !== consultationList.issuedLinkGeneration) return;
+    if (result.consultation.questionnaireLink) {
+      consultationList.rememberIssuedLink(consultationId, { linkId: result.consultation.questionnaireLink.id, url: questionnaireLinkUrl(result.token) });
+    }
+    if (!(await guard.settleLeave()) || disposed || sessionGeneration !== consultationList.issuedLinkGeneration) return;
     consultation.value = result.consultation;
     currentness.value = "CURRENT";
-    issued.value = result.consultation.questionnaireLink ? { linkId: result.consultation.questionnaireLink.id, url: questionnaireLinkUrl(result.token) } : null;
-    linkMessage.value = { tone: "success", title: expected ? "새 링크를 발급했습니다" : "질문지 링크를 발급했습니다", body: expected ? "이전 링크는 폐기되어 더는 쓸 수 없습니다. 아래 링크를 복사해 고객에게 전달해 주세요." : "아래 링크를 복사해 고객에게 전달해 주세요." };
   } catch (error) {
-    if (disposed) return;
+    if (disposed || sessionGeneration !== consultationList.issuedLinkGeneration) return;
     if (!(await guard.settleLeave()) || disposed || sessionEnded(error)) return;
     if (error instanceof ApiError && error.code === "VERSION_CONFLICT") {
       await refreshAfter(linkMessage, { tone: "warning", title: "링크를 발급하지 않았습니다", body: "다른 사용자가 먼저 링크를 발급·폐기했거나 앞선 발급 요청이 이미 처리되었습니다. 아래 현재 상태를 확인한 뒤 다시 시도해 주세요." });
     } else if (error instanceof ApiError && (error.code === "INVALID_STATE" || error.code === "FORBIDDEN")) {
       await refreshAfter(linkMessage, { tone: "warning", title: "링크를 발급하지 않았습니다", body: error.code === "FORBIDDEN" ? consultationErrorText(error) : "현재 상담 단계나 링크 상태에서는 발급할 수 없습니다. 아래 현재 상태를 확인해 주세요." });
     } else if (outcomeUnknown(error)) {
-      await refreshAfter(linkMessage, { tone: "danger", title: "발급 결과를 확인하지 못했습니다", body: "발급됐을 수 있지만 링크 원문은 다시 볼 수 없습니다. 아래 현재 상태를 확인하고, 사용 가능한 링크가 있으면 재발급해 전달해 주세요." });
+      await refreshAfter(linkMessage, { tone: "danger", title: "발급 결과를 확인하지 못했습니다", body: "링크가 이미 생성됐다면 유효기간 만료 후 새로 생성할 수 있습니다." });
     } else {
       linkMessage.value = { tone: "danger", title: "링크를 발급하지 않았습니다", body: consultationErrorText(error) };
-    }
-  } finally {
-    if (!disposed) { guard.clearBusy(); busy.value = null; }
-  }
-}
-
-async function revoke(): Promise<void> {
-  const target = link.value;
-  if (!consultation.value || !target || busy.value) return;
-  confirm.value = null;
-  linkMessage.value = null;
-  busy.value = "revoke";
-  try {
-    const result = await revokeQuestionnaireLink(props.consultationId, target.id);
-    if (disposed) return;
-    if (!(await guard.settleLeave()) || disposed) return;
-    consultation.value = result.consultation;
-    currentness.value = "CURRENT";
-    issued.value = null;
-    linkMessage.value = result.changed
-      ? { tone: "success", title: "링크를 폐기했습니다", body: "이 링크로는 더 이상 질문지를 열거나 제출할 수 없습니다." }
-      : { tone: "info", title: "이미 폐기된 링크입니다", body: "다른 사용자가 먼저 폐기했거나 재발급되었습니다." };
-  } catch (error) {
-    if (disposed) return;
-    if (!(await guard.settleLeave()) || disposed || sessionEnded(error)) return;
-    if (outcomeUnknown(error)) {
-      await refreshAfter(linkMessage, { tone: "danger", title: "폐기 결과를 확인하지 못했습니다", body: "폐기됐을 수 있습니다. 아래 현재 상태를 확인해 주세요." });
-    } else {
-      await refreshAfter(linkMessage, { tone: "warning", title: "링크를 폐기하지 않았습니다", body: consultationErrorText(error) });
     }
   } finally {
     if (!disposed) { guard.clearBusy(); busy.value = null; }
@@ -220,9 +222,9 @@ async function reassign(): Promise<void> {
 }
 
 async function copyLink(): Promise<void> {
-  if (!issuedNow.value) return;
+  if (!issuedLink.value) return;
   try {
-    await navigator.clipboard.writeText(issuedNow.value.url);
+    await navigator.clipboard.writeText(issuedLink.value.url);
     copyState.value = "copied";
   } catch {
     copyState.value = "failed";
@@ -230,8 +232,8 @@ async function copyLink(): Promise<void> {
 }
 
 onMounted(async () => {
-  const notice = useConsultationListStore().takeNotice(props.consultationId);
-  if (notice === "CREATED") pageMessage.value = { tone: "success", title: "상담을 접수했습니다", body: "질문지 링크를 발급해 고객에게 전달할 수 있습니다." };
+  const notice = consultationList.takeNotice(props.consultationId);
+  if (notice === "CREATED") pageMessage.value = { tone: "success", title: "상담을 접수했습니다", body: "" };
   if (notice === "REPLAYED") pageMessage.value = { tone: "info", title: "이미 접수된 상담입니다", body: "앞선 접수 요청이 처리되어 있어 새 회차를 만들지 않고 그 상담을 열었습니다." };
   await load();
 });
@@ -260,42 +262,23 @@ onMounted(async () => {
       </UiNotice>
       <UiNotice v-if="!permissions.canEdit" tone="info" title="조회 전용">담당 시술자와 관리자만 이 상담을 바꿀 수 있습니다(서버가 매 요청 다시 확인).</UiNotice>
 
-      <div class="intake-cards">
-        <section class="surface-card form-stack link-card" aria-labelledby="link-title">
-          <div class="surface-heading"><h2 id="link-title">질문지 링크</h2><UiStatusBadge :label="badge.label" :tone="badge.tone" /></div>
-          <p>{{ linkGuide }}</p>
-          <dl class="detail-grid">
-            <div><dt>만료시각</dt><dd>{{ link ? formatDateTime(link.expiresAt) : '—' }}</dd></div>
-            <div><dt>최근 발급</dt><dd>{{ link ? `${formatDateTime(link.issuedAt)} · ${link.issuedBy.displayName}` : '—' }}</dd></div>
-            <div><dt>제출</dt><dd>{{ link?.submittedAt ? formatDateTime(link.submittedAt) : '미제출' }}</dd></div>
-            <div v-if="link?.revokedAt"><dt>폐기</dt><dd>{{ formatDateTime(link.revokedAt) }} · {{ link.revokeReason ? revokeReasonLabel[link.revokeReason] : '' }}</dd></div>
-          </dl>
-          <div v-if="issuedNow" class="form-stack issued-link" aria-live="polite">
-            <label for="issued-link-url">방금 발급한 링크
-              <input id="issued-link-url" :value="issuedNow.url" type="text" readonly @focus="($event.target as HTMLInputElement).select()">
-            </label>
-            <div class="action-row">
-              <button class="primary-button" type="button" @click="copyLink">링크 복사</button>
-              <span v-if="copyState === 'copied'" class="muted" role="status">복사했습니다. 고객에게 직접 전달해 주세요.</span>
-              <span v-else-if="copyState === 'failed'" class="field-error" role="alert">자동으로 복사하지 못했습니다. 위 칸을 선택해 직접 복사해 주세요.</span>
+      <UiNotice v-if="linkMessage" live :title="linkMessage.title" :tone="linkMessage.tone">{{ linkMessage.body }}</UiNotice>
+      <div v-if="showIssueButton || permissions.canReassign" class="intake-cards">
+        <section v-if="showIssueButton" class="surface-card form-stack link-card" aria-labelledby="link-title">
+          <h2 id="link-title">사전 질문지 생성</h2>
+          <p v-if="!link">사전 질문지 링크를 생성 후 고객에게 전달하세요.</p>
+          <p class="muted">링크 유효기간은 1달입니다. 유효기간 만료 후 새로 생성 가능합니다.</p>
+          <div class="action-row">
+            <button class="primary-button" type="button" :disabled="!canIssueLink" @click="issue">질문지 링크 발급</button>
+          </div>
+          <div v-if="issuedLink" class="form-stack issued-link">
+            <div class="issued-link-row">
+              <input id="issued-link-url" :value="issuedLink.url" type="text" readonly aria-label="사전 질문지 링크" @focus="($event.target as HTMLInputElement).select()">
+              <button class="primary-button" type="button" @click="copyLink">복사</button>
             </div>
-            <p class="field-help">이 링크 원문은 지금만 표시됩니다. 화면을 떠나거나 새로 고치면 다시 볼 수 없으니, 다시 전달하려면 재발급해 주세요.</p>
+            <span class="sr-only" role="status">{{ copyState === 'copied' ? '복사했습니다.' : '' }}</span>
+            <span v-if="copyState === 'failed'" class="field-error" role="alert">자동으로 복사하지 못했습니다. 주소를 직접 복사해 주세요.</span>
           </div>
-          <UiNotice v-if="linkMessage" live :title="linkMessage.title" :tone="linkMessage.tone">{{ linkMessage.body }}</UiNotice>
-          <RouterLink v-if="link?.state === 'SUBMITTED'" class="primary-link" :to="`/consultations/${consultation.id}/questionnaire`">사전답변 확인 →</RouterLink>
-          <div v-if="permissions.canManageLink" class="action-row">
-            <button v-if="!link || link.state === 'REVOKED'" class="primary-button" type="button" :disabled="busy !== null || currentness !== 'CURRENT'" @click="issue">{{ busy === 'issue' ? '발급 중…' : '질문지 링크 발급' }}</button>
-            <button v-else-if="link.state === 'EXPIRED'" class="primary-button" type="button" :disabled="busy !== null || currentness !== 'CURRENT'" @click="issue">{{ busy === 'issue' ? '발급 중…' : '새 링크 발급' }}</button>
-            <details v-else-if="link.state === 'ACTIVE'" data-test="link-more">
-              <summary>더보기</summary><div class="action-row">
-                <button class="secondary-button" type="button" :disabled="busy !== null || currentness !== 'CURRENT'" @click="confirm = 'reissue'">재발급</button>
-                <button class="secondary-button" type="button" :disabled="busy !== null || currentness !== 'CURRENT'" @click="confirm = 'revoke'">링크 폐기</button>
-              </div>
-            </details>
-          </div>
-          <p v-else-if="linkLockedReason" class="field-help">{{ linkLockedReason }}</p>
-          <p class="muted">링크는 {{ questionnaireLinkTtlHours }}시간 동안 한 번 제출할 수 있습니다. 재발급하면 이전 링크는 쓸 수 없습니다. 링크는 직접 전달해 주세요.</p>
-          <p class="field-help">발급한 링크에서 고객이 사전질문을 작성·제출할 수 있습니다. 제출한 원답은 상담 작업에서 확인합니다.</p>
         </section>
         <section v-if="permissions.canReassign" class="surface-card form-stack" aria-labelledby="intake-assignee-title">
           <h2 id="intake-assignee-title">담당자 변경</h2>
@@ -323,39 +306,12 @@ onMounted(async () => {
           <UiNotice v-if="assignMessage" live :title="assignMessage.title" :tone="assignMessage.tone">{{ assignMessage.body }}</UiNotice>
         </section>
       </div>
-      <section class="surface-card form-stack" aria-labelledby="intake-summary-title">
-        <h2 id="intake-summary-title">상담 요약</h2>
-        <dl class="detail-grid">
-          <div><dt>고객</dt><dd><RouterLink class="text-link" :to="`/patients/${consultation.patient.id}/edit`">{{ consultation.patient.name }}</RouterLink> <small class="muted">{{ phoneText(consultation.patient.phone) }}</small></dd></div>
-          <div><dt>회차</dt><dd>{{ consultation.sequence }}회</dd></div>
-          <div><dt>담당자</dt><dd>{{ practitionerText(consultation.practitioner) }}</dd></div>
-          <div><dt>접수</dt><dd>{{ formatDateTime(consultation.createdAt) }}</dd></div>
-          <div><dt>현재 단계</dt><dd>{{ progressLabelFor(consultation.status) }}</dd></div>
-        </dl>
-        <UiNotice v-if="consultation.practitioner.status !== 'ACTIVE'" tone="warning" title="담당자 계정이 사용 중지되었습니다">
-          배정은 자동으로 바뀌지 않습니다. 관리자가 담당자를 바꿀 수 있습니다(진행 중 상담을 어떻게 넘길지는 운영 결정 필요).
-        </UiNotice>
-      </section>
     </template>
 
-    <UiDialog v-if="confirm === 'reissue'" title="링크를 재발급할까요?" @close="confirm = null">
-      <p>새 링크를 만들면 지금 링크는 즉시 폐기되어 고객이 열 수 없습니다. 이미 전달한 링크가 있다면 새 링크를 다시 전달해 주세요.</p>
-      <div class="action-bar">
-        <button class="secondary-button" type="button" @click="confirm = null">취소</button>
-        <button class="primary-button" type="button" @click="issue">재발급</button>
-      </div>
-    </UiDialog>
-    <UiDialog v-if="confirm === 'revoke'" title="링크를 폐기할까요?" @close="confirm = null">
-      <p>폐기하면 이 링크로는 질문지를 열거나 제출할 수 없습니다. 잘못 전달했을 때 사용합니다. 필요하면 새 링크를 발급할 수 있습니다.</p>
-      <div class="action-bar">
-        <button class="secondary-button" type="button" @click="confirm = null">취소</button>
-        <button class="primary-button" type="button" @click="revoke">링크 폐기</button>
-      </div>
-    </UiDialog>
     <LeaveGuardDialog
       v-if="guard.pending.value" :pending="guard.pending.value"
       unsaved-title="처리 중입니다" unsaved-text="요청을 처리하고 있습니다."
-      busy-text="이동한 뒤에는 이 접수 상세를 다시 열어 현재 상태를 확인할 수 있습니다. 링크를 발급 중이었다면 원문은 다시 볼 수 없으니 필요하면 재발급해 주세요."
+      busy-text="이동한 뒤에는 접수 상세에서 현재 상태를 확인할 수 있습니다. 링크를 발급 중이면 이 화면에 남아 링크를 복사해 주세요."
       @stay="guard.stay()" @leave="guard.leave()"
     />
   </div>
@@ -363,5 +319,7 @@ onMounted(async () => {
 
 <style scoped>
 .intake-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; align-items: start; }
-.issued-link input { font-family: var(--font-mono, monospace); }
+.issued-link-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); }
+.issued-link-row input { min-width: 0; font-family: var(--font-mono, monospace); }
+.issued-link-row button { white-space: nowrap; }
 </style>

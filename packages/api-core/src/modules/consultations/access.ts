@@ -20,10 +20,10 @@ export function canReassignConsultation(actor: { role: StaffRole }, status: Cons
   return actor.role === "ADMIN" && status !== "FINALIZED";
 }
 
-/** 링크 상태: 제출 > 폐기 > 만료 > 사용 가능 순으로 판단합니다. 만료는 DB 현재 시각 기준(expired)입니다. */
+/** 링크 상태: 폐기 > 만료 > 제출 > 사용 가능 순으로 판단합니다. 만료는 DB 현재 시각 기준(expired)입니다. */
 export function questionnaireLinkState(link: Pick<QuestionnaireLinkRecord, "submittedAt" | "revokedAt" | "expired">): QuestionnaireLinkState {
-  if (link.submittedAt) return "SUBMITTED";
   if (link.revokedAt) return "REVOKED";
   if (link.expired) return "EXPIRED";
+  if (link.submittedAt) return "SUBMITTED";
   return "ACTIVE";
 }
