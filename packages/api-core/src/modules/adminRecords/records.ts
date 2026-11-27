@@ -43,7 +43,7 @@ export function projectAudit(raw:Record<string,unknown>):AuditRecord {
 function parse<T extends z.ZodType>(schema:T,body:unknown):z.output<T>{const r=schema.safeParse(body);if(!r.success)throw new RouteError(400,"VALIDATION_ERROR");return r.data;}
 export function createAdminRecordsService(store:AdminRecordsStore) {
  const run=(p:StaffPrincipal,op:AdminOperation,input:Record<string,unknown>,id?:string,requestId?:string)=>{
-  if(p.role!=="ADMIN")throw new RouteError(403,"FORBIDDEN");return store.execute(p,op,input,id,requestId);
+  if(p.role!=="ADMIN"&&(op!=="delete"||p.role!=="PRACTITIONER"))throw new RouteError(403,"FORBIDDEN");return store.execute(p,op,input,id,requestId);
  };
  return {
   async search(p:StaffPrincipal,body:unknown){return recordSearchResponseSchema.parse(await run(p,"records",parse(recordSearchSchema,body)));},

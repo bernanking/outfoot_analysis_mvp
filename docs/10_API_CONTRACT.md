@@ -265,7 +265,7 @@ ADMIN/PRACTITIONER 모두 기존 인증의 **현재 활성 사용자·활성 기
 | POST `/consultations/search`, GET `/consultation-assignees` | 기관 내 상담 목록·담당자 후보(구현됨, T06) | 직원 |
 | POST `/consultations/queue-summary` | 작업함 5묶음의 MINE/ORGANIZATION 건수(구현됨, UI Task16; 실제 DB 검사 대기) | 현재 활성 관리자·시술자, 요청자 기관만 |
 | GET·PATCH `/consultations/:id` | 상담 조회·담당자 변경(구현됨, T06). 상담 작업 입력 저장은 T08에서 별도 정함 | 조회 권한/담당자 변경은 관리자 |
-| DELETE `/consultations/:id` | 사유 있는 논리삭제 | 관리자 |
+| DELETE `/consultations/:id` | 사유 있는 논리삭제 | 관리자, 진행 중 상담의 현재 담당 시술자 |
 | POST `/consultations/:id/questionnaire-links`, POST `/consultations/:id/questionnaire-links/:linkId/revoke` | 링크 발급·재발급·폐기(구현됨, T06) | 담당자·관리자 |
 | POST `/public/questionnaire/open` | 링크 상태·작성할 질문지 버전(구현됨, T07, 토큰은 본문). 기존 답변·환자 상세는 반환하지 않음 | 링크 |
 | POST `/public/questionnaire/submit` | 원자적 제출(구현됨, T07, 같은 제출 키 재전송은 처음 결과) | 링크 |

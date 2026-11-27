@@ -92,13 +92,18 @@ export function references(sql: string) {
   ])].sort();
 }
 export async function buildMapping() {
-  const companion = '20261127000000_questionnaire_revisions.sql';
-  const files = (await readdir(join(root, 'supabase/migrations'))).filter(f => f.endsWith('.sql') && f !== companion).sort();
-  const [legacyRevision, nodeRevision] = await Promise.all([
-    readFile(join(root, 'supabase/migrations', companion), 'utf8'),
-    readFile(join(dbRoot, 'migrations/0018_questionnaire_revisions.sql'), 'utf8'),
+  const companions = new Map([
+    ['20261127000000_questionnaire_revisions.sql', '0018_questionnaire_revisions.sql'],
+    ['20261127230000_practitioner_consultation_deletion.sql', '0019_practitioner_consultation_deletion.sql'],
   ]);
-  if (legacyRevision !== nodeRevision) throw new Error('QUESTIONNAIRE_MIGRATION_MISMATCH');
+  const files = (await readdir(join(root, 'supabase/migrations'))).filter(f => f.endsWith('.sql') && !companions.has(f)).sort();
+  for (const [legacy, node] of companions) {
+    const [legacySql, nodeSql] = await Promise.all([
+      readFile(join(root, 'supabase/migrations', legacy), 'utf8'),
+      readFile(join(dbRoot, 'migrations', node), 'utf8'),
+    ]);
+    if (legacySql !== nodeSql) throw new Error(`COMPANION_MIGRATION_MISMATCH: ${node}`);
+  }
   const sources = [];
   let baseline = '-- M02A derived baseline. Originals are NOT executed by this migration runner.\n' +
     '-- See legacy-map.json for every source file, statement checksum, object and disposition.\n';

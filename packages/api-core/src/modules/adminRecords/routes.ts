@@ -7,6 +7,6 @@ export const adminRecordRoutes:readonly ApiRoute[]=[
  {name:"adminRecords.search",method:"POST",path:"/admin/records/consultations/search",access:"staff",roles:["ADMIN"],handle:async c=>({status:200,body:{data:await service(c.services).search(c.principal,await c.readJson())}})},
  {name:"adminRecords.audit",method:"POST",path:"/admin/records/audit/search",access:"staff",roles:["ADMIN"],handle:async c=>({status:200,body:{data:await service(c.services).audit(c.principal,await c.readJson())}})},
  {name:"adminRecords.history",method:"POST",path:"/admin/records/consultations/:id/history",access:"staff",roles:["ADMIN"],handle:async c=>({status:200,body:{data:await service(c.services).history(c.principal,id(c.params.id),await c.readJson())}})},
- {name:"adminRecords.delete",method:"DELETE",path:"/consultations/:id",access:"staff",roles:["ADMIN"],handle:async c=>({status:200,body:{data:await service(c.services).remove(c.principal,id(c.params.id),await c.readJson(),c.requestId)}})},
+ {name:"adminRecords.delete",method:"DELETE",path:"/consultations/:id",access:"staff",handle:async c=>({status:200,body:{data:await service(c.services).remove(c.principal,id(c.params.id),await c.readJson(),c.requestId)}})},
  {name:"adminRecords.logins",method:"GET",path:"/admin/recent-logins",access:"staff",roles:["ADMIN"],handle:async c=>({status:200,body:{data:await service(c.services).logins(c.principal)}})},
 ];

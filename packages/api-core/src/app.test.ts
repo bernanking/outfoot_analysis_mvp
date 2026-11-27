@@ -228,7 +228,9 @@ describe("route access (verify_jwt = false)", () => {
       "POST /admin/users/:userId/password-reset", "POST /admin/users/:userId/provisioning",
       "GET /admin/recent-logins", "POST /admin/records/audit/search", "POST /admin/records/consultations/search", "POST /admin/records/consultations/:id/history",
     ].sort());
-    expect(apiRoutes.find(route => route.name === "adminRecords.delete")).toMatchObject({ access: "staff", roles: ["ADMIN"] });
+    const deletion = apiRoutes.find(route => route.name === "adminRecords.delete");
+    expect(deletion?.access).toBe("staff");
+    expect(deletion?.access === "staff" ? deletion.roles : []).toBeUndefined();
     for (const route of adminRoutes) {
       expect(route.access).toBe("staff");
       expect(route.access === "staff" ? route.roles : undefined).toEqual(["ADMIN"]);

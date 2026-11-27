@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<{
 defineSlots<{
   [name: `cell-${string}`]: ((props: { row: T }) => unknown) | undefined;
   card?(props: { row: T }): unknown;
+  "card-action"?(props: { row: T }): unknown;
   primary?(props: { row: T }): unknown;
 }>();
 const value = (row: T, key: string) => String((row as Record<string, unknown>)[key] ?? "");
@@ -39,6 +40,7 @@ const primaryColumnKey = computed(() => props.primaryColumn ?? props.columns[0]?
         <slot v-if="$slots.primary" name="primary" :row="row" />
         <RouterLink v-else-if="rowTo" class="row-link" :to="rowTo(row)"><slot name="card" :row="row"><slot :name="`cell-${primaryColumnKey}`" :row="row">{{ value(row, primaryColumnKey) }}</slot></slot></RouterLink>
         <slot v-else name="card" :row="row">{{ value(row, primaryColumnKey) }}</slot>
+        <slot name="card-action" :row="row" />
         <RouterLink v-if="nextAction?.(row)" class="next-action text-link" :to="nextAction(row)!.to">{{ nextAction(row)!.label }}</RouterLink>
       </li>
     </ul>

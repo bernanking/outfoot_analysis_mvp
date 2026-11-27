@@ -6,7 +6,7 @@ import { searchAdminRecords,searchAuditRecords,getAdminHistory,deleteConsultatio
 import { listAdminUsers } from '../../services/adminUsers';
 import { ApiError } from '../../services/http';
 import { useSessionStore } from '../../stores/session';
-import { useAdminDeleteRequestsStore } from '../../stores/adminDeleteRequests';
+import { useAdminDeleteRequestsStore, type AdminDeleteTarget } from '../../stores/adminDeleteRequests';
 import { formatDateTime } from '../patients/patientFormat';
 import DataList from '../lists/DataList.vue';
 import FilterBar from '../lists/FilterBar.vue';
@@ -123,7 +123,7 @@ function openAuditHistory(a:AuditRecord){
 }
 function openDelete(record:AdminRecord){if(!fresh.value||busy.value||pending.value.length)return;selected.value=record;reason.value='';error.value='';}
 async function remove(recoverId?:string){if(busy.value||!allowed.value)return;
- let target:AdminRecord,request:DeleteConsultation;
+ let target:AdminDeleteTarget,request:DeleteConsultation;
  if(recoverId){const p=requests.pending[recoverId];if(!p)return;target=p.record;request=p.body;}else{if(!selected.value||!reason.value.trim()||!fresh.value)return;target=selected.value;request={idempotencyKey:crypto.randomUUID(),version:target.version,reason:reason.value.trim()};requests.set(target,request);}
  const g=generation;busy.value=true;error.value='';notice.value='';
  try{const result=await deleteConsultation(target.id,request);if(!valid(g))return;if(result.record.id!==target.id)throw new Error('target mismatch');requests.clear(target.id);selected.value=null;history.value=null;notice.value=`${target.patientName} ${target.sequence}회 상담을 논리삭제했습니다. 원본과 개정은 보존됩니다.`;busy.value=false;await load();}

@@ -31,6 +31,16 @@ describe("T16 서비스",()=>{
   await expect(service.remove(principal,id,{version:0},"r")).rejects.toMatchObject({code:"VALIDATION_ERROR"});expect(execute).not.toHaveBeenCalled();
  });
  it("현재 DB 권한 거부를 무시하지 않는다",async()=>{const service=createAdminRecordsService({execute:vi.fn().mockRejectedValue({code:"FORBIDDEN"})});await expect(service.search(principal,{})).rejects.toMatchObject({code:"FORBIDDEN"});});
+ it("시술자의 삭제만 DB의 상담 권한 확인으로 전달한다",async()=>{
+  const execute=vi.fn().mockRejectedValue({code:"FORBIDDEN"});
+  const service=createAdminRecordsService({execute});
+  const caller={...principal,role:"PRACTITIONER" as const};
+  const body={version:1,idempotencyKey:id,reason:"합성 중복 접수"};
+  await expect(service.remove(caller,id,body,"request")).rejects.toMatchObject({code:"FORBIDDEN"});
+  expect(execute).toHaveBeenCalledExactlyOnceWith(caller,"delete",body,id,"request");
+  await expect(service.history(caller,id,{})).rejects.toMatchObject({code:"FORBIDDEN"});
+  expect(execute).toHaveBeenCalledTimes(1);
+ });
 });
 
 it("과거 출처는 명시적인 허용 DTO만 통과하며 생략/원문 추가는 거부",()=>{

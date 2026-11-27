@@ -4,6 +4,7 @@ import { RouterLink } from "vue-router";
 import type { ConsultationAssigneesResponse, ConsultationListItem, ConsultationStatusFilter } from "@outfoot/contracts";
 import DataList from "../lists/DataList.vue";
 import FilterBar from "../lists/FilterBar.vue";
+import ConsultationCardDeleteDialog from "./ConsultationCardDeleteDialog.vue";
 import { consultationProgressLabel, defaultStepFor, progressLabelFor, workSteps } from "../../app/workSteps";
 import UiNotice from "../ui/UiNotice.vue";
 import UiSelect from "../ui/UiSelect.vue";
@@ -42,6 +43,8 @@ const loadingMore = ref(false);
 const errorText = ref("");
 const queryError = ref("");
 const moreError = ref("");
+const deleteSelection = ref<ConsultationListItem | null>(null);
+const deleteNotice = ref("");
 const assignees = ref<ConsultationAssigneesResponse["assignees"]>([]);
 const assigneeOptions = computed(() => [
   { value: "ALL", label: "전체" },
@@ -154,6 +157,13 @@ const filtered = computed(() => {
 });
 const summary = computed(() => `최근 한달 상담 ${items.value.length}건${nextCursor.value ? " · 더 있음" : ""}`);
 
+function afterDelete(id: string): void {
+  deleteSelection.value = null;
+  items.value = items.value.filter(item => item.id !== id);
+  deleteNotice.value = "선택한 상담을 삭제했습니다.";
+  void run(attempted);
+}
+
 function loadAssignees(): void {
   const current = ++assigneeSequence;
   assignees.value = [];
@@ -167,6 +177,8 @@ watch([() => session.status, () => session.userId, () => session.me?.organizatio
   sequence += 1;
   items.value = [];
   nextCursor.value = null;
+  deleteSelection.value = null;
+  deleteNotice.value = "";
   state.value = "loading";
   applied.value = { query: "", status: "ALL", assignee: session.isAdmin ? "ALL" : "MINE", concernType: "ALL", safety: "ALL" };
   resetAll();
@@ -255,12 +267,30 @@ onMounted(() => {
               </div>
             </div>
           </template>
+          <template #card-action="{ row }">
+            <button
+              v-if="row.canEdit && row.status !== 'FINALIZED'"
+              class="danger-button consultation-card-delete"
+              data-test="consultation-card-delete"
+              type="button"
+              :aria-label="`${row.patient.name} ${row.sequence}회 상담 삭제`"
+              @click="deleteNotice = ''; deleteSelection = row"
+            >삭제</button>
+          </template>
         </DataList>
         <div v-if="nextCursor || moreError" class="action-row">
           <button v-if="nextCursor" class="secondary-button" type="button" :disabled="loadingMore" @click="loadMore">{{ loadingMore ? '불러오는 중…' : '더 보기' }}</button>
           <span v-if="moreError" class="field-error" role="alert">{{ moreError }}</span>
         </div>
       </template>
+      <p v-if="deleteNotice" role="status">{{ deleteNotice }}</p>
+      <ConsultationCardDeleteDialog
+        v-if="deleteSelection"
+        :key="deleteSelection.id"
+        :row="deleteSelection"
+        @cancel="deleteSelection = null"
+        @deleted="afterDelete"
+      />
     </section>
 </template>
 
@@ -331,6 +361,7 @@ onMounted(() => {
   background: var(--color-surface);
 }
 .consultation-results :deep(.record-card:hover) { border-color: var(--color-control-border); }
+.consultation-card-delete { position: relative; z-index: 1; justify-self: end; align-self: end; min-height: 32px; padding: 4px 12px; font-size: var(--text-sm); }
 .consultation-card-content { display: grid; gap: var(--space-3); }
 .consultation-card-heading { display: flex; align-items: center; gap: var(--space-2); }
 .consultation-card-labels, .consultation-card-identity { display: flex; min-width: 0; gap: var(--space-1); }

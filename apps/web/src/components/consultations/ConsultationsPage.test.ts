@@ -78,6 +78,86 @@ const withSafetyCounts = (api: FakeApi): void => {
 const lastSearch = (api: FakeApi) => api.consultationRequests().filter(item => item.path === "/consultations/search").at(-1)!;
 
 describe("상담 목록(S02): 실제 API 연결", () => {
+  it("관리자와 담당 시술자에게 진행 중인 카드의 삭제 버튼을 표시하고 취소 시 삭제하지 않는다", async () => {
+    const { wrapper, api, router } = await openApp("/consultations", { role: "ADMIN" });
+    const card = wrapper.get(".record-card:has(a[href$='/intake'])");
+    const remove = card.get('[data-test="consultation-card-delete"]');
+    expect(remove.element.closest("a")).toBeNull();
+    expect(wrapper.find(".record-card:has(a[href$='/result']) [data-test='consultation-card-delete']").exists()).toBe(false);
+    await remove.trigger("click"); await flushPromises();
+    const dialog = bodyGet('[role="alertdialog"]');
+    expect(dialog.get("h2").text()).toBe("상담 삭제");
+    expect(dialog.attributes("aria-describedby")).toBe("consultation-delete-warning");
+    expect(dialog.text()).toContain("진행 중인 모든 상담 내역이 삭제됩니다. 진행하시겠어요?");
+    expect(dialog.text()).toContain("합성 환자 가");
+    expect(dialog.text()).toContain("1회");
+    expect(router.currentRoute.value.path).toBe("/consultations");
+    await button(wrapper, "취소")!.trigger("click");
+    expect(bodyFind('[role="alertdialog"]')).toBeNull();
+    expect(api.consultationRequests().filter(item => item.method === "DELETE")).toHaveLength(0);
+    const practitioner = await openApp("/consultations");
+    expect(practitioner.wrapper.get(".record-card:has(a[href$='/intake'])").find('[data-test="consultation-card-delete"]').exists()).toBe(true);
+    expect(practitioner.wrapper.find(".record-card:has(a[href$='/result']) [data-test='consultation-card-delete']").exists()).toBe(false);
+  });
+
+  it("삭제 응답을 잃으면 같은 요청으로 결과를 확인하고 선택한 회차만 목록에서 제거한다", async () => {
+    const { wrapper, api } = await openApp("/consultations");
+    const path = `/consultations/${ids.c101}`;
+    const card = wrapper.get(`.record-card:has(a[href="${path}/intake"])`);
+    await card.get('[data-test="consultation-card-delete"]').trigger("click"); await flushPromises();
+    expect(bodyGet('[role="alertdialog"] [data-test="confirm"]').attributes("disabled")).toBeDefined();
+    const reason = "중복 접수 확인";
+    await bodyGet('[role="alertdialog"] textarea').setValue(reason);
+    api.failNext("DELETE", path, { status: 0, network: true });
+    await bodyGet('[role="alertdialog"] [data-test="confirm"]').trigger("click"); await flushPromises();
+    expect(bodyGet('[role="alertdialog"] [role="alert"]').text()).toContain("삭제 결과를 확인하지 못했습니다");
+    const client = api.find(ids.a1)!;
+    const round = client.consultations.find(item => item.id === ids.c101)!;
+    const practitioner = syntheticMe().user;
+    api.failNext("DELETE", path, {
+      status: 200,
+      data: { record: {
+        id: round.id, patientId: client.id, patientName: client.name, sequence: round.sequence,
+        practitionerId: round.practitioner.id, practitionerName: round.practitioner.displayName,
+        status: round.status, finalDecision: null, concernTypes: [], version: 2,
+        createdAt: round.createdAt, updatedAt: round.createdAt, deletedAt: round.createdAt,
+        deletedBy: practitioner.id, deletedByName: practitioner.displayName, deletionReason: reason,
+      }, replayed: true },
+      apply: () => { client.consultations = client.consultations.filter(item => item.id !== round.id); },
+    });
+    await button(wrapper, "같은 요청으로 결과 확인")!.trigger("click"); await flushPromises();
+    const deletes = api.consultationRequests().filter(item => item.method === "DELETE");
+    expect(deletes).toHaveLength(2);
+    expect(deletes[0]).toMatchObject({ path, body: { version: 1, reason, idempotencyKey: expect.any(String) } });
+    expect(deletes[1].body).toEqual(deletes[0].body);
+    expect(bodyFind('[role="alertdialog"]')).toBeNull();
+    expect(wrapper.find(`a[href="${path}/intake"]`).exists()).toBe(false);
+    expect(wrapper.find(`a[href^="/consultations/${ids.c102}/"]`).exists()).toBe(true);
+    expect(wrapper.text()).toContain("선택한 상담을 삭제했습니다.");
+  });
+
+  it("카드를 표시한 뒤 상담이 최종확정되면 삭제 확인을 비활성화한다", async () => {
+    const { wrapper, api } = await openApp("/consultations", { role: "ADMIN" });
+    const card = wrapper.get(`.record-card:has(a[href="/consultations/${ids.c101}/intake"])`);
+    api.find(ids.a1)!.consultations.find(item => item.id === ids.c101)!.status = "FINALIZED";
+    await card.get('[data-test="consultation-card-delete"]').trigger("click"); await flushPromises();
+    const dialog = bodyGet('[role="alertdialog"]');
+    expect(dialog.text()).toContain("진행 중인 상담만 이 화면에서 삭제할 수 있습니다.");
+    expect(dialog.get('button[data-test="confirm"]').attributes("disabled")).toBeDefined();
+    expect(api.consultationRequests().some(item => item.method === "DELETE")).toBe(false);
+  });
+
+  it("카드를 표시한 뒤 다른 담당자로 변경되면 시술자가 삭제할 수 없다", async () => {
+    const { wrapper, api } = await openApp("/consultations");
+    const card = wrapper.get(`.record-card:has(a[href="/consultations/${ids.c101}/intake"])`);
+    api.find(ids.a1)!.consultations.find(item => item.id === ids.c101)!.practitioner = { id: ids.lee, displayName: "시술자 이" };
+    await card.get('[data-test="consultation-card-delete"]').trigger("click"); await flushPromises();
+    const dialog = bodyGet('[role="alertdialog"]');
+    expect(dialog.text()).toContain("이 상담을 삭제할 권한이 없습니다.");
+    expect(dialog.get('button[data-test="confirm"]').attributes("disabled")).toBeDefined();
+    expect(api.consultationRequests().some(item => item.method === "DELETE")).toBe(false);
+  });
+
   it("조건 검색 영역에 검색·상태·상세 필터와 적용 조건을 모은다", async () => {
     const { wrapper, api } = await openApp("/consultations", { role: "ADMIN" });
     const filters = wrapper.get('[aria-labelledby="consultation-filter-title"]');
