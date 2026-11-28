@@ -138,7 +138,7 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
           throw new RouteError(409, "QUESTIONNAIRE_CONCERN_CONFLICT", { detail: "questionnaire:concern_conflict" });
         }
         const media = { organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId, mediaIds: input.mediaIds };
-        if (input.mediaIds.length > 0 && (previous || !validated.concernTypes.includes("NAIL") || !tx.validateSubmissionMedia || !tx.attachSubmissionMedia || !await tx.validateSubmissionMedia(media))) {
+        if (input.mediaIds.length > 0 && (previous || !tx.validateSubmissionMedia || !tx.attachSubmissionMedia || !await tx.validateSubmissionMedia(media))) {
           throw new RouteError(409, "INVALID_STATE", { detail: "questionnaire:media_not_ready" });
         }
         const created = await tx.insertSubmission({

@@ -82,6 +82,7 @@ it("reopens saved answers and replaces them on a deliberate second submission", 
 
   const reopened = await open();
   await click(reopened, "답변 수정");
+  expect(reopened.get("time").attributes("datetime")).toBe("2026-10-10T00:00:00.000Z");
   for (let index = 0; index < 10 && !reopened.find("#answer-C02").exists(); index++) await click(reopened, "다음");
   const complaint = reopened.get<HTMLTextAreaElement>("#answer-C02");
   expect(complaint.element.value).toBe("합성 답변 문구");
@@ -460,23 +461,28 @@ describe("Task20 공개 질문지 재배치", () => {
   });
   it("안내에 새로고침 안내를 한 번 두고 첫 이전 버튼과 본문 live를 제거한다", async () => {
     installFakePublicQuestionnaireApi(); const wrapper = await open();
-    expect(wrapper.text().split("저장하지 않은 입력은 새로고침하면 사라집니다.")).toHaveLength(2);
+    const intro = wrapper.get(".questionnaire-intro");
+    expect(intro.findAll("p").map(line => line.text())).toEqual([
+      "작성 중 새로고침하면 답이 지워집니다.",
+      expect.stringMatching(/^유효기간은 .+까지이며, 기한 내 수정가능합니다\.$/),
+    ]);
+    expect(wrapper.get("time").attributes("datetime")).toBe("2026-10-10T00:00:00.000Z");
     expect(button(wrapper, "이전")).toBeUndefined();
     expect(wrapper.get(".questionnaire-body").attributes("aria-live")).toBeUndefined();
     await click(wrapper, "다음");
     expect(button(wrapper, "이전")).toBeDefined();
-    expect(wrapper.text()).not.toContain("저장하지 않은 입력은 새로고침하면 사라집니다.");
+    expect(wrapper.find(".questionnaire-intro").exists()).toBe(false);
   });
   it("상담 유형은 바깥 카드 안에 제목과 설명이 있는 세 선택 카드다", async () => {
     const { wrapper } = await content(); const card = wrapper.get('[data-question-id="C01"]');
     expect(card.element.tagName).toBe("DIV");
     expect(card.findAll(".choice-cards > .checkbox-row")).toHaveLength(3);
-    expect(card.text()).toContain("발톱 질문 3단계 + 사진(선택)");
+    expect(card.text()).toContain("발톱 질문 3단계");
     expect(card.text()).toContain("통증·인솔 질문 3단계");
     expect(card.text()).toContain("공통 질문은 한 번만");
     expect(card.get("fieldset > legend").text()).toContain("상담받고 싶은 내용");
   });
-  it("점수 0은 응답이며 선택 해제하면 필수 미응답으로 돌아간다", async () => {
+  it("점수 0은 응답이며 다른 점수로 바꿀 수 있다", async () => {
     const { wrapper } = await content(); const score = wrapper.get('[data-field-id="C04"]');
     expect(score.findAll(".score-button")).toHaveLength(11);
     expect(score.text()).toContain("0 불편 없음 · 10 가장 심함");
@@ -485,10 +491,11 @@ describe("Task20 공개 질문지 재배치", () => {
     expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("0");
     await wrapper.findAll(".review-section button")[0].trigger("click"); await flushPromises();
     expect(wrapper.get<HTMLInputElement>('[data-field-id="C04"] input[value="0"]').element.checked).toBe(true);
-    await wrapper.get('[data-field-id="C04"] [data-test="clear-score"]').trigger("click");
-    expect(wrapper.findAll('[data-field-id="C04"] input:checked')).toHaveLength(0);
+    const editScore = wrapper.get('[data-field-id="C04"]');
+    expect(editScore.find('button').exists()).toBe(false);
+    await editScore.get('input[value="4"]').setValue(true);
     await click(wrapper, "답변 확인으로");
-    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("필수 · 미응답");
+    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("4");
   });
   it("발톱 좌우 코드와 대표 발톱 동적 select를 보존해 제출한다", async () => {
     const { wrapper, api } = await content(); await fillStep(wrapper);

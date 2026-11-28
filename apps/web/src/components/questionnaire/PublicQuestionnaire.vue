@@ -31,6 +31,7 @@ type Phase =
 const route = useRoute();
 const phase = ref<Phase>({ kind: "loading" });
 const token = ref<string | null>(null);
+const linkExpiresAt = ref<string | null>(null);
 let submissionKey = crypto.randomUUID();
 const savedRevision = ref<{ definition: QuestionnaireDefinition; version: number; answers: Record<string, AnswerValue> } | null>(null);
 const editingVersion = ref<number | null>(null);
@@ -48,7 +49,7 @@ const submitting = ref(false);
 const unresolved = ref<Record<string, AnswerValue> | null>(null);
 const frozenMediaIds = ref<string[] | null>(null);
 const mediaOpened = ref(false);
-const mediaState = ref({ readyIds: [] as string[], busy: false, unresolved: false, hasAssets: false, loaded: false });
+const mediaState = ref({ readyIds: [] as string[], busy: false, unresolved: false, loaded: false });
 const submitMessage = ref<{ tone: "danger" | "warning"; title: string; body: string } | null>(null);
 let disposed = false;
 
@@ -109,7 +110,7 @@ function numberValue(event: Event): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 const typeOptions = [
-  { value: "NAIL", label: "발톱", description: "발톱 질문 3단계 + 사진(선택)" },
+  { value: "NAIL", label: "발톱", description: "발톱 질문 3단계" },
   { value: "PAIN_INSOLE", label: "통증·인솔", description: "통증·인솔 질문 3단계" },
   { value: "BOTH", label: "발톱 + 통증·인솔", description: "공통 질문은 한 번만" },
 ];
@@ -176,6 +177,7 @@ const errorCount = computed(() => reviewSections.value.flatMap((section) => sect
 
 function applyOpen(result: PublicQuestionnaireOpenResponse): void {
   const found = result.definitionVersion ? definitionByVersion(result.definitionVersion) : undefined;
+  linkExpiresAt.value = result.expiresAt;
   canRetryEdit.value = false;
   savedRevision.value = found && result.revision ? { definition: found, ...result.revision } : null;
   if (result.state === "SUBMITTED" || savedRevision.value) phase.value = { kind: "submitted", submittedAt: result.submittedAt };
@@ -196,7 +198,7 @@ function startEditing(): void {
   showTypeError.value = false;
   fieldErrors.value = {};
   mediaOpened.value = false;
-  mediaState.value = { readyIds: [], busy: false, unresolved: false, hasAssets: false, loaded: false };
+  mediaState.value = { readyIds: [], busy: false, unresolved: false, loaded: false };
   submitMessage.value = null;
   submissionKey = crypto.randomUUID();
   phase.value = { kind: "form", definition: revision.definition };
@@ -227,7 +229,7 @@ async function submit(): Promise<void> {
   const def = definition.value;
   if (!def || !token.value || submitting.value || mediaBlocksSubmit.value || versionConflict.value) return;
   const payload = unresolved.value ?? cleanAnswers(def, answerView.value);
-  const mediaIds = frozenMediaIds.value ?? (concernTypes.value.includes("NAIL") ? [...mediaState.value.readyIds] : []);
+  const mediaIds = frozenMediaIds.value ?? [...mediaState.value.readyIds];
   if (!unresolved.value) {
     const checked = validateAnswers(def, payload);
     if (!checked.ok) {
@@ -294,7 +296,9 @@ function beforeUnload(event: BeforeUnloadEvent): void {
   if (!dirty.value && unresolved.value === null && !mediaBlocksSubmit.value) return;
   event.preventDefault();
 }
-const formatTime = (value: string | null) => (value ? new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : null);
+const formatTime = (value: string | null, hourCycle?: Intl.DateTimeFormatOptions["hourCycle"]) => (
+  value ? new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short", hourCycle }).format(new Date(value)) : null
+);
 
 onMounted(() => {
   // 토큰은 주소의 조각(#)에서 한 번 읽어 메모리에만 둡니다(라우터의 hash = 브라우저 주소의 조각). 형식이 틀리면 서버에 보내지 않습니다.
@@ -359,16 +363,15 @@ const closedText = {
       <h1 ref="stepHeading" tabindex="-1">{{ current.title }}</h1>
       <UiNotice v-if="submitMessage" live :title="submitMessage.title" :tone="submitMessage.tone">{{ submitMessage.body }}<template v-if="errorCount && submitMessage.tone === 'warning'"> (확인할 질문 {{ errorCount }}개)</template></UiNotice>
 
-      <section v-if="current.kind === 'intro'" class="surface-card form-stack">
+      <section v-if="current.kind === 'intro'" class="surface-card form-stack questionnaire-intro">
         <h2>작성 안내</h2>
-        <p>저장하지 않은 입력은 새로고침하면 사라집니다.</p>
-        <p>상담 유형에 따라 질문이 달라집니다. 방문하시면 담당자가 답변을 다시 확인합니다. 유효기간 안에는 제출한 답변을 수정할 수 있습니다.</p>
+        <p>작성 중 새로고침하면 답이 지워집니다.</p>
+        <p v-if="linkExpiresAt">유효기간은 <time :datetime="linkExpiresAt">{{ formatTime(linkExpiresAt, "h23") }}</time>까지이며, 기한 내 수정가능합니다.</p>
       </section>
 
       <section v-else-if="current.kind === 'photo'" class="surface-card form-stack">
-        <h2>발톱 사진 · 선택</h2>
         <p v-if="editingVersion !== null">재제출할 때는 사진을 추가하거나 변경할 수 없습니다.</p>
-        <p v-else>사진 없이 제출할 수 있으며, 필요하면 방문하실 때 촬영합니다. 등록 완료한 사진 중 첨부를 선택한 사진만 질문지에 함께 제출합니다.</p>
+        <p v-else>불편한 부위의 사진을 올려 주세요. 사진은 선택 항목입니다.</p>
       </section>
 
       <section v-else-if="current.kind === 'review'" class="form-stack">
@@ -398,7 +401,7 @@ const closedText = {
               <p v-if="question.help" :id="`answer-${question.id}-help`" class="field-help">{{ question.help }}</p>
             </template>
             <template v-for="field in fieldsOf(question.id).filter(visible)" :key="field.id">
-              <UiScoreSelect v-if="field.kind === 'score'" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as number | undefined)" :legend="field.supplementary ? field.label : question.label" :required="field.required" show-optional :error="fieldErrors[field.id]" :disabled="locked" min-label="불편 없음" max-label="가장 심함" clearable @update:model-value="setValue(field.id, $event)" />
+              <UiScoreSelect v-if="field.kind === 'score'" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as number | undefined)" :legend="field.supplementary ? field.label : question.label" :required="field.required" show-optional :error="fieldErrors[field.id]" :disabled="locked" min-label="불편 없음" max-label="가장 심함" @update:model-value="setValue(field.id, $event)" />
               <UiToeSelect v-else-if="isToes(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string[] | undefined) ?? []" :legend="question.label" :required="field.required" show-optional :help="field.supplementary ? undefined : question.help" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
               <UiChoiceGroup v-else-if="field.kind === 'multiple' || asRadio(field)" :id="`answer-${field.id}`" :data-field-id="field.id" :model-value="(answers[field.id] as string | string[] | undefined)" :options="options(field)" :multiple="field.kind === 'multiple'" :legend="field.supplementary ? field.label : question.label" :required="field.required" show-optional :help="field.supplementary ? undefined : question.help" :error="fieldErrors[field.id]" :disabled="locked" @update:model-value="setValue(field.id, $event)" />
               <label v-else-if="field.kind === 'toggle'" class="checkbox-row" :data-field-id="field.id">
@@ -437,17 +440,21 @@ const closedText = {
         </div>
       </section>
 
-      <UiNotice v-if="!concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" title="발톱 유형에서 올린 사진은 이번 답변에 첨부하지 않습니다" tone="warning">사진은 자동 삭제되지 않습니다. 아래 목록에서 필요 없는 사진을 삭제하거나, 발톱 유형을 다시 선택해 첨부할 수 있습니다.</UiNotice>
-      <MediaPanel v-if="token && mediaOpened && editingVersion === null" v-show="current.kind === 'photo' || !concernTypes.includes('NAIL') && (mediaState.hasAssets || mediaState.unresolved)" :access="{ kind: 'public', token }" :disabled="locked" @state="mediaState = $event" />
-      <p v-if="current.kind === 'review' && concernTypes.includes('NAIL') && editingVersion === null" class="field-help">제출할 사진 {{ (frozenMediaIds ?? mediaState.readyIds).length }}장 · 등록 완료하고 첨부를 선택한 사진만 제출합니다.</p>
+      <MediaPanel v-if="token && mediaOpened && editingVersion === null" v-show="current.kind === 'photo'" :access="{ kind: 'public', token }" :disabled="locked" @state="mediaState = $event" />
+      <p v-if="current.kind === 'review' && editingVersion === null" class="field-help">제출할 사진 {{ (frozenMediaIds ?? mediaState.readyIds).length }}장 · 첨부를 선택한 사진만 제출합니다.</p>
       <UiNotice v-if="mediaBlocksSubmit" title="사진 처리를 확인한 뒤 제출할 수 있습니다" tone="warning">사진 목록이나 처리 결과를 아직 확인하지 못했습니다. 사진 단계에서 목록을 다시 확인하고, 완료 확인 전 사진이 있으면 확인하거나 삭제해 주세요.</UiNotice>
       <div class="questionnaire-actions">
-        <button v-if="versionConflict" class="secondary-button" type="button" @click="load(true, true)">저장된 답변 불러오기</button>
+        <button v-if="versionConflict" class="secondary-button questionnaire-action-wide" type="button" @click="load(true, true)">저장된 답변 불러오기</button>
         <button v-if="step > 0" class="secondary-button" type="button" :disabled="locked" @click="moveStep(-1)">이전</button>
-        <button v-if="returnToReview && !isLast" class="secondary-button" type="button" :disabled="locked" @click="backToReview">답변 확인으로</button>
         <button v-if="!isLast" class="primary-button" type="button" @click="moveStep(1)">다음</button>
         <button v-else class="primary-button" type="button" :disabled="submitting || mediaBlocksSubmit || versionConflict" @click="submit">{{ submitting ? '제출 중…' : unresolved ? '같은 답변으로 다시 확인' : '제출하기' }}</button>
+        <button v-if="returnToReview && !isLast" class="secondary-button questionnaire-action-wide" type="button" :disabled="locked" @click="backToReview">답변 확인으로</button>
       </div>
     </template>
   </section>
 </template>
+
+<style scoped>
+.questionnaire-intro { gap: var(--space-2); }
+.questionnaire-intro > p { margin: 0; }
+</style>

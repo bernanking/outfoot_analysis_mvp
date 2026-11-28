@@ -46,11 +46,12 @@ describe("질문지 v1 정의", () => {
 
 describe("분기·단계", () => {
   it("shows nail or pain steps only for the chosen types and asks the common questions once for both", () => {
-    expect(stepsFor(def, []).map((step) => step.title)).toEqual(["안내", "상담 내용", "안전 확인", "생활과 목표", "답변 확인"]);
-    expect(stepsFor(def, ["NAIL"]).map((step) => step.title)).toContain("사진");
+    expect(stepsFor(def, []).map((step) => step.title)).toEqual(["안내", "상담 내용", "안전 확인", "생활과 목표", "상담 부위 사진", "답변 확인"]);
+    expect(stepsFor(def, ["NAIL"]).map((step) => step.title)).toContain("상담 부위 사진");
+    expect(stepsFor(def, ["PAIN_INSOLE"]).map((step) => step.title)).toContain("상담 부위 사진");
     const both = stepsFor(def, ["NAIL", "PAIN_INSOLE"]);
     expect(both.filter((step) => step.scope === "common")).toHaveLength(3);
-    expect(both.map((step) => step.title)).toEqual(["안내", "상담 내용", "안전 확인", "생활과 목표", "발톱 상태", "발톱 통증과 관리", "발톱 주변과 신발", "불편 부위와 느낌", "생활 속 불편", "신발과 인솔", "사진", "답변 확인"]);
+    expect(both.map((step) => step.title)).toEqual(["안내", "상담 내용", "안전 확인", "생활과 목표", "발톱 상태", "발톱 통증과 관리", "발톱 주변과 신발", "불편 부위와 느낌", "생활 속 불편", "신발과 인솔", "상담 부위 사진", "답변 확인"]);
   });
 
   it("opens N05 only with pain in N02, P15 only with insole goal in C13, and details only with the related answer", () => {

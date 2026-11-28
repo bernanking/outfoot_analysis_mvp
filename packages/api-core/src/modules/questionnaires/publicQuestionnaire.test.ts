@@ -332,9 +332,10 @@ describe("T09 제출 사진 연결", () => {
     await expect(service.submit(submitBody(token,{mediaIds:[key(3)]}),"request")).rejects.toThrow("synthetic");
     expect(state.submissions).toHaveLength(0); expect(state.audits).toHaveLength(0); expect(state.row.link.submittedAt).toBeNull();
   });
-  it("does not accept N14 files in a pain-only answer branch", async () => {
+  it("attaches multiple verified consultation photos to a pain-only submission", async () => {
     const {service,state,token}=await setup({mediaReady:true});
-    await routeError(service.submit(submitBody(token,{answers:answersFor(["PAIN_INSOLE"]),mediaIds:[key(3)]}),"request"),409,"INVALID_STATE");
-    expect(state.submissions).toHaveLength(0);
+    const result = await service.submit(submitBody(token, { answers: answersFor(["PAIN_INSOLE"]), mediaIds: [key(3), key(4)] }), "request");
+    expect(result.status).toBe(201);
+    expect(state.calls.filter(call => call === "attachSubmissionMedia")).toHaveLength(1);
   });
 });

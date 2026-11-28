@@ -158,25 +158,24 @@ it("발가락은 왼발/오른발로, 점수는 0~10 버튼으로 입력하고 0
   await wrapper.find('[data-field="V04"] input[value="0"]').setValue(true);
   expect(lastDraft(wrapper).fields.V04).toBe(0);
 });
-it("선택 점수 NV02_PRESSURE는 잘못 고른 값을 ‘선택 해제’로 미입력으로 되돌리고, 0과 구분하며 다른 입력은 그대로 둔다(최종 검토 R6)", async () => {
+it("선택 점수 NV02_PRESSURE는 초기 미입력에서 선택할 수 있고 다른 값으로 바꿀 수 있다", async () => {
   const wrapper = await mountVisitForm();
   const pressure = () => wrapper.get('[data-field="NV02_PRESSURE"]');
   await wrapper.get("#visit-V02").setValue("합성 주호소");
-  expect(pressure().find('[data-test="clear-score"]').exists()).toBe(false);          // 초기 미입력
+  expect(pressure().find('input:checked').exists()).toBe(false);
   await pressure().get('input[value="3"]').setValue(true);
   expect(lastDraft(wrapper).fields.NV02_PRESSURE).toBe(3);
-  await pressure().get('[data-test="clear-score"]').trigger("click");
-  expect(lastDraft(wrapper).fields).not.toHaveProperty("NV02_PRESSURE");               // undefined → 현행 setAnswer가 키 삭제
-  expect(lastDraft(wrapper).fields.V02).toBe("합성 주호소");                           // 초안 전체 초기화 아님
+  expect(pressure().find('button').exists()).toBe(false);
   await pressure().get('input[value="0"]').setValue(true);
-  expect(lastDraft(wrapper).fields.NV02_PRESSURE).toBe(0);                             // 0은 유효값
+  expect(lastDraft(wrapper).fields.NV02_PRESSURE).toBe(0);
+  expect(lastDraft(wrapper).fields.V02).toBe("합성 주호소");
   await wrapper.setProps({ disabled: true });
-  expect(pressure().find('[data-test="clear-score"]').exists()).toBe(false);
+  expect(pressure().findAll('input:disabled')).toHaveLength(11);
 });
-it("저장값 0인 선택 점수는 0으로 다시 보이고 해제할 수 있다", async () => {
+it("저장값 0인 선택 점수는 0으로 다시 보인다", async () => {
   const wrapper = await mountVisitForm({ fields: { NV02_PRESSURE: 0 } });
   expect(wrapper.get('[data-field="NV02_PRESSURE"] input[value="0"]').element).toHaveProperty("checked", true);
-  expect(wrapper.find('[data-field="NV02_PRESSURE"] [data-test="clear-score"]').exists()).toBe(true);
+  expect(wrapper.get('[data-field="NV02_PRESSURE"]').find('button').exists()).toBe(false);
 });
 it("같은 문항이 추가 유형 답변과 확인값에 함께 나와도 ID가 겹치지 않고 라벨·설명 연결이 실제 요소를 가리킨다(최종 검토 R5)", async () => {
   // 환자 원선택은 통증·인솔만, 방문에서 발톱을 추가 → N02가 추가 유형 답변(additional-N02)과 확인 항목의 정정 값(confirmed-N02)에 함께 나옴
@@ -221,14 +220,16 @@ it("접힌 나머지 필드는 값을 유지하고 조건부 실측만 기존 �
   expect(lastDraft(wrapper).fields).not.toHaveProperty("PV07_LEFT_LENGTH");
   expect(wrapper.find("#visit-PV07_LEFT_LENGTH").exists()).toBe(false);
 });
-it("짧은 단일은 선택 해제를 지원하고 대표 드롭다운은 고른 대상만 제공한다", async () => {
+it("짧은 단일은 다른 답변을 선택할 수 있고 대표 드롭다운은 고른 대상만 제공한다", async () => {
   const wrapper = await mountVisitForm({ fields: { NV01: ["L1"], NV01_REP: "L1", V03: "동일" } });
   const representative = wrapper.get('#visit-NV01_REP[role="combobox"]');
   const options = await openOptions(representative);
   expect(options.findAll('[role="option"]').map(option => option.text())).toEqual(["선택하지 않음", "L1"]);
-  expect(wrapper.find('#visit-V03 input[value="동일"]').exists()).toBe(true);
-  await wrapper.get('#visit-V03 [data-test="clear-choice"]').trigger("click");
-  expect(lastDraft(wrapper).fields).not.toHaveProperty("V03");
+  const change = wrapper.get('#visit-V03');
+  expect(change.get('input[value="동일"]').element).toHaveProperty("checked", true);
+  expect(change.find('button').exists()).toBe(false);
+  await change.get('input[value="호전"]').setValue(true);
+  expect(lastDraft(wrapper).fields.V03).toBe("호전");
   expect(lastDraft(wrapper).fields.NV01_REP).toBe("L1");
   await chooseOption(representative, "선택하지 않음");
   expect(lastDraft(wrapper).fields).not.toHaveProperty("NV01_REP");
@@ -282,11 +283,10 @@ it.each(["UNCONFIRMED", "AS_ORIGINAL"] as const)("정정에서 %s로 바꿔도 �
   expect(lastDraft(wrapper).confirmations.C05).toEqual({ status: "CONFIRMED", value: ["출혈", "고름"], reason: "", note: "" });
 });
 it.each([0, undefined])("정정 점수 %s의 모드 복귀는 0과 미입력을 원답으로 대체하지 않는다", async value => {
-  const wrapper = await mountVisitForm({ answers: { C04: 5 } });
-  await wrapper.get('#confirm-status-C04 input[value="CORRECTED"]').setValue(true);
-  await wrapper.get('#confirmed-C04 input[value="0"]').setValue(true);
-  if (value === undefined) await wrapper.get('#confirmed-C04 [data-test="clear-score"]').trigger("click");
-  await wrapper.get('#confirm-reason-C04').setValue("합성 점수 정정");
+  const wrapper = await mountVisitForm({
+    answers: { C04: 5 },
+    confirmations: { C04: { status: "CONFIRMED", value, reason: "합성 점수 정정", note: "" } },
+  });
   await wrapper.get('#confirm-status-C04 input[value="AS_ORIGINAL"]').setValue(true);
   expect(lastDraft(wrapper).confirmations.C04!.value).toBe(5);
   await wrapper.get('#confirm-status-C04 input[value="CORRECTED"]').setValue(true);

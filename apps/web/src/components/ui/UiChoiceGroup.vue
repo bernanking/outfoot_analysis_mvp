@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 type Option = { value: string; label: string; description?: string; exclusive?: boolean };
-const props = withDefaults(defineProps<{ modelValue: string | string[] | undefined; options: Option[]; legend: string; multiple?: boolean; required?: boolean; showOptional?: boolean; help?: string; error?: string; variant?: "chip" | "card"; disabled?: boolean; code?: string; id?: string; clearable?: boolean }>(), { variant: "chip", help: undefined, error: undefined, code: undefined, id: undefined });
+const props = withDefaults(defineProps<{ modelValue: string | string[] | undefined; options: Option[]; legend: string; multiple?: boolean; required?: boolean; showOptional?: boolean; help?: string; error?: string; variant?: "chip" | "card"; disabled?: boolean; code?: string; id?: string }>(), { variant: "chip", help: undefined, error: undefined, code: undefined, id: undefined });
 const emit = defineEmits<{ "update:modelValue": [value: string | string[] | undefined] }>();
 // 받은 id(호출 쪽 접두사 포함)로 legend·오류·라디오 이름을 만듭니다. 같은 문항이 여러 영역에 나와도 겹치지 않습니다(R5).
 const generated = useId();
@@ -27,8 +27,6 @@ function choose(option: Option, checked: boolean): void {
       </label>
     </div>
     <p v-if="options.some((option) => option.exclusive) && multiple" class="field-help">‘{{ options.find((option) => option.exclusive)?.label }}’을 고르면 다른 선택은 해제됩니다.</p>
-    <!-- R6: 라디오는 다시 눌러도 풀리지 않으므로, 현행 select의 ‘선택하지 않음’과 같은 해제 행동을 둡니다. -->
-    <button v-if="clearable && !multiple && modelValue !== undefined && !disabled" class="text-button" type="button" data-test="clear-choice" @click="emit('update:modelValue', undefined)">선택 해제</button>
     <p v-if="error" :id="`${groupId}-error`" class="field-error">{{ error }}</p>
   </fieldset>
 </template>

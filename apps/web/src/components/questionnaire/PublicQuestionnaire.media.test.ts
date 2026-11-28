@@ -12,10 +12,15 @@ import { appRoot, bodyFind, bodyGet, chooseOption, closeOptionList, dropdownTrig
 import { ApiError } from "../../services/http";
 import type { MediaListResponse } from "@outfoot/contracts";
 
-vi.mock("../../services/media", async (original) => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(), removeMedia: vi.fn(), completeMediaUpload: vi.fn(), prepareMediaUpload: vi.fn(), requestMediaUpload: vi.fn(), putMediaFile: vi.fn() }));
+vi.mock("../../services/media", async (original) => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(), removeMedia: vi.fn(), completeMediaUpload: vi.fn(), prepareMediaUpload: vi.fn(), requestMediaUpload: vi.fn(), putMediaFile: vi.fn(), fetchMediaBlob: vi.fn() }));
 const mounted: VueWrapper[] = [];
 const list = vi.mocked(media.listMedia);
-beforeEach(() => { vi.resetAllMocks(); list.mockResolvedValue(syntheticMediaList([syntheticMediaAsset({ source: "QUESTIONNAIRE" })])); });
+beforeEach(() => {
+  vi.resetAllMocks();
+  list.mockResolvedValue(syntheticMediaList([syntheticMediaAsset({ source: "QUESTIONNAIRE" })]));
+  vi.mocked(media.fetchMediaBlob).mockResolvedValue(new Blob(["synthetic"], { type: "image/png" }));
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:synthetic-preview"), revokeObjectURL: vi.fn() }));
+});
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = ""; });
 const button = (wrapper: VueWrapper, label: string) => wrapper.findAll("button").find(item => item.text() === label)!;
 async function click(wrapper: VueWrapper, label: string) { await button(wrapper, label).trigger("click"); await flushPromises(); }
@@ -110,11 +115,12 @@ describe("T09 공개 질문지 사진 첨부 · 가짜 API", () => {
     await click(wrapper, "제출하기");
     expect(submits(api)[0]!.body!.mediaIds).toEqual([syntheticMediaAsset().id]);
   });
-  it("submits without a photo list when the photo step was never opened", async () => {
+  it("allows a pain-only submission with no photos attached", async () => {
+    list.mockResolvedValue(syntheticMediaList());
     const api = installFakePublicQuestionnaireApi(); const wrapper = await open();
     await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true);
     await fillToReview(wrapper, false);
-    expect(list).not.toHaveBeenCalled(); expect(button(wrapper, "제출하기").attributes("disabled")).toBeUndefined();
+    expect(list).toHaveBeenCalledOnce(); expect(button(wrapper, "제출하기").attributes("disabled")).toBeUndefined();
     await click(wrapper, "제출하기"); expect(submits(api)[0]!.body!.mediaIds).toEqual([]);
   });
   it("sends no attachment when a ready photo is deselected, without deleting it", async () => {
@@ -122,13 +128,13 @@ describe("T09 공개 질문지 사진 첨부 · 가짜 API", () => {
     await wrapper.get('.media-card input[type="checkbox"]').setValue(false); await click(wrapper, "다음"); await click(wrapper, "제출하기");
     expect(submits(api)[0]!.body!.mediaIds).toEqual([]); expect(media.removeMedia).not.toHaveBeenCalled();
   });
-  it("preserves uploaded photos but excludes them from the submission when the nail branch is removed", async () => {
+  it("preserves uploaded photos when the concern type changes", async () => {
     const api = installFakePublicQuestionnaireApi(); const wrapper = await open(); await fillToReview(wrapper);
     await wrapper.findAll(".review-section button")[0]!.trigger("click"); await flushPromises();
     await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true); await flushPromises();
-    expect(wrapper.text()).toContain("사진은 자동 삭제되지 않습니다"); expect(wrapper.find(".media-panel").isVisible()).toBe(true);
+    expect(wrapper.find(".media-panel").isVisible()).toBe(false);
     await fillToReview(wrapper, false); await click(wrapper, "제출하기");
-    expect(submits(api)[0]!.body!.mediaIds).toEqual([]); expect(media.removeMedia).not.toHaveBeenCalled();
+    expect(submits(api)[0]!.body!.mediaIds).toEqual([syntheticMediaAsset().id]); expect(media.removeMedia).not.toHaveBeenCalled();
     expect((submits(api)[0]!.body!.answers as Record<string, unknown>).C01).toEqual(["PAIN_INSOLE"]);
   });
 });
@@ -137,8 +143,8 @@ describe("T09 공개 질문지 사진 첨부 · 가짜 API", () => {
 it("공개 사진 삭제는 공통 확인 창에서 취소 초점·Tab·Escape·호출자 복귀를 유지한다", async () => {
   installFakePublicQuestionnaireApi(); const wrapper = await open();
   await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
-  for (let i = 0; i < 20 && wrapper.get("h1").text() !== "사진"; i++) await click(wrapper, "다음");
-  expect(wrapper.get("h1").text()).toBe("사진");
+  for (let i = 0; i < 20 && wrapper.get("h1").text() !== "상담 부위 사진"; i++) await click(wrapper, "다음");
+  expect(wrapper.get("h1").text()).toBe("상담 부위 사진");
   expect(wrapper.text()).toContain("최대 4장");
   expect(wrapper.text()).toContain("질문지 제출에 첨부");
   const opener = wrapper.get<HTMLButtonElement>('[data-test="remove"]'); opener.element.focus();

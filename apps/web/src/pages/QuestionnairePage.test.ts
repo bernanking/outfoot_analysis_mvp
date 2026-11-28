@@ -66,9 +66,9 @@ const painSteps = ["불편 부위와 느낌", "생활 속 불편", "신발과 �
 
 describe("questionnaire preview", () => {
   it.each([
-    ["NAIL", [...common, ...nailSteps, "사진", "답변 확인"]],
-    ["PAIN_INSOLE", [...common, ...painSteps, "답변 확인"]],
-    ["BOTH", [...common, ...nailSteps, ...painSteps, "사진", "답변 확인"]],
+    ["NAIL", [...common, ...nailSteps, "상담 부위 사진", "답변 확인"]],
+    ["PAIN_INSOLE", [...common, ...painSteps, "상담 부위 사진", "답변 확인"]],
+    ["BOTH", [...common, ...nailSteps, ...painSteps, "상담 부위 사진", "답변 확인"]],
   ])("splits the %s questionnaire into short steps with common steps once", async (type, expected) => {
     const wrapper = await open();
     const headings = [wrapper.get("h1").text()];
@@ -280,7 +280,7 @@ describe("questionnaire preview", () => {
 
 
 describe("Task20 합성 시안 공통 입력", () => {
-  it("실제 전송 없이 유형 카드·점수 0/해제·첫 미응답 이동을 제공한다", async () => {
+  it("실제 전송 없이 유형 카드·점수 변경·첫 미응답 이동을 제공한다", async () => {
     const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
     const wrapper = await open();
     expect(wrapper.text()).toContain("새로고침하면 처음부터 다시 작성해야 합니다.");
@@ -293,9 +293,10 @@ describe("Task20 합성 시안 공통 입력", () => {
     expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("0");
     await wrapper.get('[data-test="first-missing"]').trigger("click"); await flushPromises();
     expect(wrapper.get("h1").text()).toBe("상담 내용");
-    await question(wrapper, "C04").get('[data-test="clear-score"]').trigger("click");
+    expect(question(wrapper, "C04").find('button').exists()).toBe(false);
+    await question(wrapper, "C04").get('input[value="4"]').setValue(true);
     await wrapper.findAll("button").find(item => item.text() === "답변 확인으로")!.trigger("click"); await flushPromises();
-    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("필수 · 미응답");
+    expect(wrapper.get('[data-question-id="C04"] dd').text()).toBe("4");
     expect(fetcher).not.toHaveBeenCalled();
   });
 });

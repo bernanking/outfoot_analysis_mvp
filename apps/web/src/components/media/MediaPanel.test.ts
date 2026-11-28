@@ -287,7 +287,7 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     const { wrapper, panel, selected } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
     const mediaType = wrapper.get('[data-test="media-type"]');
     const types = await openOptions(mediaType);
-    expect(types.findAll('[role="option"]').map(option => option.attributes("aria-label"))).toEqual(["전체 발 사진", "발톱 사진"]);
+    expect(types.findAll('[role="option"]').map(option => option.attributes("aria-label"))).toEqual(["상담 부위 사진", "발톱 사진"]);
     await chooseOption(mediaType, "발톱 사진");
     const side = wrapper.get('[data-test="media-laterality"]');
     const toe = wrapper.get('[data-test="media-toe-number"]');
@@ -305,6 +305,48 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     selected.value = { ...selected.value }; await flushPromises(); expect(api.listMedia).toHaveBeenCalledOnce();
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset({ status: "PENDING" })])); await button(wrapper, "파일 목록 다시 확인").trigger("click"); await flushPromises();
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ unresolved: true, readyIds: [] });
+  });
+  it("previews multiple public photos before sending them and uploads the selected files in order", async () => {
+    const { wrapper, panel } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
+    const input = wrapper.get('input[type="file"]');
+    const files = ["one", "two"].map(name => new File([name], name + ".png", { type: "image/png" }));
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+    const photos = files.map((_, index) => syntheticMediaAsset({ id: `00000000-0000-4000-8000-0000000009a${index}`, source: "QUESTIONNAIRE" }));
+    for (const [index, photo] of photos.entries()) {
+      api.requestMediaUpload.mockResolvedValueOnce({ asset: { ...photo, status: "PENDING" }, uploadUrl: "https://storage.example.test/synthetic", expiresAt: photo.expiresAt });
+      api.completeMediaUpload.mockResolvedValueOnce(photo);
+      api.listMedia.mockResolvedValueOnce(syntheticMediaList(photos.slice(0, index + 1)));
+    }
+    api.fetchMediaBlob.mockImplementation(async () => new Blob(["preview"], { type: "image/png" }));
+    Object.defineProperty(input.element, "files", { value: files });
+    await input.trigger("change");
+    expect(input.attributes("multiple")).toBeDefined();
+    expect(wrapper.findAll('[data-test="selected-photo"] img')).toHaveLength(2);
+    expect(api.requestMediaUpload).not.toHaveBeenCalled();
+    await button(wrapper, "파일 올리기").trigger("click"); await flushPromises();
+    expect(api.putMediaFile.mock.calls.map(call => call[1])).toEqual(files);
+    expect(wrapper.findAll('.media-card img')).toHaveLength(2);
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: photos.map(photo => photo.id), unresolved: false });
+  });
+  it("preserves the remaining public photos when the first upload needs confirmation", async () => {
+    const { wrapper, panel } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
+    const input = wrapper.get('input[type="file"]');
+    const files = ["one", "two"].map(name => new File([name], name + ".png", { type: "image/png" }));
+    vi.mocked(URL.createObjectURL).mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
+    const first = syntheticMediaAsset({ source: "QUESTIONNAIRE" });
+    api.requestMediaUpload.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
+    api.completeMediaUpload.mockResolvedValueOnce(first);
+    api.listMedia.mockResolvedValueOnce(syntheticMediaList([first]));
+    Object.defineProperty(input.element, "files", { value: files });
+    await input.trigger("change");
+    await button(wrapper, "파일 올리기").trigger("click"); await flushPromises();
+    expect(api.requestMediaUpload).toHaveBeenCalledOnce();
+    expect(wrapper.findAll('[data-test="selected-photo"] img')).toHaveLength(2);
+    await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
+    expect(api.requestMediaUpload.mock.calls[1]![1]).toEqual(api.requestMediaUpload.mock.calls[0]![1]);
+    expect(api.putMediaFile.mock.calls.map(call => call[1])).toEqual([files[0]]);
+    expect(wrapper.get('[data-test="selected-photo"] img').attributes("src")).toBe("blob:two");
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [first.id], unresolved: true });
   });
   it("shows only submitted attachment IDs in readonly original answers", async () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset(), syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000902" })]));

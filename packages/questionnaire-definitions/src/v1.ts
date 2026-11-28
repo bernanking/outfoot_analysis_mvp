@@ -113,7 +113,7 @@ export const questionnaireV1: QuestionnaireDefinition = {
   status: "DRAFT_REVIEW_REQUIRED",
   questions,
   fields,
-  // 단계 구성은 T04B 화면 제안(P15)과 같습니다. 발톱 사진(N14)은 파일 저장(T09) 전이라 안내만 둡니다.
+  // 사진은 상담 유형에 관계없이 답변 확인 전에 선택 첨부합니다.
   steps: [
     { title: "안내", kind: "intro", scope: "all", questionIds: [] },
     { title: "상담 내용", kind: "questions", scope: "common", questionIds: ["C01", "C02", "C03", "C04"] },
@@ -125,7 +125,7 @@ export const questionnaireV1: QuestionnaireDefinition = {
     { title: "불편 부위와 느낌", kind: "questions", scope: "pain", questionIds: pain.slice(0, 5) },
     { title: "생활 속 불편", kind: "questions", scope: "pain", questionIds: pain.slice(5, 10) },
     { title: "신발과 인솔", kind: "questions", scope: "pain", questionIds: pain.slice(10) },
-    { title: "사진", kind: "photo", scope: "nail", questionIds: [] },
+    { title: "상담 부위 사진", kind: "photo", scope: "all", questionIds: [] },
     { title: "답변 확인", kind: "review", scope: "all", questionIds: [] },
   ],
 };

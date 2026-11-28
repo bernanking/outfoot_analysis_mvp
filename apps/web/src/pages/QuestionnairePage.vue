@@ -58,7 +58,7 @@ const dropdownDisabled = (question: PreviewQuestion) => question.id === "P02" &&
 const dropdownPrompt = (question: PreviewQuestion) => dropdownDisabled(question) ? "먼저 불편 부위를 선택하세요" : "선택하세요";
 const dropdownOptions = (values: string[], prompt = "선택하세요") => [{ value: "", label: prompt }, ...values.map(label => ({ value: label, label }))];
 const typeOptions = [
-  { value: "NAIL", label: "발톱", description: "발톱 질문 3단계 + 사진(선택)" },
+  { value: "NAIL", label: "발톱", description: "발톱 질문 3단계" },
   { value: "PAIN_INSOLE", label: "통증·인솔", description: "통증·인솔 질문 3단계" },
   { value: "BOTH", label: "발톱 + 통증·인솔", description: "공통 질문은 한 번만" },
 ];
@@ -192,8 +192,7 @@ const closedStates: Record<string, { title: string; action: string; body: string
         </section>
 
         <section v-else-if="current.group === 'photo'" class="surface-card form-stack">
-          <h2>발톱 사진 · 선택</h2>
-          <p>전체 발과 불편한 발톱 사진을 올리면 상담 준비에 도움이 됩니다. 올리지 않아도 제출할 수 있습니다.</p>
+          <p>불편한 부위의 사진을 올려 주세요. 사진은 선택 항목입니다.</p>
           <div class="action-row"><button class="secondary-button" type="button" disabled>사진 선택</button><span class="pending-note">사진 올리기 기능 연결 예정</span></div>
           <p class="muted">JPG·PNG·WEBP, 파일당 10MiB 이하로 최대 4장까지 올릴 수 있습니다.</p>
         </section>
@@ -214,7 +213,7 @@ const closedStates: Record<string, { title: string; action: string; body: string
           </div>
           <UiNotice v-if="current.title === '안전 확인'" title="방문 시 함께 확인합니다">해당하는 것이 없으면 '없음'을 골라 주세요.</UiNotice>
           <div v-for="question in stepQuestions" :key="question.id" class="surface-card form-stack question-card" :data-question-id="question.id">
-            <UiScoreSelect v-if="isScore(question)" :id="`answer-${question.id}`" :data-field-id="question.id" :model-value="scoreValue(question.id)" :legend="question.label" :required="question.required" show-optional min-label="불편 없음" max-label="가장 심함" clearable @update:model-value="singleAnswers[question.id] = $event === undefined ? '' : String($event)" />
+            <UiScoreSelect v-if="isScore(question)" :id="`answer-${question.id}`" :data-field-id="question.id" :model-value="scoreValue(question.id)" :legend="question.label" :required="question.required" show-optional min-label="불편 없음" max-label="가장 심함" @update:model-value="singleAnswers[question.id] = String($event)" />
             <UiToeSelect v-else-if="question.id === 'N01'" id="answer-N01" data-field-id="N01" :model-value="selectedToes" :legend="question.label" :required="question.required" show-optional :help="patientHelp[question.id]" @update:model-value="setToes" />
             <UiChoiceGroup v-else-if="question.multiple || asRadio(question)" :id="`answer-${question.id}`" :data-field-id="question.id" :model-value="answerOf(question)" :options="choiceOptions(question)" :multiple="question.multiple" :legend="question.label" :required="question.required" show-optional :help="patientHelp[question.id]" @update:model-value="setChoice(question, $event)" />
             <fieldset v-else-if="question.id === 'P12'" class="choice-fieldset"><legend>{{ question.label }} <span class="required-mark required-mark--optional">선택</span></legend><p class="muted">{{ patientHelp.P12 }}</p><div class="field-grid"><label>신발 사이즈<input id="answer-P12_SHOE" v-model="singleAnswers.P12_SHOE" inputmode="numeric" placeholder="예: 250"></label><label>알고 있는 발길이 (mm)<input id="answer-P12_LENGTH" v-model="singleAnswers.P12_LENGTH" type="number" min="0" :disabled="unknownLength" placeholder="mm"></label></div><label class="checkbox-row"><input id="answer-P12_LENGTH_UNKNOWN" v-model="unknownLength" type="checkbox" @change="singleAnswers.P12_LENGTH = ''"> 발길이 모름</label></fieldset>
@@ -251,9 +250,9 @@ const closedStates: Record<string, { title: string; action: string; body: string
 
         <div class="questionnaire-actions">
           <button v-if="step > 0" class="secondary-button" type="button" @click="moveStep(-1)">이전</button>
-          <button v-if="returnToReview && !isLast" class="secondary-button" type="button" @click="backToReview">답변 확인으로</button>
           <button v-if="!isLast" class="primary-button" type="button" @click="moveStep(1)">다음</button>
           <button v-else class="primary-button" type="button" @click="submit">제출하기</button>
+          <button v-if="returnToReview && !isLast" class="secondary-button questionnaire-action-wide" type="button" @click="backToReview">답변 확인으로</button>
         </div>
       </template>
     </div>

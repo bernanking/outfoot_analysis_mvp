@@ -23,9 +23,9 @@ function changeNumber(event: Event): void {
 
 <template>
   <div class="form-stack work-field stacked-label" :data-field="field.id">
-    <UiScoreSelect v-if="field.kind === 'score'" :id="id" :model-value="typeof value === 'number' ? value : undefined" :legend="field.label" :code="field.id" :required="field.required" :disabled="disabled" :error="error" min-label="불편 없음" max-label="가장 심함" clearable @update:model-value="emit('change', $event)" />
+    <UiScoreSelect v-if="field.kind === 'score'" :id="id" :model-value="typeof value === 'number' ? value : undefined" :legend="field.label" :code="field.id" :required="field.required" :disabled="disabled" :error="error" min-label="불편 없음" max-label="가장 심함" @update:model-value="emit('change', $event)" />
     <UiToeSelect v-else-if="toeGroup" :id="id" :model-value="Array.isArray(value) ? value : []" :legend="field.label" :code="field.id" :required="field.required" :disabled="disabled" :error="error" @update:model-value="emit('change', $event)" />
-    <UiChoiceGroup v-else-if="choiceGroup" :id="id" :model-value="typeof value === 'string' ? value : undefined" :options="[...options]" :legend="field.label" :code="field.id" :required="field.required" :disabled="disabled" :error="error" clearable @update:model-value="emit('change', $event)" />
+    <UiChoiceGroup v-else-if="choiceGroup" :id="id" :model-value="typeof value === 'string' ? value : undefined" :options="[...options]" :legend="field.label" :code="field.id" :required="field.required" :disabled="disabled" :error="error" @update:model-value="emit('change', $event)" />
     <template v-else>
       <component :is="field.kind === 'single' ? 'span' : 'label'" :id="`${id}-label`" :for="field.kind === 'single' || field.kind === 'multiple' || field.kind === 'concernTypes' ? undefined : id">{{ field.label }} <span class="field-code">{{ field.id }}</span><span v-if="field.required" class="required-mark">필수</span></component>
       <textarea v-if="field.kind === 'text'" :id="id" :value="String(value ?? '')" :maxlength="field.maxLength" :disabled="disabled" :aria-invalid="!!error" :aria-describedby="error ? `${id}-error` : undefined" @input="emit('change', ($event.target as HTMLTextAreaElement).value)" />
