@@ -1,3 +1,4 @@
+import { webcrypto } from "node:crypto";
 import PrimeVue from "primevue/config";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
@@ -8,6 +9,7 @@ import QuestionnairePage from "../../pages/QuestionnairePage.vue";
 import { createAppRouter } from "../../router";
 import { chooseOption, closeOptionList, dropdownTrigger, openOptions } from "../../test/dom";
 import { installFakePublicQuestionnaireApi, syntheticQuestionnaireToken } from "../../test/publicQuestionnaireApi";
+import { openQuestionnaireDraftStore } from "../../services/questionnaireDraft";
 
 // T07 답변 회귀에서는 확인된 빈 사진 목록을 사용합니다. 목록 실패·첨부 처리는 PublicQuestionnaire.media.test.ts에서 검증합니다.
 vi.mock("../../services/media", async (original) => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(async () => ({ assets: [], slots: [], canEdit: true })) }));
@@ -62,9 +64,8 @@ async function fillStep(wrapper: VueWrapper) {
     await flushPromises();
   }
 }
-/** 안내 → 유형 선택 → 모든 단계 채우기 → 답변 확인까지 갑니다. */
+/** 상담 유형 선택 → 모든 단계 채우기 → 답변 확인까지 갑니다. */
 async function fillAll(wrapper: VueWrapper, type: "NAIL" | "PAIN_INSOLE" | "BOTH") {
-  await click(wrapper, "다음");
   await wrapper.get(`[data-question-id="C01"] input[value="${type}"]`).setValue(true);
   for (let guard = 0; guard < 20 && button(wrapper, "다음"); guard += 1) {
     await fillStep(wrapper);
@@ -95,11 +96,110 @@ it("reopens saved answers and replaces them on a deliberate second submission", 
   expect(api.state.submission).toMatchObject({ version: 2, answers: { C02: "변경한 합성 답변" } });
 });
 
+describe("공개 질문지 임시저장", () => {
+  const expiresAt = "2099-10-10T00:00:00.000Z";
+  const data = () => JSON.stringify(window.localStorage);
+  const reopen = async (path?: string) => {
+    mounted.pop()!.unmount();
+    const wrapper = await open(path);
+    await vi.waitFor(() => expect(wrapper.get("h1").text()).not.toBe("질문지를 불러오고 있습니다"));
+    return wrapper;
+  };
+  const waitForSave = async (previous = "{}") => {
+    await vi.waitFor(() => expect(data()).not.toBe(previous));
+  };
+  it("restores answers and the last step after closing and opening the same link, without storing plaintext", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const api = installFakePublicQuestionnaireApi({ expiresAt });
+    let wrapper = await open();
+    await vi.waitFor(() => expect(wrapper.get("h1").text()).toBe("상담 내용"));
+    await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true);
+    for (let i = 0; i < 10 && !wrapper.find("#answer-C02").exists(); i++) await click(wrapper, "다음");
+    await waitForSave();
+    const previous = data();
+    const step = wrapper.get("h1").text();
+    await wrapper.get("#answer-C02").setValue("복원 검증용 합성 메모");
+    await waitForSave(previous);
+    expect(data()).not.toContain(syntheticQuestionnaireToken);
+    expect(data()).not.toContain("복원 검증용 합성 메모");
+    expect(window.sessionStorage.length).toBe(0);
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    wrapper = await reopen();
+    expect(wrapper.get("h1").text()).toBe(step);
+    expect(wrapper.get<HTMLTextAreaElement>("#answer-C02").element.value).toBe("복원 검증용 합성 메모");
+    expect(submits(api)).toHaveLength(0);
+
+    const otherToken = "OtherSyntheticToken000000000000000000000001";
+    installFakePublicQuestionnaireApi({ token: otherToken, expiresAt });
+    wrapper = await reopen(`/q#${otherToken}`);
+    expect(wrapper.get("h1").text()).toBe("상담 내용");
+    expect(wrapper.get<HTMLTextAreaElement>("#answer-C02").element.value).toBe("");
+  });
+  it("restores the same section from a draft saved when the 안내 step still existed", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    installFakePublicQuestionnaireApi({ expiresAt });
+    const store = await openQuestionnaireDraftStore(syntheticQuestionnaireToken);
+    expect(await store?.save({
+      definitionVersion: currentQuestionnaire.version,
+      submissionVersion: null,
+      answers: { C01: ["NAIL"], C02: "이전 단계에서 입력한 합성 답변" },
+      step: 2,
+      returnToReview: false,
+      mediaOpened: false,
+      excludedPhotoIds: [],
+    }, expiresAt, () => true)).toBe(true);
+    const wrapper = await open();
+    await vi.waitFor(() => expect(wrapper.get("h1").text()).toBe("안전 확인"));
+    expect(wrapper.get(".eyebrow").text()).toBe("2 / 8 단계");
+    await click(wrapper, "이전");
+    expect(wrapper.get<HTMLTextAreaElement>("#answer-C02").element.value).toBe("이전 단계에서 입력한 합성 답변");
+  });
+  it("restores a draft for the same submitted revision and removes it after resubmission", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const api = installFakePublicQuestionnaireApi({ expiresAt });
+    let wrapper = await open();
+    await vi.waitFor(() => expect(wrapper.get("h1").text()).toBe("상담 내용"));
+    await fillAll(wrapper, "PAIN_INSOLE");
+    await click(wrapper, "제출하기");
+    expect(data()).toBe("{}");
+    wrapper = await reopen();
+    await click(wrapper, "답변 수정");
+    for (let i = 0; i < 10 && !wrapper.find("#answer-C02").exists(); i++) await click(wrapper, "다음");
+    await wrapper.get("#answer-C02").setValue("아직 제출하지 않은 수정");
+    await waitForSave();
+    wrapper = await reopen();
+    expect(wrapper.get<HTMLTextAreaElement>("#answer-C02").element.value).toBe("아직 제출하지 않은 수정");
+    for (let i = 0; i < 20 && button(wrapper, "다음"); i++) await click(wrapper, "다음");
+    await click(wrapper, "제출하기");
+    expect(submits(api)[1]?.body).toMatchObject({ expectedSubmissionVersion: 1, answers: { C02: "아직 제출하지 않은 수정" } });
+    expect(data()).toBe("{}");
+  });
+  it.each(["EXPIRED", "REVOKED", "SUBMITTED"] as const)("discards an initial draft when the link is %s", async state => {
+    vi.stubGlobal("crypto", webcrypto);
+    const api = installFakePublicQuestionnaireApi({ expiresAt });
+    let wrapper = await open();
+    await vi.waitFor(() => expect(wrapper.get("h1").text()).toBe("상담 내용"));
+    await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
+    await waitForSave();
+    if (state === "SUBMITTED") api.acceptSubmission("synthetic-key", { C01: ["PAIN_INSOLE"] });
+    else api.state.linkState = state;
+    wrapper = await reopen();
+    expect(data()).toBe("{}");
+    expect(wrapper.find("#answer-C01").exists()).toBe(false);
+    if (state === "SUBMITTED") {
+      await click(wrapper, "답변 수정");
+      expect(wrapper.get<HTMLInputElement>('#answer-C01 input[value="PAIN_INSOLE"]').element.checked).toBe(true);
+    }
+  });
+});
+
 describe("공개 질문지 열기(T07)", () => {
-  it("reads the token only from the address fragment, sends it in the body without staff authorization, and opens the intro", async () => {
+  it("reads the token only from the address fragment, sends it in the body without staff authorization, and opens the consultation step", async () => {
     const api = installFakePublicQuestionnaireApi();
     const wrapper = await open();
-    expect(wrapper.get("h1").text()).toBe("안내");
+    expect(wrapper.get("h1").text()).toBe("상담 내용");
     expect(wrapper.get(".preview-pill").text()).toBe("고객 사전질문지");
     expect(wrapper.text()).not.toContain("시험 운영 중 · 안내 문구 확정 전");
     expect(wrapper.text()).not.toContain("동의합니다");
@@ -167,7 +267,7 @@ describe("공개 질문지 열기(T07)", () => {
     expect(wrapper.get("h1").text()).toBe("질문지를 불러오지 못했습니다");
     expect(wrapper.text()).toContain("인터넷 연결을 확인");
     await click(wrapper, "다시 시도");
-    expect(wrapper.get("h1").text()).toBe("안내");
+    expect(wrapper.get("h1").text()).toBe("상담 내용");
   });
 });
 
@@ -176,12 +276,11 @@ describe("공개 질문지 작성·제출(T07)", () => {
     const api = installFakePublicQuestionnaireApi();
     const wrapper = await open();
     await click(wrapper, "다음");
-    await click(wrapper, "다음");
     expect(wrapper.text()).toContain("상담 유형을 선택해 주세요.");
     expect(wrapper.text()).not.toContain("1 /");
     await fillAll(wrapper, "NAIL");
     expect(wrapper.get("h1").text()).toBe("답변 확인");
-    expect(wrapper.text()).toContain("9 / 9 단계");
+    expect(wrapper.text()).toContain("8 / 8 단계");
     expect(wrapper.text()).not.toContain("아직 답하지 않은 필수 질문이 있습니다");
     expect(wrapper.get('[data-question-id="N01"] dd').text()).toBe("L1 · 왼쪽 엄지");
     expect(wrapper.text()).not.toMatch(/\bC0\d\b|\bN0\d\b/);
@@ -215,7 +314,6 @@ describe("공개 질문지 작성·제출(T07)", () => {
   it("blocks submitting with missing required answers on the review step and sends nothing", async () => {
     const api = installFakePublicQuestionnaireApi();
     const wrapper = await open();
-    await click(wrapper, "다음");
     await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
     for (let guard = 0; guard < 20 && button(wrapper, "다음"); guard += 1) await click(wrapper, "다음");
     expect(wrapper.text()).toContain("아직 답하지 않은 필수 질문이 있습니다");
@@ -379,7 +477,6 @@ describe("공개 질문지 작성·제출(T07)", () => {
   it("asks the browser before closing while answers are entered", async () => {
     installFakePublicQuestionnaireApi();
     const wrapper = await open();
-    await click(wrapper, "다음");
     await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
     await flushPromises();
     const event = new Event("beforeunload", { cancelable: true });
@@ -395,7 +492,7 @@ const submitsLast = (api: ReturnType<typeof installFakePublicQuestionnaireApi>) 
 describe("Task20 공개 질문지 재배치", () => {
   async function content(type: "NAIL" | "PAIN_INSOLE" | "BOTH" = "NAIL") {
     const api = installFakePublicQuestionnaireApi();
-    const wrapper = await open(); await click(wrapper, "다음");
+    const wrapper = await open();
     await wrapper.get(`input[value="${type}"]`).setValue(true);
     return { api, wrapper };
   }
@@ -459,19 +556,25 @@ describe("Task20 공개 질문지 재배치", () => {
     await group.get('input[value="L1"]').setValue(true);
     expect(wrapper.get("#answer-N01_REP").attributes("aria-describedby")).toContain("answer-N01-help");
   });
-  it("안내에 새로고침 안내를 한 번 두고 첫 이전 버튼과 본문 live를 제거한다", async () => {
+  it("상담 내용부터 시작하고 제목 바로 아래에 유효기간만 표시한다", async () => {
     installFakePublicQuestionnaireApi(); const wrapper = await open();
-    const intro = wrapper.get(".questionnaire-intro");
-    expect(intro.findAll("p").map(line => line.text())).toEqual([
-      "작성 중 새로고침하면 답이 지워집니다.",
-      expect.stringMatching(/^유효기간은 .+까지이며, 기한 내 수정가능합니다\.$/),
-    ]);
-    expect(wrapper.get("time").attributes("datetime")).toBe("2026-10-10T00:00:00.000Z");
+    const title = wrapper.get("h1");
+    expect(title.text()).toBe("상담 내용");
+    expect(wrapper.get(".eyebrow").text()).toBe("1단계");
+    const expiresAt = wrapper.get("time");
+    expect(title.element.nextElementSibling).toBe(expiresAt.element.parentElement);
+    expect(expiresAt.attributes("datetime")).toBe("2026-10-10T00:00:00.000Z");
+    expect(expiresAt.element.parentElement?.textContent?.trim()).toMatch(/^유효기간 .+까지 · 수정 가능$/);
+    expect(wrapper.text()).not.toContain("작성 안내");
+    expect(wrapper.text()).not.toContain("이 브라우저에 자동 저장됩니다");
     expect(button(wrapper, "이전")).toBeUndefined();
     expect(wrapper.get(".questionnaire-body").attributes("aria-live")).toBeUndefined();
+    await wrapper.get('[data-question-id="C01"] input[value="NAIL"]').setValue(true);
+    expect(wrapper.get(".eyebrow").text()).toBe("1 / 8 단계");
     await click(wrapper, "다음");
+    expect(wrapper.get("h1").text()).toBe("안전 확인");
     expect(button(wrapper, "이전")).toBeDefined();
-    expect(wrapper.find(".questionnaire-intro").exists()).toBe(false);
+    expect(wrapper.find("time").exists()).toBe(false);
   });
   it("상담 유형은 바깥 카드 안에 제목과 설명이 있는 세 선택 카드다", async () => {
     const { wrapper } = await content(); const card = wrapper.get('[data-question-id="C01"]');
@@ -547,7 +650,7 @@ describe("Task20 공개 질문지 재배치", () => {
 
 it("공통 복수 칩의 없음 배타 선택과 P02 동적 드롭다운·두 점수의 독립 값을 보존한다", async () => {
   installFakePublicQuestionnaireApi(); const wrapper = await open();
-  await click(wrapper, "다음"); await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true);
+  await wrapper.get('[data-question-id="C01"] input[value="PAIN_INSOLE"]').setValue(true);
   await wrapper.get('#answer-C04 input[value="0"]').setValue(true);
   await click(wrapper, "다음");
   const safety = wrapper.get('[data-field-id="C05"]');
@@ -642,7 +745,7 @@ describe("Task20 검토 보완: 서버 응답 뒤 초점과 안내", () => {
   });
 
   it.each([
-    ["OPEN", "안내"], ["SUBMITTED", "이미 제출한 질문지입니다"],
+    ["OPEN", "상담 내용"], ["SUBMITTED", "이미 제출한 질문지입니다"],
     ["EXPIRED", "링크 사용 기간이 지났습니다"], ["VERSION", "질문지가 새로 바뀌었습니다"],
     ["NOT_FOUND", "링크를 확인할 수 없습니다"], ["NETWORK", "질문지를 불러오지 못했습니다"],
   ] as const)("첫 열기에서는 초점을 유지하고 다시 시도한 %s 결과의 제목으로 이동한다", async (result, heading) => {
@@ -681,7 +784,7 @@ describe("Task20 검토 보완: 서버 응답 뒤 초점과 안내", () => {
 
 it.each([["C04", "상담 내용"], ["P05", "불편 부위와 느낌"]])("실제 %s 점수 설명은 입력과 연결된 눈금 한 번만 표시한다", async (id, heading) => {
   installFakePublicQuestionnaireApi(); const wrapper = await open();
-  await click(wrapper, "다음"); await wrapper.get('input[value="PAIN_INSOLE"]').setValue(true);
+  await wrapper.get('input[value="PAIN_INSOLE"]').setValue(true);
   for (let i = 0; i < 20 && wrapper.get("h1").text() !== heading; i++) await click(wrapper, "다음");
   const card = wrapper.get(`[data-question-id="${id}"]`);
   expect(card.findAll("p")).toHaveLength(1);

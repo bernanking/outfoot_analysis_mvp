@@ -11,14 +11,14 @@ export const syntheticQuestionnaireToken = "SyntheticQuestionnaireToken000000000
 type Override = { status: number; code?: ApiErrorCode; network?: boolean; fieldErrors?: Record<string, string>; apply?: () => void };
 export interface RecordedPublicRequest { path: string; url: string; body: Record<string, unknown> | null; authorization: string | null }
 
-export function installFakePublicQuestionnaireApi(options: { state?: PublicQuestionnaireState; definitionVersion?: string; revokeReason?: "REISSUED" | "REVOKED_BY_STAFF" | null } = {}) {
+export function installFakePublicQuestionnaireApi(options: { token?: string; expiresAt?: string; state?: PublicQuestionnaireState; definitionVersion?: string; revokeReason?: "REISSUED" | "REVOKED_BY_STAFF" | null } = {}) {
   vi.stubEnv("VITE_API_BASE_URL", testApiBaseUrl);
   const state = {
     linkState: options.state ?? ("OPEN" as PublicQuestionnaireState),
     definitionVersion: options.definitionVersion ?? currentQuestionnaire.version,
     revokeReason: options.revokeReason ?? null,
     submittedAt: null as string | null,
-    submission: null as { key: string; answers: Record<string, unknown>; version?: number } | null,
+    submission: null as { key: string; answers: Record<string, unknown>; version?: number; mediaIds?: string[] } | null,
     requests: [] as RecordedPublicRequest[],
     overrides: [] as Array<{ path: string; override: Override }>,
     holds: [] as Array<{ path: string; resolve?: () => void; consumed: boolean }>,
@@ -27,13 +27,13 @@ export function installFakePublicQuestionnaireApi(options: { state?: PublicQuest
   const error = (status: number, code: ApiErrorCode, extra: Record<string, unknown> = {}) => new Response(JSON.stringify({ error: { code, message: `합성 ${code}`, requestId: "req-test", ...extra } }), { status, headers: { "content-type": "application/json" } });
 
   function respond(path: string, body: Record<string, unknown> | null): Response {
-    if (!body || body.token !== syntheticQuestionnaireToken) return error(404, "NOT_FOUND");
+    if (!body || body.token !== (options.token ?? syntheticQuestionnaireToken)) return error(404, "NOT_FOUND");
     if (path === "/public/questionnaire/open") {
       const open = state.linkState === "OPEN" || state.linkState === "SUBMITTED" && state.submission !== null;
       return data(200, {
-        state: state.linkState, definitionVersion: open ? state.definitionVersion : null, expiresAt: open ? "2026-10-10T00:00:00.000Z" : null,
+        state: state.linkState, definitionVersion: open ? state.definitionVersion : null, expiresAt: open ? (options.expiresAt ?? "2026-10-10T00:00:00.000Z") : null,
         submittedAt: state.linkState === "SUBMITTED" ? state.submittedAt ?? "2026-10-07T01:00:00.000Z" : null, revokeReason: state.linkState === "REVOKED" ? state.revokeReason : null,
-        ...(open && state.submission ? { revision: { version: state.submission.version ?? 1, answers: state.submission.answers } } : {}),
+        ...(open && state.submission ? { revision: { version: state.submission.version ?? 1, answers: state.submission.answers, mediaIds: state.submission.mediaIds } } : {}),
       });
     }
     if (path === "/public/questionnaire/submit") {
@@ -49,7 +49,10 @@ export function installFakePublicQuestionnaireApi(options: { state?: PublicQuest
       if (!result.ok) return error(400, "VALIDATION_ERROR", { fieldErrors: result.fieldErrors });
       state.linkState = "SUBMITTED";
       state.submittedAt = "2026-10-07T02:30:00.000Z";
-      state.submission = { key: String(body.submissionKey), answers: result.answers, version: state.submission ? (state.submission.version ?? 1) + 1 : 1 };
+      state.submission = {
+        key: String(body.submissionKey), answers: result.answers, version: state.submission ? (state.submission.version ?? 1) + 1 : 1,
+        mediaIds: (state.submission ? body.revisionMediaIds ?? state.submission.mediaIds : body.mediaIds) as string[] | undefined,
+      };
       return data(201, { submittedAt: state.submittedAt, created: true });
     }
     return error(404, "NOT_FOUND");

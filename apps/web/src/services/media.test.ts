@@ -55,3 +55,23 @@ describe("T09 파일 서비스 경계", () => {
     await expect(putMediaFile("javascript:synthetic", file)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
 });
+
+it("reads a local Node photo from the authorized same-origin download response", async () => {
+  vi.stubEnv("VITE_PLATFORM", "node");
+  const fetcher = vi.fn(async () =>
+    new Response("synthetic photo", { headers: { "content-type": "image/png" } }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const asset = syntheticMediaAsset();
+    const blob = await fetchMediaBlob(publicAccess, asset.id);
+    expect(await blob.text()).toBe("synthetic photo");
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith("/api/v1/public/questionnaire/media/download", expect.objectContaining({
+      method: "POST", credentials: "same-origin", headers: expect.objectContaining({ accept: "image/*" }),
+      body: JSON.stringify({ token: publicAccess.token, mediaId: asset.id }),
+    }));
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});

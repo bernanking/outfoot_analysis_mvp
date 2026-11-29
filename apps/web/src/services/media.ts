@@ -3,7 +3,7 @@ import {
   mediaSlotSchema, mediaUploadResponseSchema, type MediaAssessmentRequest, type MediaAsset,
   type MediaSlotRequest, type MediaUploadRequest,
 } from "@outfoot/contracts";
-import { ApiError, requestData } from "./http";
+import { ApiError, readResponseData, requestData, requestResponse } from "./http";
 import { isNodeWeb } from './config';
 
 export type MediaAccess = { kind: "staff"; consultationId: string } | { kind: "public"; token: string };
@@ -29,10 +29,6 @@ export const removeMedia = (access: MediaAccess, asset: Pick<MediaAsset, "id" | 
   : requestData("/public/questionnaire/media/remove", mediaAssetSchema, publicOptions(access.token, { mediaId: asset.id, version: asset.version }));
 export const assessMedia = (mediaId: string, body: MediaAssessmentRequest) => requestData(`${assetPath(mediaId)}/assessment`, mediaAssetSchema, { method: "PATCH", body });
 export const saveMediaSlot = (consultationId: string, side: "LEFT" | "RIGHT", body: MediaSlotRequest) => requestData(`${consultationPath(consultationId)}/slots/${side}`, mediaSlotSchema, { method: "PUT", body });
-export const getMediaDownload = (access: MediaAccess, mediaId: string, signal?:AbortSignal) => access.kind === "staff"
-  ? requestData(`${assetPath(mediaId)}/download`, mediaDownloadResponseSchema, {signal})
-  : requestData("/public/questionnaire/media/download", mediaDownloadResponseSchema, {...publicOptions(access.token, { mediaId }),signal});
-
 export async function transferMediaFile(access: MediaAccess, mediaId: string, file: File, signal?: AbortSignal): Promise<void> {
   if(!file.size||file.size>mediaLimits.maxBytes)throw new ApiError(400,"MEDIA_INVALID_FILE");
   const bytes=new Uint8Array(await file.arrayBuffer());let raw='';
@@ -66,7 +62,12 @@ export async function putMediaFile(url: string, file: File, signal?: AbortSignal
   await storageFetch(url, { method: "PUT", headers: { "content-type": file.type }, body: file, signal });
 }
 export async function fetchMediaBlob(access: MediaAccess, mediaId: string,signal?:AbortSignal): Promise<Blob> {
-  const signed = await getMediaDownload(access, mediaId,signal);
-  const result = await storageFetch(signed.url, { method: "GET",signal });
+  const options = { signal, accept: isNodeWeb() ? "image/*" : undefined };
+  const response = access.kind === "staff"
+    ? await requestResponse(`${assetPath(mediaId)}/download`, options)
+    : await requestResponse("/public/questionnaire/media/download", { ...publicOptions(access.token, { mediaId }), ...options });
+  if (mediaMimeSchema.safeParse(response.headers.get("content-type")).success) return response.blob();
+  const signed = await readResponseData(response, mediaDownloadResponseSchema);
+  const result = await storageFetch(signed.url, { method: "GET", signal });
   return result.blob();
 }

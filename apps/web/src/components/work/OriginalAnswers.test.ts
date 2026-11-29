@@ -8,12 +8,12 @@ import { currentQuestionnaire, validateAnswers } from "@outfoot/questionnaire-de
 import OriginalAnswers from "./OriginalAnswers.vue";
 import { workFixture, workId, workTime } from "../../test/workFixtures";
 import { signInForTest, syntheticMe } from "../../test/session";
-import { appRoot, chooseOption } from "../../test/dom";
-import { assessMedia, listMedia } from "../../services/media";
+import { appRoot } from "../../test/dom";
+import { fetchMediaBlob, listMedia } from "../../services/media";
 import { syntheticMediaAsset, syntheticMediaList } from "../media/mediaTest";
 
 // 실제 원답/파일 컴포넌트와 공유 질문 정의를 쓰고, 파일 조회 서비스만 대역으로 둡니다.
-vi.mock("../../services/media", async original => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(), assessMedia: vi.fn() }));
+vi.mock("../../services/media", async original => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(), fetchMediaBlob: vi.fn() }));
 const mounted: VueWrapper[] = [];
 const photoIds = ["00000000-0000-4000-8000-000000000901", "00000000-0000-4000-8000-000000000902"];
 const base = `/consultations/${workId}`;
@@ -40,13 +40,15 @@ async function mountAnswers(original = submission(), stored: VisitRecord | null 
   mounted.push(wrapper); await flushPromises(); return wrapper;
 }
 beforeEach(() => {
-  vi.mocked(assessMedia).mockReset();
+  vi.mocked(fetchMediaBlob).mockReset().mockResolvedValue(new Blob(["synthetic photo"], { type: "image/png" }));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:synthetic-submission-photo");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
   vi.mocked(listMedia).mockReset().mockResolvedValue(syntheticMediaList([
     ...photoIds.map(id => syntheticMediaAsset({ id, mediaType: "NAIL_PHOTO", toeNumber: 1, source: "QUESTIONNAIRE" })),
     syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000903", source: "STAFF" }),
   ]));
 });
-afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = ""; });
+afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); });
 
 describe("사전답변 읽기 전용 재구성", () => {
   it("원답의 주의 후보만 모으고 방문에서 바뀐 값으로 후보를 추가하거나 없애지 않는다", async () => {
@@ -88,29 +90,38 @@ describe("사전답변 읽기 전용 재구성", () => {
     expect(top.findAll("a").map(link => link.attributes("href"))).toEqual([`${base}/visit#confirmation-C05`, `${base}/visit#confirmation-C09`]);
     expect(JSON.stringify({ original, stored, confirmed })).toBe(before);
   });
-  it("보이는 칸만 묶음별로 접고 첫 묶음만 펼치며 코드와 버전은 보조 정보로 둔다", async () => {
-    const wrapper = await mountAnswers(); const groups = wrapper.findAll<HTMLDetailsElement>("details.answer-group");
-    // 이 합성 응답에서 상세 조건은 닫힘: 공통13, 발톱13(N05 제외·N01_REP 포함), 통증17(P12 세 칸).
-    expect(groups.map(group => group.get("summary").text())).toEqual(["공통 답변 13", "발톱 답변 13", "통증·인솔 답변 17", "고객 첨부 사진 2"]);
-    expect(groups.map(group => group.element.open)).toEqual([true, false, false, false]);
+  it("고객의 답변 확인과 같은 순서의 카드를 모두 펼쳐 원답을 읽기 전용으로 표시한다", async () => {
+    const wrapper = await mountAnswers();
+    const cards = wrapper.findAll(".review-section");
+    expect(cards.map(card => card.get("h2").text())).toEqual([
+      "상담 내용", "안전 확인", "생활과 목표", "발톱 상태", "발톱 통증과 관리",
+      "발톱 주변과 신발", "불편 부위와 느낌", "생활 속 불편", "신발과 인솔",
+    ]);
+    expect(wrapper.find('[data-field-id="N05"]').exists()).toBe(false);
     expect(wrapper.get('[data-field-id="C04"] .original-value').text()).toBe("0");
-    expect(wrapper.get('[data-field-id="C04"] dt .field-code').text()).toBe("C04");
+    expect(wrapper.get('[data-field-id="N01_REP"]').classes()).toContain("review-sub");
+    expect(wrapper.get('[data-field-id="N01_REP"] .original-value').text()).toBe("L1 · 왼쪽 엄지");
     expect(wrapper.get('details[data-tech]').element.hasAttribute("open")).toBe(false);
     expect(wrapper.get('details[data-tech]').text()).toContain(currentQuestionnaire.version);
     expect(wrapper.text()).toContain("원답은 수정하지 않습니다");
-    expect(groups.slice(0, 3).flatMap(group => group.findAll('input, textarea, [role="combobox"]'))).toHaveLength(0);
+    expect(cards.flatMap(card => card.findAll('button, input, textarea, [role="combobox"]'))).toHaveLength(0);
   });
-  it("첨부 ID의 원본 변경은 막고 품질 기록만 별도로 연결한다", async () => {
-    const wrapper = await mountAnswers();
-    expect(wrapper.findAll("details.answer-group")).toHaveLength(4);
-    const photos = wrapper.findAll("details.answer-group").at(-1)!;
-    expect(photos.get("summary").text()).toBe("고객 첨부 사진 2");
-    expect(listMedia).toHaveBeenCalledWith({ kind: "staff", consultationId: workId });
-    expect(photos.findAll(".media-card")).toHaveLength(2);
-    expect(photos.findAll("button").filter(button => button.text() === "사진 보기")).toHaveLength(2);
-    expect(photos.findAll('[data-test="remove"], input[type="file"]')).toHaveLength(0);
-    expect(photos.findAll('button').some(button => button.text() === '다른 파일로 교체')).toBe(false);
-    expect(photos.findAll('button').filter(button => button.text() === '품질 확인 기록 저장')).toHaveLength(2);
+  it("첨부된 고객 사진의 이미지와 슬라이드 화살표만 표시한다", async () => {
+    const original = submission();
+    const before = JSON.stringify(original);
+    const wrapper = await mountAnswers(original);
+    const photos = wrapper.get('[aria-label="고객 첨부 사진"]');
+    expect(photos.get("h2").text()).toBe("고객 첨부 사진");
+    expect(photos.find("details").exists()).toBe(false);
+    const access = { kind: "staff", consultationId: workId };
+    expect(listMedia).toHaveBeenCalledWith(access);
+    expect(photos.findAll("img").map(img => img.attributes("alt"))).toEqual(["고객 첨부 사진 1", "고객 첨부 사진 2"]);
+    expect(vi.mocked(fetchMediaBlob).mock.calls.map(([scope, id]) => [scope, id])).toEqual(photoIds.map(id => [access, id]));
+    expect(photos.findAll("button").map(button => button.attributes("aria-label"))).toEqual(["이전 사진", "다음 사진"]);
+    expect(photos.findAll('input, textarea, [role="combobox"]')).toHaveLength(0);
+    expect(photos.text()).not.toContain("사진 안내");
+    expect(photos.text()).not.toContain("품질 확인");
+    expect(JSON.stringify(original)).toBe(before);
   });
   it("원답에 후보가 없으면 확인 링크를 만들지 않고 정상 판정으로 바꾸지 않는다", async () => {
     const original = submission(); original.answers.C05 = ["없음"]; original.answers.C09 = ["없음"]; original.mediaIds = [];
@@ -142,22 +153,4 @@ describe("사전답변 읽기 전용 재구성", () => {
     expect(top.find('a[href$="#confirmation-C07"]').exists()).toBe(false);
     expect(top.text()).not.toContain("합성 부위와 시기");
   });
-});
-
-
-it("②에서 제출 원본은 그대로 두고 허용된 품질 개정만 저장한다", async () => {
-  const original = submission(); const before = JSON.stringify(original);
-  const asset = syntheticMediaAsset({ id: photoIds[0], source: "QUESTIONNAIRE", mediaType: "NAIL_PHOTO" });
-  const updated = { ...asset, assessment: { version: 1, quality: "USABLE" as const, reason: "합성 품질 확인", recordedAt: workTime } };
-  vi.mocked(assessMedia).mockResolvedValue(updated);
-  const wrapper = await mountAnswers(original);
-  const card = wrapper.get(`[data-media-id="${asset.id}"]`);
-  await chooseOption(card.get('[role="combobox"]'), '사용 가능');
-  await card.get('textarea').setValue('합성 품질 확인');
-  vi.mocked(listMedia).mockResolvedValue(syntheticMediaList([updated]));
-  await card.findAll('button').find(button => button.text() === '품질 확인 기록 저장')!.trigger('click'); await flushPromises();
-  expect(assessMedia).toHaveBeenCalledWith(asset.id, { version: 0, quality: 'USABLE', reason: '합성 품질 확인' });
-  expect(card.text()).toContain('사용 가능'); expect(card.find('[data-test="remove"]').exists()).toBe(false);
-  expect(wrapper.findAll('input[type="file"]')).toHaveLength(0);
-  expect(JSON.stringify(original)).toBe(before); expect(wrapper.text()).toContain('원답은 수정하지 않습니다');
 });

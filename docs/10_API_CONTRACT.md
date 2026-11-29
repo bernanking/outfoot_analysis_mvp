@@ -193,9 +193,9 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 | 메서드·경로 | 본문 | 성공 | 주요 오류 |
 | --- | --- | --- | --- |
 | POST `/public/questionnaire/open` | `{ token }` | `{ state, definitionVersion, expiresAt, submittedAt, revokeReason, revision? }`. `OPEN`과 `SUBMITTED`에서 유효 기간과 정의 버전을 제공한다. 저장된 답변을 수정할 수 있으면 `revision: { version, answers }`를 포함한다. `EXPIRED`, `REVOKED`, `CLOSED`에는 답변을 포함하지 않는다. | 404(잘못된 토큰 또는 삭제 상담), 400(본문 형식) |
-| POST `/public/questionnaire/submit` | `{ token, submissionKey, definitionVersion, answers, mediaIds?, expectedSubmissionVersion? }`, 최대 64KB | 새 요청은 201 `{ submittedAt, created: true }`, 같은 링크와 키의 재전송은 200 `{ submittedAt, created: false }` | 400 `VALIDATION_ERROR`, 404, 409 `VERSION_CONFLICT`·`QUESTIONNAIRE_ALREADY_SUBMITTED`(기존 제출의 버전 없이 제출)·`QUESTIONNAIRE_EXPIRED`·`QUESTIONNAIRE_REVOKED`·`QUESTIONNAIRE_CLOSED`·`QUESTIONNAIRE_VERSION_MISMATCH`·`QUESTIONNAIRE_CONCERN_CONFLICT` |
+| POST `/public/questionnaire/submit` | `{ token, submissionKey, definitionVersion, answers, mediaIds?, expectedSubmissionVersion?, revisionMediaIds? }`, 최대 64KB | 새 요청은 201 `{ submittedAt, created: true }`, 같은 링크와 키의 재전송은 200 `{ submittedAt, created: false }` | 400 `VALIDATION_ERROR`, 404, 409 `VERSION_CONFLICT`·`QUESTIONNAIRE_ALREADY_SUBMITTED`(기존 제출의 버전 없이 제출)·`QUESTIONNAIRE_EXPIRED`·`QUESTIONNAIRE_REVOKED`·`QUESTIONNAIRE_CLOSED`·`QUESTIONNAIRE_VERSION_MISMATCH`·`QUESTIONNAIRE_CONCERN_CONFLICT` |
 
-- 상담 행을 배타 잠금한 뒤 유효기간·폐기·단계·활성 기관을 확인하고, 같은 링크와 요청 키의 처리 기록을 조회한다. 새 수정 요청은 답변 개정 번호가 맞을 때 저장된 답변을 갱신한다. 최초 제출은 기존 고객 선택 유형과 C01 집합을 비교하고, 사진을 제출에 연결할 수 있다. 재제출은 사진을 다시 연결하지 않는다. 답변·요청 기록·링크 제출 상태·감사는 같은 트랜잭션에서 저장한다.
+- 상담 행을 배타 잠금한 뒤 유효기간·폐기·단계·활성 기관을 확인하고, 같은 링크와 요청 키의 처리 기록을 조회한다. 새 수정 요청은 답변 개정 번호가 맞을 때 저장된 답변을 갱신한다. 최초 제출은 기존 고객 선택 유형과 C01 집합을 비교하고, 사진을 제출에 연결할 수 있다. 유효한 링크에서 현재 개정 번호와 함께 `revisionMediaIds`를 보내면 첨부 목록을 갱신한다. 목록을 생략한 이전 클라이언트는 기존 첨부를 유지하고, 빈 배열은 첨부를 모두 제외한다. 새 첨부는 현 링크의 등록 완료 사진, 기존 첨부는 같은 상담의 현재 제출 사진만 허용한다. 답변·첨부·요청 기록·링크 제출 상태·감사는 같은 트랜잭션에서 저장한다.
 - 답 검증: 같은 버전의 공유 정의로 알 수 없는 문항·형식·보이지 않는 조건부 답·허용되지 않은 값·`없음` 동시 선택·필수 미응답을 거부하고, 문자열은 앞뒤 공백을 지우며 다중 선택은 정의 순서로 저장합니다(P41).
 - 웹 연결: `apps/web/src/services/publicQuestionnaire.ts` → `/q#<토큰>` 화면(`components/questionnaire/PublicQuestionnaire.vue`). 웹은 조각에서 토큰을 읽어 메모리에만 두고(저장소·주소 쿼리에 넣지 않음), 결과를 모르는 제출은 같은 키·같은 답으로 다시 확인합니다. 2026-10-08 보완: 재확인의 설정·본문 검증·출처·404 등 오류는 이전 저장 여부를 증명하지 않으므로 결과 불명과 답 잠금을 유지합니다. 성공 및 질문지 제출됨·만료·폐기·닫힘·버전 불일치의 상태 안내는 유지합니다. 최초 유형 충돌은 답을 고정하지 않고 미제출·기관 문의를 안내합니다.
 
@@ -358,7 +358,9 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 
 직원 조회/변경 권한은 D30 A안으로 확정했고 나머지 P46~P48 세부사항은 제안입니다. 역할 강등·담당 변경으로 변경 권한을 잃어도 같은 기관 활성 직원의 원본 조회는 유지합니다. 종결 상담은 조회 전용, 삭제 상담은404, 직원/기관 비활성은 새 URL 발급 거부입니다. 공개 링크 범위·미제출 공개 사진 비공개·제출 원본 보호는 그대로입니다.
 
-공개 최초 제출에서 모든 상담 유형에 mediaIds(중복 없는 최대 4개)를 사용할 수 있습니다. 같은 링크의 READY 상담 부위 사진을 원답과 원자적으로 연결합니다. 발도장은 직원 경로로 올립니다. 같은 제출 키 재전송은 이전 결과를 반환하며 첨부/원답을 다시 쓰지 않습니다. 입력 오류·파일 검증 실패(400 MEDIA_INVALID_FILE), 개수 상한(MEDIA_LIMIT_REACHED), 예약 만료(MEDIA_UPLOAD_EXPIRED), 링크 만료/폐기/제출·상태409, 권한403, 타기관/미노출대상404를 구분합니다. no-store 응답이며 rawStorage오류/토큰/서명URL은 로그detail에 넣지 않습니다. 서명 뒤 권한을 재확인하지만 최종 확인과 네트워크 전달은 원자적이지 않으며 이미 전달된 URL은 TTL까지 유효합니다(P48).
+로컬 Node API에서 직원 또는 공개 사진 다운로드 경로에 `Accept: image/*`를 보내면 기존 사진 조회 권한을 확인한 뒤 같은 출처로 이미지 본문을 반환합니다. 서버가 지정된 저장소 인증서를 검증하고 JPEG·PNG·WebP와 10MiB 상한을 적용합니다. 응답은 캐시하지 않습니다. 기존 JSON 서명 URL 응답도 유지합니다.
+
+발톱이 포함된 상담은 공개 최초 제출의 `mediaIds` 또는 재제출의 `revisionMediaIds`로 중복 없이 최대 5장의 사진을 연결합니다. 유효한 편집 링크의 새 READY 사진과 기존 제출에 연결된 사진을 선택할 수 있습니다. 수정 중인 새 사진은 재제출 전까지 직원의 첨부 목록에 나타나지 않으며, 빠진 기존 파일의 저장 객체는 보존합니다. 발도장은 직원 경로로 올립니다. 같은 제출 키 재전송은 이전 결과를 반환하며 첨부/원답을 다시 쓰지 않습니다. 입력 오류·파일 검증 실패(400 MEDIA_INVALID_FILE), 개수 상한(MEDIA_LIMIT_REACHED), 예약 만료(MEDIA_UPLOAD_EXPIRED), 링크 만료/폐기·상태409, 권한403, 타기관/미노출대상404를 구분합니다. no-store 응답이며 rawStorage오류/토큰/서명URL은 로그detail에 넣지 않습니다. 서명 뒤 권한을 재확인하지만 최종 확인과 네트워크 전달은 원자적이지 않으며 이미 전달된 URL은 TTL까지 유효합니다(P48).
 
 2026-10-13 검토 보완: 품질·슬롯의 선택 `reason`은 빈 문자열·공백·null·생략을 null로 통일하며, 그 외 값은 trim 후 최대500자입니다. UNUSABLE·CAPTURE_UNAVAILABLE은 정규화 뒤 비어 있으면400 `VALIDATION_ERROR`입니다. DB의 비어 있지 않은 사유 CHECK는 유지합니다. 정규화한 값이 최신 저장값과 같으면 이전 버전의 재전송도 기존 개정 반환(감사/상담 version 추가 없음), 다른 값이면 기존 version 충돌 검사를 적용합니다. 웹은 목록 조회 중 같은 파일 확인/재전송을 막고 변경 성공 뒤 새 목록 확인까지 공개 제출을 차단합니다. 조회 실패 때 완료 파일·같은 요청/선택 파일은 해당 단계에 맞춰 보존하며, 과거 목록을 변경 후 확인으로 쓰지 않습니다.
 

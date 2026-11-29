@@ -45,7 +45,6 @@ it("시안도 선택 문항 표시와 N01 도움말 연결을 실제 질문지�
 });
 
 async function chooseType(wrapper: ReturnType<typeof mount>, type: string) {
-  await next(wrapper);
   await wrapper.get(`[data-question-id="C01"] input[value="${type}"]`).setValue(true);
 }
 
@@ -60,20 +59,19 @@ async function goTo(wrapper: ReturnType<typeof mount>, title: string) {
   expect(wrapper.get("h1").text()).toBe(title);
 }
 
-const common = ["안내와 동의", "상담 내용", "안전 확인", "생활과 목표"];
+const common = ["상담 내용", "안전 확인", "생활과 목표"];
 const nailSteps = ["발톱 상태", "발톱 통증과 관리", "발톱 주변과 신발"];
 const painSteps = ["불편 부위와 느낌", "생활 속 불편", "신발과 인솔"];
 
 describe("questionnaire preview", () => {
   it.each([
     ["NAIL", [...common, ...nailSteps, "상담 부위 사진", "답변 확인"]],
-    ["PAIN_INSOLE", [...common, ...painSteps, "상담 부위 사진", "답변 확인"]],
+    ["PAIN_INSOLE", [...common, ...painSteps, "답변 확인"]],
     ["BOTH", [...common, ...nailSteps, ...painSteps, "상담 부위 사진", "답변 확인"]],
   ])("splits the %s questionnaire into short steps with common steps once", async (type, expected) => {
     const wrapper = await open();
     const headings = [wrapper.get("h1").text()];
     await chooseType(wrapper, type as string);
-    headings.push(wrapper.get("h1").text());
     expect(wrapper.get("progress").attributes("max")).toBe(String(expected.length));
     while (wrapper.get(".questionnaire-actions .primary-button").text() === "다음") {
       await next(wrapper);
@@ -89,7 +87,7 @@ describe("questionnaire preview", () => {
     expect(wrapper.get(".eyebrow").text()).toBe("1단계");
     expect(wrapper.find("progress").exists()).toBe(false);
     await chooseType(wrapper, "NAIL");
-    expect(wrapper.get(".eyebrow").text()).toBe("2 / 9 단계");
+    expect(wrapper.get(".eyebrow").text()).toBe("1 / 8 단계");
     expect(wrapper.text()).toContain("질문 3단계가 이어집니다");
   });
 
@@ -246,14 +244,16 @@ describe("questionnaire preview", () => {
 
   it("shows C01 error only after Next and focuses each new step", async () => {
     const wrapper = await open();
-    await next(wrapper);
-    expect(document.activeElement).toBe(wrapper.get("h1").element);
+    expect(wrapper.get("h1").text()).toBe("상담 내용");
     expect(wrapper.find("#answer-C01-error").exists()).toBe(false);
     await next(wrapper);
     expect(wrapper.get("#answer-C01-error").text()).toContain("선택해 주세요");
     expect(document.activeElement).toBe(wrapper.get('#answer-C01 input[value="NAIL"]').element);
     await wrapper.get('input[value="NAIL"]').setValue(true);
     expect(wrapper.find("#answer-C01-error").exists()).toBe(false);
+    await next(wrapper);
+    expect(wrapper.get("h1").text()).toBe("안전 확인");
+    expect(document.activeElement).toBe(wrapper.get("h1").element);
   });
 
   it.each([
@@ -283,7 +283,8 @@ describe("Task20 합성 시안 공통 입력", () => {
   it("실제 전송 없이 유형 카드·점수 변경·첫 미응답 이동을 제공한다", async () => {
     const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
     const wrapper = await open();
-    expect(wrapper.text()).toContain("새로고침하면 처음부터 다시 작성해야 합니다.");
+    expect(wrapper.get("h1").text()).toBe("상담 내용");
+    expect(wrapper.text()).not.toContain("작성 안내");
     expect(wrapper.findAll("button").some(item => item.text() === "이전")).toBe(false);
     await chooseType(wrapper, "NAIL");
     expect(wrapper.findAll('[data-question-id="C01"] .choice-cards > label')).toHaveLength(3);

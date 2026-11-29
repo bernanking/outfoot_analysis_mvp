@@ -74,17 +74,64 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const { wrapper } = await open("media");
     expect(wrapper.get(".media-panel h2").text()).toBe(`좌우 발도장 · ${label}`);
   });
-  it("uses the submitted definition/version/time and immutable original, with no synthetic work lookup for UUID", async () => {
+  it("opens the submitted answers directly in the questionnaire tab while keeping step navigation", async () => {
     const { wrapper } = await open("questionnaire");
     expect(getWork).toHaveBeenCalledWith(id);
-    expect(wrapper.text()).toContain(currentQuestionnaire.version);
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"]').attributes("aria-current")).toBe("step");
+    expect(wrapper.get(".review-section h2").text()).toBe("상담 내용");
     expect(wrapper.text()).toContain("합성 원답 주호소");
-    expect(wrapper.text()).toContain("동의 버전이 없습니다");
     expect(wrapper.find(".original-value").exists()).toBe(true);
     expect(wrapper.find("textarea").exists()).toBe(false);
+    expect(wrapper.find('[data-test="reload-work"]').exists()).toBe(false);
+    expect(wrapper.find('[data-tech], [data-test="to-confirm"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("화면 입력과 저장 기준이 같습니다");
+    expect(wrapper.text()).not.toContain("제출된 사전 원답 · 읽기 전용");
     expect(wrapper.text()).not.toContain("합성 상담 내용 예시");
-    expect(wrapper.find(".preview-badge").exists()).toBe(false);   // Task 5: 실제 연결 화면에는 개발용 배지 없음
-    expect(wrapper.find(`a[href="/consultations/${id}/visit#confirmation-N02"]`).exists()).toBe(true);
+    expect(wrapper.find(".preview-badge").exists()).toBe(false);
+  });
+  it("opens the visit form from the existing stage after the customer submits, with no start button", async () => {
+    getWork.mockResolvedValueOnce({ ...fixture(), submission: null, safetyFlags: [], permissions: { canSave: false } });
+    const { wrapper, router } = await open("questionnaire");
+    expect(wrapper.text()).not.toContain("방문상담 시작");
+    expect(wrapper.find("#visit-V02").exists()).toBe(false);
+
+    await wrapper.get('[data-test="step-rail"] a[href$="/visit"]').trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe(basePath());
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/visit"] small').text()).toBe("입력 가능");
+    expect(wrapper.get("#visit-V02").attributes("disabled")).toBeUndefined();
+    expect(saveVisit).not.toHaveBeenCalled();
+
+    saveVisit.mockImplementation(async (_id, body) => ({ work: saved(body), changed: true }));
+    await changeAndSave(wrapper);
+    expect(saveVisit).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ version: 4, completionState: "DRAFT" }));
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/visit"] small').text()).toBe("작성 중");
+  });
+  it("unlocks an open visit tab after a customer submits in another window", async () => {
+    const waiting = fixture();
+    waiting.submission = null;
+    waiting.permissions.canSave = false;
+    waiting.safetyFlags = [];
+    waiting.consultation.questionnaireLink = {
+      id: other, issuedAt: time, expiresAt: "2099-12-01T00:00:00.000Z",
+      state: "ACTIVE", revokedAt: null, revokeReason: null, submittedAt: null, issuedBy: actor,
+    };
+    getWork.mockResolvedValueOnce(waiting);
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const { wrapper } = await open();
+      expect(wrapper.find("#visit-V02").exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(5000); await flushPromises();
+      expect(wrapper.get("#visit-V02").attributes("disabled")).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(getWork).toHaveBeenCalledTimes(2);
+      expect(saveVisit).not.toHaveBeenCalled();
+    } finally {
+      mounted.pop()?.unmount();
+      vi.useRealTimers();
+      visibility.mockRestore();
+    }
   });
   it("blocks unknown definition and unsubmitted visits, and makes actual later steps explicitly unavailable", async () => {
     const work = fixture(); work.submission!.definitionVersion = "future-version"; work.safetyFlags = []; work.permissions.canSave = false; getWork.mockResolvedValue(work);

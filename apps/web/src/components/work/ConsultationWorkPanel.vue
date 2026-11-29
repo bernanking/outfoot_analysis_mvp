@@ -116,7 +116,7 @@ onUnmounted(() => { clearTimeout(successTimer); });
     <FinalReportsPanel v-else-if="tab === 'result'" :consultation-id="consultationId" @changed="workspace.refreshWork" />
     <MediaPanel v-else-if="tab === 'media'" :access="{ kind: 'staff', consultationId }" :footprint-required="footprintRequired" :target-label="`${work.consultation.patient.name} · ${work.consultation.sequence}회`" />
     <template v-else-if="!work.submission"><UiNotice title="사전질문지가 아직 제출되지 않았습니다">질문지 상태: {{ linkBadge(work.consultation.questionnaireLink).label }}. 제출된 원답이 있어야 방문 기록을 시작합니다.</UiNotice><RouterLink class="text-link" :to="`${base}/intake`">질문지 링크 관리</RouterLink></template>
-    <OriginalAnswers v-else-if="tab === 'questionnaire'" :submission="work.submission" :visit="work.visit" :base="base" />
+    <OriginalAnswers v-else-if="tab === 'questionnaire'" :submission="work.submission" :visit="work.visit" :base="base" :show-summary="false" />
     <template v-else-if="draft">
       <section class="surface-card form-stack visit-record-summary"><a v-if="definition" class="secondary-link visit-entry-link" href="#visit-today" @click.prevent="focusVisitStart">오늘 달라진 점으로 이동</a><div class="visit-record-heading"><h2>저장된 방문 기록</h2><p>{{ storedVisitText }}</p></div><p class="field-help">저장할 때마다 별도 개정 기록을 남깁니다. 아래 입력 상태는 저장된 확인 완료 표시를 바꾸지 않습니다.</p></section>
       <ConnectedVisitForm ref="visitForm" v-model:draft="draft" :submission="work.submission" :disabled="locked" :errors="errors" :caution-ids="work.safetyFlags.map(flag => flag.questionId)" :media-path="`${base}/media`" :consultation-id="consultationId" :reset-key="editor.resetGeneration.value" :topic-reset-key="editor.topicResetGeneration.value" :capture="workspace.steps.value?.capture ?? null" :capture-loading="workspace.stepsLoading.value" />
@@ -128,7 +128,7 @@ onUnmounted(() => { clearTimeout(successTimer); });
         <template v-if="work.permissions.canSave && (!blocked && !frozen || latestLoaded && currentness === 'CURRENT' && !saving && !gone)" #more><button v-if="!blocked && !frozen" class="secondary-button" type="button" :disabled="saving || !dirty || currentness !== 'CURRENT'" @click="restartFromUI">변경 취소</button><button v-else class="secondary-button" type="button" @click="restartFromUI">현재 저장값으로 다시 시작</button></template>
       </WorkActionBar>
     </template>
-    <WorkActionBar v-if="tab === 'questionnaire'" ref="actionBar" :status-text="work.submission ? `제출 ${formatDateTime(work.submission.submittedAt)}` : '제출 대기'"><template #primary><RouterLink class="primary-link" :to="`${base}/visit`">방문상담 시작 →</RouterLink></template></WorkActionBar>
+    <p v-if="tab === 'questionnaire' && work.submission" class="field-help">제출 {{ formatDateTime(work.submission.submittedAt) }}</p>
   </div>
 </template>
 

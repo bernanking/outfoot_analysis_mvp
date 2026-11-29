@@ -42,7 +42,11 @@ export function mediaOperations() {
       join public.consultations c on c.organization_id = q.organization_id and c.id = q.consultation_id
       join public.organizations o on o.id = q.organization_id
       where q.id = m.questionnaire_link_id and q.organization_id = m.organization_id and q.consultation_id = m.consultation_id
-        and q.revoked_at is null and q.submitted_at is null and q.expires_at > clock_timestamp()
+        and q.revoked_at is null and q.expires_at > clock_timestamp()
+        and not exists (
+          select 1 from public.questionnaire_submissions s
+          where s.organization_id = m.organization_id and s.consultation_id = m.consultation_id and s.submitted_at >= m.created_at
+        )
         and c.status = 'QUESTIONNAIRE' and c.deleted_at is null and o.status = 'ACTIVE'
     )) as "quotaActive",
     coalesce(a.version, 0) as "assessmentVersion", coalesce(a.quality, 'NEEDS_REVIEW') as "quality", a.reason as "reason", a.created_at as "assessedAt"`;

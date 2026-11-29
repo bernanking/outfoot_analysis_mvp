@@ -95,6 +95,7 @@ export async function buildMapping() {
   const companions = new Map([
     ['20261127000000_questionnaire_revisions.sql', '0018_questionnaire_revisions.sql'],
     ['20261127230000_practitioner_consultation_deletion.sql', '0019_practitioner_consultation_deletion.sql'],
+    ['20261129235100_questionnaire_photo_revisions.sql', '0020_questionnaire_photo_revisions.sql'],
   ]);
   const files = (await readdir(join(root, 'supabase/migrations'))).filter(f => f.endsWith('.sql') && !companions.has(f)).sort();
   for (const [legacy, node] of companions) {

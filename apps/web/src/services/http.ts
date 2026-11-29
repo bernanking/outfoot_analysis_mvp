@@ -39,6 +39,7 @@ export function onAuthFailure(listener: AuthFailureListener): () => void {
 
 export interface RequestOptions {
   signal?: AbortSignal;
+  accept?: string;
   idempotencyKey?: string;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
@@ -52,14 +53,14 @@ export interface RequestOptions {
   notifyAuthFailure?: boolean;
 }
 
-export async function requestData<T extends z.ZodType>(path: string, schema: T, options: RequestOptions = {}): Promise<z.infer<T>> {
+export async function requestResponse(path: string, options: RequestOptions = {}): Promise<Response> {
   const config = options.config ?? readWebConfig();
   const fetcher = options.fetcher ?? fetch;
   let usedToken: string | null = null;
   const notify = (code: AuthFailureCode) => {
     if (options.notifyAuthFailure !== false) authFailureListeners.forEach((listener) => listener(code, usedToken));
   };
-  const headers: Record<string, string> = { accept: "application/json", ...(options.body === undefined ? {} : { "content-type": "application/json" }) };
+  const headers: Record<string, string> = { accept: options.accept ?? "application/json", ...(options.body === undefined ? {} : { "content-type": "application/json" }) };
   if(options.idempotencyKey)headers["idempotency-key"]=options.idempotencyKey;
   if ((options.auth ?? "staff") === "staff") {
     if(isNodeWeb()) {
@@ -96,8 +97,8 @@ export async function requestData<T extends z.ZodType>(path: string, schema: T, 
   } catch {
     throw new ApiError(0, "NETWORK_ERROR", undefined, "서버에 연결하지 못했습니다.");
   }
-  const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
     const parsed = apiErrorResponseSchema.safeParse(payload);
     if (parsed.success) {
       const { code, requestId, message, fieldErrors, duplicateCandidates, duplicateCandidateTotal } = parsed.data.error;
@@ -106,8 +107,17 @@ export async function requestData<T extends z.ZodType>(path: string, schema: T, 
     }
     throw new ApiError(response.status, "INVALID_RESPONSE");
   }
+  return response;
+}
+
+export async function readResponseData<T extends z.ZodType>(response: Response, schema: T): Promise<z.infer<T>> {
+  const payload: unknown = await response.json().catch(() => null);
   const envelope = dataEnvelope(z.unknown()).safeParse(payload);
   const parsed = envelope.success ? schema.safeParse(envelope.data.data) : null;
   if (!parsed?.success) throw new ApiError(response.status, "INVALID_RESPONSE", response.headers.get("x-request-id") ?? undefined, "서버 응답 형식이 올바르지 않습니다.");
   return parsed.data as z.infer<T>;
+}
+
+export async function requestData<T extends z.ZodType>(path: string, schema: T, options: RequestOptions = {}): Promise<z.infer<T>> {
+  return readResponseData(await requestResponse(path, options), schema);
 }

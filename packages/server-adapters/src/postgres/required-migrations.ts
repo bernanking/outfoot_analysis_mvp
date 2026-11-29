@@ -75,6 +75,10 @@ export const requiredMigrations:readonly {name:string;sha256:string}[]=[
  {
   "name": "0019_practitioner_consultation_deletion.sql",
   "sha256": "4dfb0560bd745204052e00c28818e075464d38de4d8fa926f2e8f56b8439d8ee"
+ },
+ {
+  "name": "0020_questionnaire_photo_revisions.sql",
+  "sha256": "849d8ec7bb2cd226b26b308734125ebbe48ac0d0cca7164bb897fbc9d33b15bf"
  }
 ];
 export function requiredMigrationsMatch(value:readonly {name:string;sha256:string}[]):boolean{

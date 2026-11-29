@@ -11,7 +11,7 @@ import type {
   PublicQuestionnaireStore, PublicQuestionnaireTransaction, QuestionnaireLinkRecord, QuestionnaireSubmissionRecord, StaffDirectory, StaffMemberRecord,
   StaffRecord, VisitStore, VisitTransaction,
 } from "@outfoot/api-core";
-import type { ConsultationSubmission, VisitRecord, WorkQueueKey } from "@outfoot/contracts";
+import { mediaLimits, type ConsultationSubmission, type VisitRecord, type WorkQueueKey } from "@outfoot/contracts";
 import {
   definitionByVersion, deriveSafetyFlags, questionnaireDefinitions, sameVisitValue,
   visitCautionExcludedValues, visitCautionQuestionIds, visitNailCautionValues,
@@ -170,10 +170,10 @@ const latestPatientTypes = (tx: Transaction): Fragment => tx`
   (select array(select jsonb_array_elements_text(s.answers -> 'C01'))
    from public.questionnaire_submissions s
    where s.organization_id = c.organization_id and s.consultation_id = c.id and jsonb_typeof(s.answers -> 'C01') = 'array')`;
-const submissionMedia = (tx: Transaction): Fragment => tx`coalesce(
+const submissionMedia = (tx: Transaction, includeAll = false): Fragment => tx`coalesce(
   (select array_agg(m.id order by m.id) from public.media_assets m
    where m.organization_id = s.organization_id and m.consultation_id = s.consultation_id and m.submission_id = s.id
-     and (s.revision = 1 or s.answers -> 'C01' ? 'NAIL')), '{}')`;
+     and (${includeAll} or s.revision = 1 or s.answers -> 'C01' ? 'NAIL')), '{}')`;
 const safetyColumns = (tx: Transaction): Fragment => tx`
   (select jsonb_build_object('definitionVersion', s.definition_version, 'answers', s.answers)
     from public.questionnaire_submissions s where s.organization_id = c.organization_id and s.consultation_id = c.id) as "safetySubmission",
@@ -757,7 +757,7 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
       }
       const [row] = await tx<SubmissionRow[]>`
         select s.id::text as "id", s.link_id::text as "linkId", s.submission_key::text as "submissionKey",
-          s.definition_version as "definitionVersion", s.submitted_at as "submittedAt", s.answers as "answers", s.revision
+          s.definition_version as "definitionVersion", s.submitted_at as "submittedAt", s.answers as "answers", s.revision, ${submissionMedia(tx, true)} as "mediaIds"
         from public.questionnaire_submissions s where s.consultation_id = ${consultationId}::uuid`;
       return row ? toSubmission(row) : null;
     },
@@ -784,24 +784,47 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
       return { id: input.id, linkId: input.linkId, submissionKey: input.submissionKey, definitionVersion: input.definitionVersion, submittedAt: row.submittedAt.toISOString() };
     },
     async validateSubmissionMedia(input) {
-      if (input.mediaIds.length > 4 || new Set(input.mediaIds).size !== input.mediaIds.length) return false;
+      if (input.mediaIds.length > mediaLimits.perQuestionnaire || new Set(input.mediaIds).size !== input.mediaIds.length) return false;
       const rows = await tx<{ id: string }[]>`
         select m.id::text as id from public.media_assets m
-        join public.questionnaire_links l on l.id = m.questionnaire_link_id and l.organization_id = m.organization_id and l.consultation_id = m.consultation_id
         where m.organization_id = ${input.organizationId}::uuid and m.consultation_id = ${input.consultationId}::uuid
-          and m.id = any(${[...input.mediaIds]}::uuid[]) and m.source = 'QUESTIONNAIRE' and m.questionnaire_link_id = ${input.linkId}::uuid
-          and m.state = 'READY' and m.submission_id is null and l.revoked_at is null and l.submitted_at is null and l.expires_at > clock_timestamp()
+          and m.id = any(${[...input.mediaIds]}::uuid[]) and m.source = 'QUESTIONNAIRE'
+          and m.state = 'READY' and m.media_type <> 'FOOTPRINT'
+          and (
+            m.submission_id = ${input.submissionId ?? null}::uuid
+            or (m.submission_id is null and m.questionnaire_link_id = ${input.linkId}::uuid
+              and not exists (
+                select 1 from public.questionnaire_submissions s
+                where s.id = ${input.submissionId ?? null}::uuid and s.submitted_at >= m.created_at
+              ))
+          )
+          and exists (
+            select 1 from public.questionnaire_links l where l.id = ${input.linkId}::uuid
+              and l.organization_id = m.organization_id and l.consultation_id = m.consultation_id
+              and l.revoked_at is null and l.expires_at > clock_timestamp()
+          )
         order by m.id for update of m`;
-      return rows.length === input.mediaIds.length && rows.every((row) => input.mediaIds.includes(row.id));
+      return rows.length === input.mediaIds.length;
     },
     async attachSubmissionMedia(input) {
-      if (input.mediaIds.length > 4 || new Set(input.mediaIds).size !== input.mediaIds.length) throw new Error("질문지 파일 연결 실패");
-      const rows = await tx`
-        update public.media_assets set submission_id = ${input.submissionId}::uuid, version = version + 1
-        where organization_id = ${input.organizationId}::uuid and consultation_id = ${input.consultationId}::uuid
-          and questionnaire_link_id = ${input.linkId}::uuid and source = 'QUESTIONNAIRE' and state = 'READY' and submission_id is null
-          and id = any(${[...input.mediaIds]}::uuid[]) returning id`;
-      if (rows.length !== input.mediaIds.length) throw new Error("질문지 파일 연결 실패");
+      const ids = [...input.mediaIds];
+      if (ids.length > mediaLimits.perQuestionnaire || new Set(ids).size !== ids.length) throw new Error("질문지 파일 연결 실패");
+      if (input.replace) {
+        await tx`
+          select public.detach_questionnaire_media(${input.organizationId}::uuid, ${input.consultationId}::uuid,
+            ${input.submissionId}::uuid, ${input.linkId}::uuid, ${ids}::uuid[])`;
+      }
+      if (ids.length) {
+        await tx`
+          update public.media_assets set submission_id = ${input.submissionId}::uuid, version = version + 1
+          where organization_id = ${input.organizationId}::uuid and consultation_id = ${input.consultationId}::uuid
+            and questionnaire_link_id = ${input.linkId}::uuid and source = 'QUESTIONNAIRE' and state = 'READY' and submission_id is null
+            and id = any(${ids}::uuid[])`;
+      }
+      const rows = await tx<{ id: string }[]>`
+        select id::text as id from public.media_assets where organization_id = ${input.organizationId}::uuid
+          and consultation_id = ${input.consultationId}::uuid and submission_id = ${input.submissionId}::uuid`;
+      if (rows.length !== ids.length || rows.some(row => !ids.includes(row.id))) throw new Error("질문지 파일 연결 실패");
     },
     async markLinkSubmitted(linkId) {
       const [row] = await tx<{ submittedAt: Date }[]>`

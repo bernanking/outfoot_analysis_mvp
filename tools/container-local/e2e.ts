@@ -31,7 +31,7 @@ try{
   assert.equal((await x.call('/public/questionnaire/media/upload-request','POST',{...b,requestKey:randomUUID(),mediaType:'FOOTPRINT'},'')).status,403);
   assert.equal((await x.call('/media/'+publicMedia+'/download')).status,404);
   const submission={token,submissionKey:randomUUID(),definitionVersion:currentQuestionnaire.version,answers:syntheticAnswers('M06B',['NAIL','PAIN_INSOLE']),mediaIds:[publicMedia]};assert.equal((await x.call('/public/questionnaire/submit','POST',submission,'')).status,201);assert.equal((await x.call('/public/questionnaire/submit','POST',submission,'')).status,200);
-  assert.equal((await x.call('/public/questionnaire/media/list','POST',{token},'')).status,409);assert.equal((await x.call('/media/'+publicMedia+'/download')).status,200);
+  assert.deepEqual((await x.call('/public/questionnaire/media/list','POST',{token},'')).json.data.assets.map((a:{id:string})=>a.id),[publicMedia]);assert.equal((await x.call('/media/'+publicMedia+'/download')).status,200);
  });
  const c=await preparedFinal(x),base='/consultations/'+c.id,internal=content().internalConclusion;
  await check('complete actual pipeline retains source versions and currentness',async()=>{const v=await reports(x,c.id);assert.equal(v.draft.basis.analysisOrigin,'MOCK');assert.equal(v.draft.basis.dataOrigin,'SYNTHETIC');assert.ok(v.draft.basis.footprint.jobId);assert.equal(v.draft.basis.ai.jobId,c.aiId);assert.deepEqual(v.blockingReasons,[]);});

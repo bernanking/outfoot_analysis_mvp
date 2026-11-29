@@ -11,12 +11,16 @@ import * as media from "../../services/media";
 import { ApiError } from "../../services/http";
 import { signInForTest } from "../../test/session";
 import { useSessionStore } from "../../stores/session";
-import { appRoot, bodyButton, bodyFind, bodyGet, chooseOption, dropdownTrigger, openOptions, topModalLayer } from "../../test/dom";
+import { appRoot, bodyButton, bodyFind, bodyGet, chooseOption, dropdownTrigger, topModalLayer } from "../../test/dom";
 import { chooseFile } from "../../test/files";
 import { stubMatchMedia } from "../../test/media";
 import { openModalCount } from "../../app/modalStack";
 
 vi.mock("../../services/media", () => ({ listMedia: vi.fn(), requestMediaUpload: vi.fn(), completeMediaUpload: vi.fn(), prepareMediaUpload: vi.fn(), putMediaFile: vi.fn(), transferMediaFile: vi.fn(), removeMedia: vi.fn(), assessMedia: vi.fn(), saveMediaSlot: vi.fn(), fetchMediaBlob: vi.fn() }));
+vi.mock("../../services/questionnairePhoto", async importOriginal => ({
+  ...await importOriginal<typeof import("../../services/questionnairePhoto")>(),
+  prepareQuestionnairePhoto: async (file: File) => file,
+}));
 const api = vi.mocked(media);
 const mounted: VueWrapper[] = [];
 it.each([false, true])("같은 쪽·종류 사진의 행동 이름을 구분한다(제출 목록=%s); 쓰기 호출 없음", async (submitted) => {
@@ -58,10 +62,17 @@ async function openWithFootprints(sides: Array<"LEFT" | "RIGHT">, canEdit = true
 }
 async function choose(wrapper: VueWrapper) {
   const file = new File(["synthetic image"], "private-name.png", { type: "image/png" });
-  Object.defineProperty(wrapper.get(wrapper.find('[data-slot="FOOT_PHOTO"]').exists() ? '[data-slot="FOOT_PHOTO"] [data-test="upload-input"]' : 'input[type="file"]').element, "files", { value: [file], configurable: true });
-  await wrapper.get(wrapper.find('[data-slot="FOOT_PHOTO"]').exists() ? '[data-slot="FOOT_PHOTO"] [data-test="upload-input"]' : 'input[type="file"]').trigger("change"); return file;
+  const staffInput = wrapper.find('[data-slot="FOOT_PHOTO"] [data-test="upload-input"]');
+  const input = staffInput.exists() ? staffInput : await openPublicGallery(wrapper);
+  Object.defineProperty(input.element, "files", { value: [file], configurable: true });
+  await input.trigger("change");
+  return file;
 }
-async function upload(wrapper: VueWrapper) { const file = await choose(wrapper); if (!wrapper.find('[data-slot="FOOT_PHOTO"]').exists()) await button(wrapper, "파일 올리기").trigger("click"); await flushPromises(); return file; }
+async function openPublicGallery(wrapper: VueWrapper) {
+  await button(wrapper, "이미지 업로드").trigger("click");
+  return bodyGet('[data-test="public-gallery-input"]');
+}
+async function upload(wrapper: VueWrapper) { const file = await choose(wrapper); await flushPromises(); return file; }
 
 describe("Task17 촬영 전 대상 확인과 파일 수명", () => {
   const captureProps = { confirmBeforeUpload: true, targetLabel: "합성 환자 다 · 1회", showQr: false };
@@ -223,30 +234,70 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
     expect(api.putMediaFile).toHaveBeenCalledOnce(); expect(api.completeMediaUpload).toHaveBeenCalledWith(access, syntheticMediaAsset().id);
   });
-  it.each(["reserve", "put"] as const)("serializes a list reload and an unknown %s retry, then requires a post-change list", async stage => {
+  it.each(["reserve", "put"] as const)("automatically reconciles an unknown public %s without a second upload", async stage => {
+    const photo = syntheticMediaAsset({ source: "QUESTIONNAIRE" });
     if (stage === "reserve") api.requestMediaUpload.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
     else api.putMediaFile.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
     const { wrapper, panel } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
+    const current = deferred<MediaListResponse>();
+    api.listMedia.mockReturnValueOnce(current.promise);
+    api.completeMediaUpload.mockResolvedValue(photo);
     const file = await upload(wrapper);
-    const oldList = deferred<MediaListResponse>(); api.listMedia.mockReturnValueOnce(oldList.promise);
-    await button(wrapper, "파일 목록 다시 확인").trigger("click"); await flushPromises();
-    const reservations = api.requestMediaUpload.mock.calls.length;
-    expect(button(wrapper, "같은 파일 요청 다시 확인").attributes("disabled")).toBeDefined();
-    await button(wrapper, "같은 파일 요청 다시 확인").trigger("click");
-    if (stage === "put") {
-      expect(button(wrapper, "같은 파일 다시 전송").attributes("disabled")).toBeDefined();
-      await button(wrapper, "같은 파일 다시 전송").trigger("click");
+    expect(api.requestMediaUpload).toHaveBeenCalledTimes(stage === "reserve" ? 2 : 1);
+    expect(api.requestMediaUpload.mock.calls.at(-1)![1]).toBe(api.requestMediaUpload.mock.calls[0]![1]);
+    expect(api.prepareMediaUpload).toHaveBeenCalledOnce();
+    expect(api.putMediaFile).toHaveBeenCalledExactlyOnceWith(expect.any(String), file, expect.any(AbortSignal));
+    expect(api.completeMediaUpload).toHaveBeenCalledOnce();
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [photo.id], busy: true, unresolved: true });
+    for (const name of ["목록 다시 불러오기", "같은 파일 요청 다시 확인", "같은 파일 다시 전송", "현재 목록으로 새 작업 시작"]) {
+      expect(button(wrapper, name)).toBeUndefined();
     }
-    await flushPromises(); expect(api.requestMediaUpload).toHaveBeenCalledTimes(reservations); expect(api.completeMediaUpload).not.toHaveBeenCalled();
-    oldList.resolve(syntheticMediaList()); await flushPromises();
-    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ unresolved: true });
-    const freshList = deferred<MediaListResponse>(); api.listMedia.mockReturnValueOnce(freshList.promise);
-    await button(wrapper, stage === "put" ? "같은 파일 다시 전송" : "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
-    expect(api.requestMediaUpload.mock.calls[1]![1]).toEqual(api.requestMediaUpload.mock.calls[0]![1]);
-    expect(api.prepareMediaUpload).toHaveBeenCalledOnce(); expect(api.putMediaFile).toHaveBeenLastCalledWith(expect.any(String), file, expect.any(AbortSignal));
-    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [syntheticMediaAsset().id], busy: true, unresolved: true });
-    freshList.resolve(syntheticMediaList([syntheticMediaAsset()])); await flushPromises();
-    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [syntheticMediaAsset().id], busy: false, unresolved: false });
+    current.resolve(syntheticMediaList([photo])); await flushPromises();
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [photo.id], busy: false, unresolved: false });
+  });
+  it("lets the public photo picker pass files larger than 30 MiB to upload preparation", async () => {
+    const { wrapper } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
+    const gallery = await openPublicGallery(wrapper);
+    const file = new File(["synthetic"], "large-photo.jpg", { type: "image/jpeg" });
+    Object.defineProperty(file, "size", { value: 36 * 1024 * 1024 });
+    Object.defineProperty(gallery.element, "files", { value: [file] });
+    await gallery.trigger("change"); await flushPromises();
+    expect(api.prepareMediaUpload).toHaveBeenCalledWith(file, expect.any(Object));
+    expect(wrapper.text()).not.toContain("30MB");
+  });
+  it("takes more selections while sending, follows the live queue and stops at five photos", async () => {
+    const transfer = deferred<void>();
+    api.putMediaFile.mockReturnValueOnce(transfer.promise);
+    const photos = Array.from({ length: 5 }, (_, index) => syntheticMediaAsset({
+      id: `00000000-0000-4000-8000-00000000000${index + 1}`, source: "QUESTIONNAIRE",
+    }));
+    const saved: MediaAsset[] = [];
+    api.listMedia.mockImplementation(async () => syntheticMediaList([...saved]));
+    for (const photo of photos) {
+      api.requestMediaUpload.mockResolvedValueOnce({ asset: { ...photo, status: "PENDING" }, uploadUrl: "https://storage.example.test/synthetic", expiresAt: "2026-10-13T01:00:00.000Z" });
+      api.completeMediaUpload.mockImplementationOnce(async () => { saved.push(photo); return photo; });
+    }
+    const { wrapper } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
+    await upload(wrapper);
+    expect(button(wrapper, "이미지 업로드").attributes("disabled")).toBeUndefined();
+    const gallery = await openPublicGallery(wrapper);
+    vi.mocked(URL.createObjectURL).mockImplementationOnce(() => "blob:one").mockImplementationOnce(() => "blob:two").mockImplementationOnce(() => "blob:three").mockImplementationOnce(() => "blob:four");
+    const files = Array.from({ length: 4 }, (_, index) => new File(["synthetic"], `photo-${index}.png`, { type: "image/png" }));
+    Object.defineProperty(gallery.element, "files", { value: files });
+    await gallery.trigger("change"); await flushPromises();
+    expect(api.putMediaFile).toHaveBeenCalledOnce();
+    expect(button(wrapper, "이미지 업로드").attributes("disabled")).toBeDefined();
+    const lastPhotoRemove = wrapper.findAll('[data-test="selected-photo"] button').at(-1)!;
+    expect(lastPhotoRemove.text()).toBe("×");
+    expect(wrapper.text()).not.toContain("사진 빼기");
+    await lastPhotoRemove.trigger("click");
+    expect(button(wrapper, "이미지 업로드").attributes("disabled")).toBeUndefined();
+    const replacement = await choose(wrapper);
+    transfer.resolve(); await flushPromises();
+    expect(api.putMediaFile).toHaveBeenCalledTimes(5);
+    expect(api.putMediaFile.mock.calls.map(call => call[1]).slice(1)).toEqual([...files.slice(0, 3), replacement]);
+    expect(wrapper.findAll("[data-media-id]")).toHaveLength(5);
+    expect(button(wrapper, "이미지 업로드").attributes("disabled")).toBeDefined();
   });
   it("keeps an unknown request frozen across a failed reload and requires explicit restart after a current list", async () => {
     api.completeMediaUpload.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
@@ -257,19 +308,20 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     expect(wrapper.text()).toContain("파일 처리 결과 확인 필요"); await button(wrapper, "현재 목록으로 새 작업 시작").trigger("click"); await flushPromises();
     expect(wrapper.find('input[type="file"]').exists()).toBe(false); expect(wrapper.text()).toContain("조회 전용");
   });
-  it("preserves verified uploads and keeps public submission blocked when the following list refresh fails", async () => {
+  it("preserves verified uploads and keeps submission blocked until connectivity returns", async () => {
     const { wrapper, panel } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
-    api.listMedia.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR")); await upload(wrapper);
+    api.listMedia.mockRejectedValue(new ApiError(0, "NETWORK_ERROR")); await upload(wrapper);
     expect(api.completeMediaUpload).toHaveBeenCalledOnce(); expect(wrapper.text()).toContain("파일 목록을 확인하지 못했습니다");
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [syntheticMediaAsset().id], busy: false, unresolved: true });
-    api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()])); await button(wrapper, "파일 목록 다시 확인").trigger("click"); await flushPromises();
+    api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset()])); window.dispatchEvent(new Event("online")); await flushPromises();
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [syntheticMediaAsset().id], unresolved: false });
   });
   it("keeps removed attachments out of ready IDs and blocks submission after an unsuccessful refresh", async () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset({ source: "QUESTIONNAIRE" })])); api.removeMedia.mockResolvedValue(syntheticMediaAsset({ source: "QUESTIONNAIRE", status: "REMOVED" }));
     const { wrapper, panel } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
-    api.listMedia.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR")); await button(wrapper, "파일 삭제").trigger("click"); await flushPromises();
-    await bodyButton("파일 삭제").trigger("click"); await flushPromises();   // Task 4: 삭제 확인 창의 확인(공개 질문지 사진도 확인 뒤에만 삭제)
+    api.listMedia.mockRejectedValue(new ApiError(0, "NETWORK_ERROR")); await wrapper.get('[data-test="registered-photos"] [data-test="remove"]').trigger("click"); await flushPromises();
+    expect(bodyFind('[role="alertdialog"]')).toBeNull();
+    expect(api.removeMedia).toHaveBeenCalledOnce();
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [], unresolved: true });
   });
   it("uses current assessment and slot versions and requires unavailability reasons", async () => {
@@ -282,33 +334,42 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
     await left.get("textarea").setValue("합성 촬영 불가"); await button(wrapper, "왼쪽 상태 저장").trigger("click"); await flushPromises();
     expect(api.saveMediaSlot).toHaveBeenCalledWith(syntheticMediaConsultationId, "LEFT", { version: 0, state: "CAPTURE_UNAVAILABLE", reason: "합성 촬영 불가" });
   });
-  it("limits public types, exposes only selected ready IDs and blocks pending attachments", async () => {
-    const asset = syntheticMediaAsset({ source: "QUESTIONNAIRE" }); api.listMedia.mockResolvedValue(syntheticMediaList([asset]));
+  it("keeps only eligible ready photos selected and flags pending photos", async () => {
+    const ready = syntheticMediaAsset({ source: "QUESTIONNAIRE" });
+    const pending = syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000902", source: "QUESTIONNAIRE", status: "PENDING" });
+    const footprint = syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000903", mediaType: "FOOTPRINT", laterality: "LEFT" });
+    api.listMedia.mockResolvedValue(syntheticMediaList([ready, pending, footprint]));
+    api.completeMediaUpload.mockRejectedValue(new ApiError(400, "MEDIA_INVALID_FILE"));
     const { wrapper, panel, selected } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
-    const mediaType = wrapper.get('[data-test="media-type"]');
-    const types = await openOptions(mediaType);
-    expect(types.findAll('[role="option"]').map(option => option.attributes("aria-label"))).toEqual(["상담 부위 사진", "발톱 사진"]);
-    await chooseOption(mediaType, "발톱 사진");
-    const side = wrapper.get('[data-test="media-laterality"]');
-    const toe = wrapper.get('[data-test="media-toe-number"]');
-    expect(dropdownTrigger(toe).attributes("aria-disabled")).toBe("true");
-    await chooseOption(side, "오른쪽");
-    await chooseOption(toe, "R3");
-    await chooseOption(side, "왼쪽");
-    expect(dropdownTrigger(toe).text()).toBe("미지정");
-    selected.value = { ...selected.value, disabled: true }; await flushPromises();
-    for (const control of [mediaType, side, toe]) expect(dropdownTrigger(control).attributes("aria-disabled")).toBe("true");
-    selected.value = { ...selected.value, disabled: false }; await flushPromises();
     expect(wrapper.find(".media-slots").exists()).toBe(false);
-    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [asset.id], unresolved: false });
-    await wrapper.get('.media-card input[type="checkbox"]').setValue(false); expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [] });
-    selected.value = { ...selected.value }; await flushPromises(); expect(api.listMedia).toHaveBeenCalledOnce();
-    api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset({ status: "PENDING" })])); await button(wrapper, "파일 목록 다시 확인").trigger("click"); await flushPromises();
-    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ unresolved: true, readyIds: [] });
+    expect(wrapper.find(`[data-media-id="${footprint.id}"]`).exists()).toBe(false);
+    selected.value = { ...selected.value, disabled: true }; await flushPromises();
+    expect(button(wrapper, "이미지 업로드").attributes("disabled")).toBeDefined();
+    selected.value = { ...selected.value, disabled: false }; await flushPromises();
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [ready.id], unresolved: true });
+    expect(wrapper.find('.media-card input[type="checkbox"]').exists()).toBe(false);
+    expect(api.listMedia).toHaveBeenCalledOnce();
+    expect(api.completeMediaUpload).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "public" }), pending.id);
+    expect(button(wrapper, "업로드 완료 다시 확인")).toBeUndefined();
+    expect(wrapper.get(`[data-media-id="${pending.id}"] [data-test="remove"]`).text()).toBe("×");
   });
-  it("previews multiple public photos before sending them and uploads the selected files in order", async () => {
+  it("offers one image upload button and previews and uploads multiple public photos in order", async () => {
     const { wrapper, panel } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
-    const input = wrapper.get('input[type="file"]');
+    const card = wrapper.get('[data-test="public-photo-card"]');
+    expect(card.get('.surface-heading').text()).toContain("이미지 업로드");
+    expect(card.get('.empty-panel').text()).toBe("등록된 파일이 없습니다.");
+    expect(button(wrapper, "이미지 업로드").attributes("disabled")).toBeUndefined();
+    expect(wrapper.find('input[type="file"]').exists()).toBe(false);
+    const input = await openPublicGallery(wrapper);
+    const camera = bodyGet('[data-test="public-camera-input"]');
+    expect(camera.attributes("capture")).toBe("environment");
+    expect(camera.attributes("hidden")).toBeDefined();
+    expect(input.attributes("hidden")).toBeDefined();
+    expect(bodyButton("카메라로 촬영").exists()).toBe(true);
+    expect(bodyButton("사진 보관함·파일").exists()).toBe(true);
+    expect(wrapper.text()).not.toContain("파일 목록 다시 확인");
+    expect(wrapper.find('[data-test="media-type"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="media-laterality"]').exists()).toBe(false);
     const files = ["one", "two"].map(name => new File([name], name + ".png", { type: "image/png" }));
     vi.mocked(URL.createObjectURL).mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
     const photos = files.map((_, index) => syntheticMediaAsset({ id: `00000000-0000-4000-8000-0000000009a${index}`, source: "QUESTIONNAIRE" }));
@@ -318,35 +379,45 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
       api.listMedia.mockResolvedValueOnce(syntheticMediaList(photos.slice(0, index + 1)));
     }
     api.fetchMediaBlob.mockImplementation(async () => new Blob(["preview"], { type: "image/png" }));
+    const transfer = deferred<void>();
+    api.putMediaFile.mockReturnValueOnce(transfer.promise);
     Object.defineProperty(input.element, "files", { value: files });
     await input.trigger("change");
     expect(input.attributes("multiple")).toBeDefined();
     expect(wrapper.findAll('[data-test="selected-photo"] img')).toHaveLength(2);
-    expect(api.requestMediaUpload).not.toHaveBeenCalled();
-    await button(wrapper, "파일 올리기").trigger("click"); await flushPromises();
+    await flushPromises();
+    expect(api.prepareMediaUpload).toHaveBeenCalledWith(files[0], { mediaType: "NAIL_PHOTO", laterality: "UNSPECIFIED", toeNumber: null, replaceAssetId: null });
+    expect(api.requestMediaUpload).toHaveBeenCalledOnce();
+    transfer.resolve(); await flushPromises();
     expect(api.putMediaFile.mock.calls.map(call => call[1])).toEqual(files);
     expect(wrapper.findAll('.media-card img')).toHaveLength(2);
+    expect(card.findAll('[data-test="registered-photos"] [data-test="remove"]')).toHaveLength(2);
+    expect(card.find('.empty-panel').exists()).toBe(false);
+    expect(card.get('[data-test="photo-position"]').text()).toBe("1 / 2");
+    const viewport = card.get(".photo-carousel-viewport");
+    expect(viewport.find('[data-test="registered-photos"]').exists()).toBe(true);
+    const arrows = viewport.get('[aria-label="사진 넘기기"]');
+    expect(arrows.get('[aria-label="이전 사진"]').attributes("disabled")).toBeDefined();
+    expect(arrows.get('[aria-label="다음 사진"]').attributes("disabled")).toBeUndefined();
     expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: photos.map(photo => photo.id), unresolved: false });
   });
-  it("preserves the remaining public photos when the first upload needs confirmation", async () => {
+  it("continues with the remaining public photos after confirming an uncertain first upload", async () => {
     const { wrapper, panel } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
-    const input = wrapper.get('input[type="file"]');
+    const input = await openPublicGallery(wrapper);
     const files = ["one", "two"].map(name => new File([name], name + ".png", { type: "image/png" }));
     vi.mocked(URL.createObjectURL).mockReturnValueOnce("blob:one").mockReturnValueOnce("blob:two");
     const first = syntheticMediaAsset({ source: "QUESTIONNAIRE" });
+    const second = syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000902", source: "QUESTIONNAIRE" });
     api.requestMediaUpload.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
-    api.completeMediaUpload.mockResolvedValueOnce(first);
-    api.listMedia.mockResolvedValueOnce(syntheticMediaList([first]));
+    api.completeMediaUpload.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    api.listMedia.mockResolvedValueOnce(syntheticMediaList([first])).mockResolvedValueOnce(syntheticMediaList([first, second]));
     Object.defineProperty(input.element, "files", { value: files });
-    await input.trigger("change");
-    await button(wrapper, "파일 올리기").trigger("click"); await flushPromises();
-    expect(api.requestMediaUpload).toHaveBeenCalledOnce();
-    expect(wrapper.findAll('[data-test="selected-photo"] img')).toHaveLength(2);
-    await button(wrapper, "같은 파일 요청 다시 확인").trigger("click"); await flushPromises();
+    await input.trigger("change"); await flushPromises();
+    expect(api.requestMediaUpload).toHaveBeenCalledTimes(3);
     expect(api.requestMediaUpload.mock.calls[1]![1]).toEqual(api.requestMediaUpload.mock.calls[0]![1]);
-    expect(api.putMediaFile.mock.calls.map(call => call[1])).toEqual([files[0]]);
-    expect(wrapper.get('[data-test="selected-photo"] img').attributes("src")).toBe("blob:two");
-    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [first.id], unresolved: true });
+    expect(api.putMediaFile.mock.calls.map(call => call[1])).toEqual(files);
+    expect(wrapper.find('[data-test="selected-photo"] img').exists()).toBe(false);
+    expect(panel().emitted("state")!.at(-1)![0]).toMatchObject({ readyIds: [first.id, second.id], unresolved: false });
   });
   it("shows only submitted attachment IDs in readonly original answers", async () => {
     api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset(), syntheticMediaAsset({ id: "00000000-0000-4000-8000-000000000902" })]));
@@ -433,15 +504,6 @@ describe("삭제 확인 대상의 수명", () => {
     await wrapper.get('[data-test="remove"]').trigger("click"); await flushPromises();
     expect(openModalCount()).toBe(1);
     selected.value = { ...selected.value, access: { kind: "staff", consultationId: otherConsultationId } }; await flushPromises();
-    await confirmIfShown();
-    expect(api.removeMedia).not.toHaveBeenCalled(); noModalLeft();
-  });
-  it("공개 링크 토큰이 바뀌면 이전 링크에서 연 확인 창이 닫히고 삭제를 보내지 않는다", async () => {
-    api.listMedia.mockResolvedValue(syntheticMediaList([syntheticMediaAsset({ source: "QUESTIONNAIRE" })]));
-    const { wrapper, selected } = await open({ access: { kind: "public", token: "SyntheticPublicMediaToken" } });
-    await button(wrapper, "파일 삭제").trigger("click"); await flushPromises();
-    expect(openModalCount()).toBe(1);
-    selected.value = { ...selected.value, access: { kind: "public", token: "SyntheticPublicMediaTokenOther" } }; await flushPromises();
     await confirmIfShown();
     expect(api.removeMedia).not.toHaveBeenCalled(); noModalLeft();
   });

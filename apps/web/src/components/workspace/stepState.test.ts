@@ -9,7 +9,7 @@ describe("단계 요약의 제공 상태와 최신성", () => {
     const work = workFixture();
     expect(stepStatusText("intake", work, null, true, true)).toBe("발급 필요");
     expect(stepStatusText("questionnaire", work, null, true, true)).toBe("확인 2");
-    expect(stepStatusText("visit", work, null, true, true)).toBe("시작 전");
+    expect(stepStatusText("visit", work, null, true, true)).toBe("입력 가능");
   });
   it.each([
     ["NOT_PROVIDED", "NOT_PROVIDED", "미등록"],

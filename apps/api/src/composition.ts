@@ -17,6 +17,7 @@ import {createApiDatabase,parseDatabaseConfig,createPostgresStaffDirectory,withA
 import type {RuntimeChecks} from '@outfoot/contracts';
 import {createNodeHandler,type NodeLog,type NodeServices} from './server.ts';
 import {createStaticHandler} from './static.ts';
+import {withLocalMediaRead} from './local-media-read.ts';
 
 export async function readDatabaseFile(path:string,appEnv:string) {
  try {
@@ -138,7 +139,9 @@ async function composeConfiguredApplication(readEnv:EnvReader,log:NodeLog) {
   phase='AUTH_NOT_READY';
   if(ingress&&(!auth||!await auth.probe()))throw Error('INGRESS_AUTH_UNAVAILABLE');
   phase='BUSINESS_NOT_READY';
-  const api=withNodeAuth(createNodeHandler(readEnv,log,services),auth,authOrigin,log);
+  const routes=createNodeHandler(readEnv,log,services);
+  const media=appEnv==='local'&&storage?withLocalMediaRead(routes,storage.connectOrigin):routes;
+  const api=withNodeAuth(media,auth,authOrigin,log);
   const web=readEnv('OUTFOOT_WEB_ROOT');
   phase='WEB_ROOT_INVALID';
   const handler=web===undefined?api:await createStaticHandler(web,api,storage?[storage.connectOrigin]:[]);

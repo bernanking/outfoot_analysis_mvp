@@ -82,7 +82,7 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
             expiresAt: editable ? link.expiresAt : null,
             submittedAt: editable ? previous?.submittedAt ?? link.submittedAt : null,
             revokeReason: state === "REVOKED" ? link.revokeReason : null,
-            ...(previous?.answers && editDefinition ? { revision: { version: previous.revision ?? 1, answers: previous.answers } } : {}),
+            ...(previous?.answers && editDefinition ? { revision: { version: previous.revision ?? 1, answers: previous.answers, mediaIds: previous.mediaIds } } : {}),
           }),
           logDetail: `questionnaire:open:${state.toLowerCase()}`,
         };
@@ -137,8 +137,20 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
         if (existingTypes.length && (existingTypes.length !== validated.concernTypes.length || existingTypes.some(type => !validated.concernTypes.includes(type)))) {
           throw new RouteError(409, "QUESTIONNAIRE_CONCERN_CONFLICT", { detail: "questionnaire:concern_conflict" });
         }
-        const media = { organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId, mediaIds: input.mediaIds };
-        if (input.mediaIds.length > 0 && (previous || !tx.validateSubmissionMedia || !tx.attachSubmissionMedia || !await tx.validateSubmissionMedia(media))) {
+        const replaceMedia = input.revisionMediaIds !== undefined;
+        if (replaceMedia && (!previous || input.mediaIds.length)) {
+          throw new RouteError(409, "INVALID_STATE", { detail: "questionnaire:invalid_media_revision" });
+        }
+        const mediaIds = input.revisionMediaIds ?? input.mediaIds;
+        const previousMedia = previous?.mediaIds;
+        const attachmentsChanged = replaceMedia && (previousMedia === undefined || mediaIds.length !== previousMedia.length
+          || mediaIds.some(id => !previousMedia.includes(id)));
+        const bindAttachments = attachmentsChanged || !previous && mediaIds.length > 0;
+        const media = { organizationId: link.organizationId, consultationId: link.consultationId, linkId: link.linkId,
+          mediaIds, submissionId: replaceMedia ? previous?.id : undefined };
+        if (mediaIds.length > 0 && (previous && !replaceMedia || !validated.concernTypes.includes("NAIL"))
+          || bindAttachments && (!tx.attachSubmissionMedia
+            || mediaIds.length > 0 && (!tx.validateSubmissionMedia || !await tx.validateSubmissionMedia(media)))) {
           throw new RouteError(409, "INVALID_STATE", { detail: "questionnaire:media_not_ready" });
         }
         const created = await tx.insertSubmission({
@@ -146,7 +158,7 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
           definitionVersion: editDefinition.version, submissionKey, answers: validated.answers,
           ...(previous ? { expectedRevision: previous.revision ?? 1 } : {}),
         });
-        if (input.mediaIds.length > 0) await tx.attachSubmissionMedia!({ ...media, submissionId: created.id });
+        if (bindAttachments) await tx.attachSubmissionMedia!({ ...media, submissionId: created.id, replace: replaceMedia });
         if (!link.submittedAt) await tx.markLinkSubmitted(link.linkId);
         if (!previous && existingTypes.length === 0) await tx.insertPatientConcernTypes(link.organizationId, link.consultationId, validated.concernTypes);
         await tx.appendSubmissionAudit({

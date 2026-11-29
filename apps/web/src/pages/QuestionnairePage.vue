@@ -2,6 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import PublicQuestionnaire from "../components/questionnaire/PublicQuestionnaire.vue";
+import { questionnairePhotoHint } from "../services/questionnairePhoto";
 import { questionnaireV1 } from "@outfoot/questionnaire-definitions";
 import UiBrandLogo from "../components/ui/UiBrandLogo.vue";
 import UiChoiceGroup from "../components/ui/UiChoiceGroup.vue";
@@ -182,19 +183,9 @@ const closedStates: Record<string, { title: string; action: string; body: string
         <progress v-if="progressKnown" :value="step + 1" :max="steps.length">{{ step + 1 }} / {{ steps.length }}</progress>
         <h1 ref="stepHeading" tabindex="-1">{{ current.title }}</h1>
 
-        <section v-if="current.group === 'intro'" class="surface-card form-stack">
-          <h2>작성 안내</h2>
-          <p>새로고침하면 처음부터 다시 작성해야 합니다.</p>
-          <p>상담 유형에 따라 질문이 달라집니다. 방문하시면 담당자가 답변을 다시 확인합니다.</p>
-          <UiNotice title="작성 화면 시안 · 문항 문구와 선택지 확정 전">입력값은 저장·전송되지 않습니다. 실제 개인정보나 사진을 입력하지 마세요.</UiNotice>
-          <p class="muted">상담 대상 확인 방식, 개인정보·외부 AI 전송 범위, 동의 문구는 확정 예정입니다.</p>
-          <label class="checkbox-row"><input type="checkbox" disabled> 동의 문구 확정 후 제공 예정</label>
-        </section>
-
-        <section v-else-if="current.group === 'photo'" class="surface-card form-stack">
-          <p>불편한 부위의 사진을 올려 주세요. 사진은 선택 항목입니다.</p>
-          <div class="action-row"><button class="secondary-button" type="button" disabled>사진 선택</button><span class="pending-note">사진 올리기 기능 연결 예정</span></div>
-          <p class="muted">JPG·PNG·WEBP, 파일당 10MiB 이하로 최대 4장까지 올릴 수 있습니다.</p>
+        <section v-if="current.group === 'photo'" class="surface-card form-stack">
+          <div class="action-row"><button class="secondary-button" type="button" disabled>이미지 업로드</button></div>
+          <p class="muted">{{ questionnairePhotoHint }}</p>
         </section>
 
         <section v-else-if="current.group === 'review'" class="form-stack">

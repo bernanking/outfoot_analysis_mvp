@@ -73,23 +73,29 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
     }
     const consultation = await tx.lockConsultation(access.link.organizationId, access.link.consultationId);
     if (!consultation) throw notFound();
-    const assertOpen = (link: PublicQuestionnaireLink | null) => {
+    const assertEditable = (link: PublicQuestionnaireLink | null) => {
       if (!link || link.consultationDeleted) throw notFound();
       const state = publicQuestionnaireStateOf(link);
-      if (state !== "OPEN") {
-        const code = state === "EXPIRED" ? "QUESTIONNAIRE_EXPIRED" : state === "REVOKED" ? "QUESTIONNAIRE_REVOKED" : state === "SUBMITTED" ? "QUESTIONNAIRE_ALREADY_SUBMITTED" : "QUESTIONNAIRE_CLOSED";
+      if (state !== "OPEN" && state !== "SUBMITTED") {
+        const code = state === "EXPIRED" ? "QUESTIONNAIRE_EXPIRED" : state === "REVOKED" ? "QUESTIONNAIRE_REVOKED" : "QUESTIONNAIRE_CLOSED";
         throw new RouteError(409, code, { detail: "media:public_link_closed" });
       }
       if (link.organizationId !== consultation.organizationId || link.consultationId !== consultation.id) throw notFound();
+      return state;
     };
-    assertOpen(await tx.readLink(access.link.linkId));
-    if (!await tx.lockOpenLink(access.link.linkId)) { assertOpen(await tx.readLink(access.link.linkId)); throw invalid("link_lock"); }
-    assertOpen(await tx.readLink(access.link.linkId));
+    if (assertEditable(await tx.readLink(access.link.linkId)) === "OPEN") {
+      // A submitted link is protected by the consultation lock and cannot be locked for update by the API role.
+      if (!await tx.lockOpenLink(access.link.linkId) && assertEditable(await tx.readLink(access.link.linkId)) !== "SUBMITTED") {
+        throw invalid("link_lock");
+      }
+      assertEditable(await tx.readLink(access.link.linkId));
+    }
     return { consultation, actorId: null, linkId: access.link.linkId, canEdit: true };
   }
   async function visible(tx: MediaTransaction, context: Locked, row: MediaRecord): Promise<boolean> {
     if (row.organizationId !== context.consultation.organizationId || row.consultationId !== context.consultation.id) return false;
-    if (context.linkId) return row.source === "QUESTIONNAIRE" && row.questionnaireLinkId === context.linkId;
+    if (context.linkId) return row.source === "QUESTIONNAIRE"
+      && (row.submissionId !== null || row.questionnaireLinkId === context.linkId && (row.quotaActive || row.state === "REMOVED"));
     if (row.source === "STAFF") return true;
     if (!row.questionnaireLinkId) return false;
     return row.submissionId !== null;
@@ -140,7 +146,7 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       }
       await replacement(tx, context, input);
       const counted = rows.filter((item) => item.quotaActive && active(item) && item.id !== input.replaceAssetId);
-      if (counted.length >= mediaLimits.perConsultation || context.linkId && counted.filter((item) => item.questionnaireLinkId === context.linkId).length >= mediaLimits.perQuestionnaire) throw new RouteError(409, "MEDIA_LIMIT_REACHED", { detail: "media:limit_reached" });
+      if (counted.length >= mediaLimits.perConsultation || context.linkId && counted.filter(item => item.questionnaireLinkId === context.linkId && item.submissionId === null).length >= mediaLimits.perQuestionnaire) throw new RouteError(409, "MEDIA_LIMIT_REACHED", { detail: "media:limit_reached" });
       if (input.mediaType === "FOOTPRINT" && counted.some((item) => item.mediaType === "FOOTPRINT" && item.laterality === input.laterality)) throw invalid("footprint_slot_occupied");
       const id = newId().toLowerCase();
       const base = `${context.consultation.organizationId}/${context.consultation.id}/${id}`;

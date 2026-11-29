@@ -56,13 +56,13 @@ export const detailPrompts: Record<string, { label: string; when: (answer: strin
 );
 
 // 환자 질문지의 단계입니다. 긴 유형별 질문은 의미 단위로 나누되 문항 ID와 조건은 그대로 둡니다(T04B 제안, O03 문구 확정 전).
-export interface PatientStep { title: string; group: "intro" | "common" | "nail" | "pain" | "photo" | "review"; ids: string[] }
+export interface PatientStep { title: string; group: "common" | "nail" | "pain" | "photo" | "review"; ids: string[] }
 export function patientSteps(nail: boolean, pain: boolean): PatientStep[] {
   return definition.steps
     .filter((step) => step.scope === "all" || step.scope === "common" || (step.scope === "nail" && nail) || (step.scope === "pain" && pain))
     .map((step): PatientStep => ({
-      title: step.kind === "intro" ? "안내와 동의" : step.title,
-      group: step.kind === "intro" ? "intro" : step.kind === "photo" ? "photo" : step.kind === "review" ? "review" : step.scope === "all" ? "common" : step.scope,
+      title: step.title,
+      group: step.kind === "questions" ? (step.scope === "all" ? "common" : step.scope) : step.kind,
       ids: step.questionIds.filter((id) => id !== "C01"),
     }));
 }

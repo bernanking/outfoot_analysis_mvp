@@ -332,10 +332,33 @@ describe("T09 제출 사진 연결", () => {
     await expect(service.submit(submitBody(token,{mediaIds:[key(3)]}),"request")).rejects.toThrow("synthetic");
     expect(state.submissions).toHaveLength(0); expect(state.audits).toHaveLength(0); expect(state.row.link.submittedAt).toBeNull();
   });
-  it("attaches multiple verified consultation photos to a pain-only submission", async () => {
+  it("rejects photo attachments without a nail concern", async () => {
     const {service,state,token}=await setup({mediaReady:true});
-    const result = await service.submit(submitBody(token, { answers: answersFor(["PAIN_INSOLE"]), mediaIds: [key(3), key(4)] }), "request");
+    await routeError(service.submit(submitBody(token, { answers: answersFor(["PAIN_INSOLE"]), mediaIds: [key(3)] }), "request"), 409, "INVALID_STATE");
+    expect(state.calls).not.toContain("attachSubmissionMedia");
+  });
+  it("attaches five verified photos to a combined submission with a nail concern", async () => {
+    const {service,state,token}=await setup({mediaReady:true});
+    const result = await service.submit(submitBody(token, { answers: answersFor(["NAIL", "PAIN_INSOLE"]), mediaIds: [key(3), key(4), key(5), key(6), key(7)] }), "request");
     expect(result.status).toBe(201);
     expect(state.calls.filter(call => call === "attachSubmissionMedia")).toHaveLength(1);
+  });
+  it("replaces submitted attachments atomically on an explicit revision and preserves older clients", async () => {
+    const { service, state, token } = await setup({ mediaReady: true });
+    await service.submit(submitBody(token, { mediaIds: [key(3)] }), "initial");
+    const revision = { expectedSubmissionVersion: 1, submissionKey: key(2), revisionMediaIds: [key(4)] };
+    expect((await service.submit(submitBody(token, revision), "edit")).status).toBe(201);
+    expect(state.calls.filter(call => call === "attachSubmissionMedia")).toHaveLength(2);
+    await service.submit(submitBody(token, revision), "same-key-replay");
+    await service.submit(submitBody(token, { expectedSubmissionVersion: 2, submissionKey: key(6), mediaIds: [] }), "older-client");
+    expect(state.calls.filter(call => call === "attachSubmissionMedia")).toHaveLength(2);
+    await service.submit(submitBody(token, { expectedSubmissionVersion: 3, submissionKey: key(7), revisionMediaIds: [] }), "remove-all");
+    expect(state.calls.filter(call => call === "attachSubmissionMedia")).toHaveLength(3);
+  });
+  it("rejects six photos before linking or storing answers", async () => {
+    const { service, state, token } = await setup({ mediaReady: true });
+    await routeError(service.submit(submitBody(token, { mediaIds: [key(3), key(4), key(5), key(6), key(7), key(8)] }), "request"), 400, "VALIDATION_ERROR");
+    expect(state.submissions).toHaveLength(0);
+    expect(state.calls).not.toContain("attachSubmissionMedia");
   });
 });

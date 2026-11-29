@@ -162,8 +162,8 @@ describe("T09 완료·동시성·부분 실패", () => {
     const t = setup(); const reserved = await t.reserve(); vi.mocked(t.storage.inspectAndPromote).mockImplementation(async () => { t.state.consultation.practitionerId = otherId; return { width: 10, height: 20 }; });
     await expect(t.complete(reserved.asset.id)).rejects.toMatchObject({ code: "FORBIDDEN" }); expect(t.state.rows[0]!.state).toBe("PENDING");
     const p = setup(); const publicRow = await p.service.publicReserve({ token, ...request() }, "r");
-    vi.mocked(p.storage.inspectAndPromote).mockImplementation(async () => { p.state.link.submittedAt = at; return { width: 10, height: 20 }; });
-    await expect(p.service.publicComplete({ token, mediaId: publicRow.asset.id }, "r")).rejects.toMatchObject({ code: "QUESTIONNAIRE_ALREADY_SUBMITTED" }); expect(p.state.rows[0]!.state).toBe("PENDING");
+    vi.mocked(p.storage.inspectAndPromote).mockImplementation(async () => { p.state.link.submittedAt = at; p.state.rows[0]!.quotaActive = false; return { width: 10, height: 20 }; });
+    await expect(p.service.publicComplete({ token, mediaId: publicRow.asset.id }, "r")).rejects.toMatchObject({ code: "NOT_FOUND" }); expect(p.state.rows[0]!.state).toBe("PENDING");
   });
   it("검증 오류는 안전한400이며 예약·원본·감사에 손대지 않는다", async () => {
     const t = setup(); const reserved = await t.reserve(); vi.mocked(t.storage.inspectAndPromote).mockRejectedValue(new MediaValidationError("HASH"));
@@ -231,14 +231,18 @@ describe("T09 공개 링크와 사전 제출 원본", () => {
     t.state.link.submittedAt = at; t.state.rows[1]!.submissionId = id(90);
     expect((await t.service.list(owner, cid)).assets).toHaveLength(2); await t.service.download(owner, publicRow.asset.id);
     await expect(t.service.remove(owner, publicRow.asset.id, { version: 2 }, "r")).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(t.service.publicList({ token })).rejects.toMatchObject({ code: "QUESTIONNAIRE_ALREADY_SUBMITTED" });
+    expect((await t.service.publicList({ token })).assets.map(asset => asset.id)).toEqual([publicRow.asset.id]);
+    await expect(t.service.publicRemove({ token, mediaId: publicRow.asset.id, version: 2 }, "r")).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const draft = await t.service.publicReserve({ token, ...request({ requestKey: id(12) }) }, "r");
+    expect((await t.service.publicComplete({ token, mediaId: draft.asset.id }, "r")).status).toBe("READY");
+    expect((await t.service.list(owner, cid)).assets.map(asset => asset.id)).not.toContain(draft.asset.id);
   });
-  it("공개 토큰형식·본문추가값·발도장·최대4개를 검사한다", async () => {
+  it("공개 토큰형식·본문추가값·발도장·최대 5개를 검사한다", async () => {
     const t = setup(); await expect(t.service.publicList({ token: "bad" })).rejects.toMatchObject({ code: "NOT_FOUND" });
     await expect(t.service.publicList({ token, organizationId: org })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     await expect(t.service.publicReserve({ token, ...request({ mediaType: "FOOTPRINT", toeNumber: null }) }, "r")).rejects.toMatchObject({ code: "FORBIDDEN" });
-    for (let n = 10; n < 14; n++) await t.service.publicReserve({ token, ...request({ requestKey: id(n) }) }, "r");
-    await expect(t.service.publicReserve({ token, ...request({ requestKey: id(14) }) }, "r")).rejects.toMatchObject({ code: "MEDIA_LIMIT_REACHED" });
+    for (let n = 10; n < 15; n++) await t.service.publicReserve({ token, ...request({ requestKey: id(n) }) }, "r");
+    await expect(t.service.publicReserve({ token, ...request({ requestKey: id(15) }) }, "r")).rejects.toMatchObject({ code: "MEDIA_LIMIT_REACHED" });
     expect(t.locks).toContain("link");
   });
 });

@@ -6,7 +6,11 @@ export function stepStatusText(key: WorkStepKey, work: ConsultationWorkResponse 
   if (!work && loading) return "확인 중";
   if (key === "intake") return !work ? "확인 불가" : work.consultation.questionnaireLink?.state === "SUBMITTED" ? "제출됨" : work.consultation.questionnaireLink?.state === "ACTIVE" ? "발급됨" : "발급 필요";
   if (key === "questionnaire") return !work ? "확인 불가" : !work.submission ? "제출 대기" : !definitionSupported ? "판정 불가" : (() => { const n = work.safetyFlags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length; return n ? `확인 ${n}` : "확인 완료"; })();   // 재검토 F5: 미지원 정의는 ‘확인 완료’가 아님
-  if (key === "visit") return !work ? "확인 불가" : !work.visit ? "시작 전" : work.visit.completionState === "COMPLETE" ? "확인 완료" : "작성 중";
+  if (key === "visit") {
+    if (!work) return "확인 불가";
+    if (!work.visit) return work.submission && work.permissions.canSave && definitionSupported ? "입력 가능" : "시작 전";
+    return work.visit.completionState === "COMPLETE" ? "확인 완료" : "작성 중";
+  }
   if (loading) return "확인 중";
   if (key === "capture") {
     const c = steps?.capture; if (!c) return "확인 불가";

@@ -24,12 +24,13 @@ const current = computed(() => stepFromRouteName(String(route.name)));
 const detailGroup = computed(() => workProgressSteps.find(step => step.routes.length > 1 && step.routes.some(key => key === current.value)));
 const detailSteps = computed(() => workSteps.filter(step => detailGroup.value?.routes.includes(step.key)));
 const intakeStep = computed(() => current.value === "intake");
-const visitStep = computed(() => current.value === "visit" || current.value === "questionnaire");
+const questionnaireStep = computed(() => current.value === "questionnaire");
+const visitStep = computed(() => current.value === "visit" || questionnaireStep.value);
 const loadText = computed(() => {
   const subject = visitStep.value ? "현재 저장값을" : "공통 상담 정보를";
   return editor.loadState.value === "loading" ? `${subject} 불러오는 중입니다` : editor.loadState.value === "success" ? `${subject} 불러왔습니다` : editor.loadState.value === "failure" ? `${subject} 불러오지 못했습니다` : "";
 });
-const statusText = computed(() => [loadText.value, visitStep.value ? editor.saveText.value : ""].filter(Boolean).join(" · "));
+const statusText = computed(() => [loadText.value, current.value === "visit" ? editor.saveText.value : ""].filter(Boolean).join(" · "));
 const readOnly = computed(() => visitStep.value && (!work.value?.permissions.canSave || editor.denied.value));
 const definitionSupported = computed(() => !!editor.definition.value);
 let disposed = false; let stepRequest = 0;
@@ -58,6 +59,18 @@ async function flushRefresh(): Promise<void> {
   finally { refreshing = false; if (refreshQueued) void flushRefresh(); }
 }
 watch([editor.reloading, editor.saving], () => { void flushRefresh(); });
+watch(current, step => {
+  if (step === "visit" && work.value && !work.value.visit && !editor.dirty.value) refreshWork();
+});
+const awaitingQuestionnaire = computed(() => visitStep.value && !editor.gone.value && !work.value?.submission
+  && work.value?.consultation.questionnaireLink?.state === "ACTIVE");
+watch(awaitingQuestionnaire, (waiting, _previous, onCleanup) => {
+  if (!waiting) return;
+  const timer = window.setInterval(() => {
+    if (!document.hidden && !editor.reloading.value) refreshWork();
+  }, 5000);
+  onCleanup(() => window.clearInterval(timer));
+});
 watch(work, () => { void reloadSteps(); });
 watch(() => session.status, status => { if (status !== "authenticated") { refreshQueued = false; stepRequest++; steps.value = null; stepsFailed.value = false; stepsLoading.value = false; } }, { flush: "sync" });
 provide(visitEditorKey, editor);
@@ -116,9 +129,9 @@ onUnmounted(() => { disposed = true; refreshQueued = false; stepRequest++; obser
             <RouterLink v-for="step in detailSteps" :key="step.key" class="text-link" :to="step.path(consultationId)">{{ step.label }}</RouterLink>
           </nav>
           <div v-if="work" class="workspace-tools" data-test="workspace-tools">
-            <UiStatusBadge v-if="readOnly" label="조회 전용" tone="neutral" />
-            <span ref="status" tabindex="-1" class="save-status" :class="{ 'sr-only': !statusText }" role="status">{{ statusText }}</span>
-            <button v-if="visitStep" class="secondary-button" data-test="reload-work" type="button" :disabled="editor.saving.value" :aria-disabled="editor.reloading.value || undefined" :aria-busy="editor.reloading.value || undefined" @click="reloadFromUI">현재 저장값 불러오기</button>
+            <UiStatusBadge v-if="readOnly && !questionnaireStep" label="조회 전용" tone="neutral" />
+            <span ref="status" tabindex="-1" class="save-status" :class="{ 'sr-only': questionnaireStep || !statusText }" role="status">{{ statusText }}</span>
+            <button v-if="current === 'visit'" class="secondary-button" data-test="reload-work" type="button" :disabled="editor.saving.value" :aria-disabled="editor.reloading.value || undefined" :aria-busy="editor.reloading.value || undefined" @click="reloadFromUI">현재 저장값 불러오기</button>
           </div>
           <UiNotice v-if="work && currentness === 'STALE'" data-test="stale-work" live tone="warning" title="마지막으로 불러온 값입니다">
             <template v-if="visitStep">현재 저장값을 확인하지 못했습니다. 아래 기록은 바뀌었을 수 있으며 다시 불러올 때까지 방문 기록을 저장할 수 없습니다.</template>

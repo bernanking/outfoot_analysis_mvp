@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mediaLimits } from "./media.ts";
 import { workQueueKeySchema } from "./workQueue.ts";
 export * from "./workQueue.ts";
 export * from "./adminAttention.ts";
@@ -644,6 +645,8 @@ export type PublicQuestionnaireState = z.infer<typeof publicQuestionnaireStateSc
 
 export const publicQuestionnaireOpenRequestSchema = z.strictObject({ token: questionnaireTokenSchema });
 export type PublicQuestionnaireOpenRequest = z.input<typeof publicQuestionnaireOpenRequestSchema>;
+const questionnaireMediaIdsSchema = z.array(z.uuid().transform(id => id.toLowerCase()))
+  .max(mediaLimits.perQuestionnaire).refine(ids => new Set(ids).size === ids.length);
 export const publicQuestionnaireOpenResponseSchema = z.object({
   state: publicQuestionnaireStateSchema,
   /** 작성 또는 수정 단계에 사용하는 질문지 정의 버전입니다. */
@@ -655,7 +658,7 @@ export const publicQuestionnaireOpenResponseSchema = z.object({
   /** REVOKED일 때 사유(재발급이면 새 링크가 있음). */
   revokeReason: questionnaireLinkRevokeReasonSchema.nullable(),
   /** 유효한 링크에서만 그 상담의 최신 제출을 수정할 수 있습니다. */
-  revision: z.object({ version: z.int().positive(), answers: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.number(), z.boolean()])) }).optional(),
+  revision: z.object({ version: z.int().positive(), answers: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.number(), z.boolean()])), mediaIds: questionnaireMediaIdsSchema.optional() }).optional(),
 });
 export type PublicQuestionnaireOpenResponse = z.infer<typeof publicQuestionnaireOpenResponseSchema>;
 
@@ -669,7 +672,9 @@ export const publicQuestionnaireSubmitRequestSchema = z.strictObject({
   definitionVersion: z.string().min(1).max(64),
   /** 문항 ID → 답. 형식·분기·필수·허용값은 서버가 같은 버전 정의로 다시 검증합니다. */
   answers: z.record(z.string().max(40), z.unknown()),
-  mediaIds: z.array(z.uuid().transform(v => v.toLowerCase())).max(4).refine(v => new Set(v).size === v.length).default([]),
+  mediaIds: questionnaireMediaIdsSchema.default([]),
+  // Earlier clients sent an empty mediaIds array when editing answers. Only explicit revisionMediaIds changes attachments.
+  revisionMediaIds: questionnaireMediaIdsSchema.optional(),
 });
 export type PublicQuestionnaireSubmitRequest = z.input<typeof publicQuestionnaireSubmitRequestSchema>;
 export const publicQuestionnaireSubmitResponseSchema = z.object({ submittedAt: z.iso.datetime({ offset: true }), created: z.boolean() });
@@ -703,7 +708,7 @@ export type VisitRecord = z.infer<typeof visitRecordSchema>;
 export const consultationSubmissionSchema = z.object({
   id: z.uuid(), definitionVersion: z.string().min(1).max(64), answers: visitAnswersSchema,
   submittedAt: z.iso.datetime({ offset: true }),
-  mediaIds: z.array(z.uuid()).max(4).optional(),
+  mediaIds: z.array(z.uuid()).max(mediaLimits.perQuestionnaire).optional(),
 });
 export type ConsultationSubmission = z.infer<typeof consultationSubmissionSchema>;
 export const safetyFlagSchema = z.object({

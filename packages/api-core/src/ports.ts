@@ -388,6 +388,7 @@ export interface QuestionnaireSubmissionRecord {
   submittedAt: string;
   revision?: number;
   answers?: Record<string, unknown>;
+  mediaIds?: readonly string[];
 }
 
 /**
@@ -405,9 +406,9 @@ export interface PublicQuestionnaireTransaction {
   insertSubmission(input: {
     id: string; organizationId: string; consultationId: string; linkId: string; definitionVersion: string; submissionKey: string; answers: Record<string, unknown>; expectedRevision?: number;
   }): Promise<QuestionnaireSubmissionRecord>;
-  /** T09: 잠근 링크의 READY 사진만 검증한 뒤 제출에 불변 연결. 실패 시 false/예외로 전체 제출 롤백. */
-  validateSubmissionMedia?(input: { organizationId: string; consultationId: string; linkId: string; mediaIds: readonly string[] }): Promise<boolean>;
-  attachSubmissionMedia?(input: { organizationId: string; consultationId: string; linkId: string; submissionId: string; mediaIds: readonly string[] }): Promise<void>;
+  /** 현재 제출의 기존 사진과 잠근 링크의 새 READY 사진만 검증. 실패 시 전체 제출을 롤백합니다. */
+  validateSubmissionMedia?(input: { organizationId: string; consultationId: string; linkId: string; submissionId?: string; mediaIds: readonly string[] }): Promise<boolean>;
+  attachSubmissionMedia?(input: { organizationId: string; consultationId: string; linkId: string; submissionId: string; replace?: boolean; mediaIds: readonly string[] }): Promise<void>;
   /** 링크에 제출 시각을 기록하고 그 시각을 돌려줍니다(제출 행이 먼저 있어야 함, DB 트리거도 확인). */
   markLinkSubmitted(linkId: string): Promise<string>;
   /** 같은 기관·상담의 기존 환자 선택 유형만 읽습니다(시술자 확인 유형 제외). 열린 링크 잠금 뒤 호환 집합 판정에 씁니다. */

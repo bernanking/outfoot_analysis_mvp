@@ -113,9 +113,8 @@ export const questionnaireV1: QuestionnaireDefinition = {
   status: "DRAFT_REVIEW_REQUIRED",
   questions,
   fields,
-  // 사진은 상담 유형에 관계없이 답변 확인 전에 선택 첨부합니다.
+  // 발톱 유형의 사진은 답변 확인 전에 선택 첨부합니다.
   steps: [
-    { title: "안내", kind: "intro", scope: "all", questionIds: [] },
     { title: "상담 내용", kind: "questions", scope: "common", questionIds: ["C01", "C02", "C03", "C04"] },
     { title: "안전 확인", kind: "questions", scope: "common", questionIds: ["C05", "C06", "C07", "C08", "C09", "C10"] },
     { title: "생활과 목표", kind: "questions", scope: "common", questionIds: ["C11", "C12", "C13"] },
@@ -125,7 +124,7 @@ export const questionnaireV1: QuestionnaireDefinition = {
     { title: "불편 부위와 느낌", kind: "questions", scope: "pain", questionIds: pain.slice(0, 5) },
     { title: "생활 속 불편", kind: "questions", scope: "pain", questionIds: pain.slice(5, 10) },
     { title: "신발과 인솔", kind: "questions", scope: "pain", questionIds: pain.slice(10) },
-    { title: "상담 부위 사진", kind: "photo", scope: "all", questionIds: [] },
+    { title: "상담 부위 사진", kind: "photo", scope: "nail", questionIds: [] },
     { title: "답변 확인", kind: "review", scope: "all", questionIds: [] },
   ],
 };

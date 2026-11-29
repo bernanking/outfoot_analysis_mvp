@@ -58,7 +58,7 @@ export interface QuestionnaireQuestion {
 
 export interface QuestionnaireStep {
   title: string;
-  kind: "intro" | "questions" | "photo" | "review";
+  kind: "questions" | "photo" | "review";
   scope: QuestionScope | "all";
   /** 이 단계에 보이는 문항 ID(상담 내용 단계의 C01은 화면이 따로 그림). */
   questionIds: readonly string[];

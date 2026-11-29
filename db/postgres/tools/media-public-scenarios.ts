@@ -21,11 +21,30 @@ export async function publicMediaScenarios(x:Awaited<ReturnType<typeof createMed
   assert.equal((await x.call('/media/'+mediaId+'/download')).status,404);
   assert.equal((await call('list',{token:'invalid'})).status,404);
  });
- await check('actual public submission binds ready photo atomically and closes link mutations',async()=>{
-  const r=await x.call('/public/questionnaire/submit','POST',{token:link.token,submissionKey:randomUUID(),definitionVersion:currentQuestionnaire.version,answers:syntheticAnswers('M04B',['NAIL','PAIN_INSOLE']),mediaIds:[mediaId]},'');assert.equal(r.status,201);
-  for(const action of ['list','download','complete'])assert.equal((await call(action,{token:link.token,...(action==='list'?{}:{mediaId})})).status,409);
+ const submission={token:link.token,submissionKey:randomUUID(),definitionVersion:currentQuestionnaire.version,answers:syntheticAnswers('M04B',['NAIL','PAIN_INSOLE']),mediaIds:[mediaId]};
+ const submit=(body:unknown)=>x.call('/public/questionnaire/submit','POST',body,'');
+ await check('actual public submission protects the current attachment and permits editing',async()=>{
+  assert.equal((await submit(submission)).status,201);
+  assert.deepEqual((await call('list',{token:link.token})).json.data.assets.map((a:{id:string})=>a.id),[mediaId]);
+  assert.equal((await call('download',{token:link.token,mediaId})).status,200);
+  assert.equal((await call('remove',{token:link.token,mediaId,version:2})).status,403);
   assert.equal((await x.call('/media/'+mediaId+'/download')).status,200);
   assert.equal((await x.call('/media/'+mediaId,'DELETE',{version:2})).status,403);
+ });
+ await check('revising attaches the replacement, retires the removed photo and replays idempotently',async()=>{
+  const r=await call('upload-request',{...b,requestKey:randomUUID()});assert.equal(r.status,200);
+  const replacement=r.json.data.asset.id;await x.track();
+  assert.equal((await call('transfer',{token:link.token,mediaId:replacement,base64:x.png.toString('base64')})).status,200);
+  assert.equal((await call('complete',{token:link.token,mediaId:replacement})).status,200);
+  assert.equal((await x.call('/media/'+replacement+'/download')).status,404);
+  const revision={token:link.token,submissionKey:randomUUID(),definitionVersion:currentQuestionnaire.version,
+    expectedSubmissionVersion:1,answers:submission.answers,revisionMediaIds:[replacement]};
+  assert.equal((await submit(revision)).status,201);
+  assert.equal((await submit(revision)).status,200);
+  assert.equal((await submit({...revision,submissionKey:randomUUID()})).status,409);
+  assert.deepEqual((await x.call('/consultations/'+c.id+'/work')).json.data.submission.mediaIds,[replacement]);
+  assert.equal((await x.call('/media/'+mediaId+'/download')).status,404);
+  assert.equal((await x.call('/media/'+replacement+'/download')).status,200);
  });
  await check('revoked link cannot transfer pending bytes or mint read authority',async()=>{
   const r=await call('upload-request',{...b,token:other.token,requestKey:randomUUID()});assert.equal(r.status,200);await x.track();

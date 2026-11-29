@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
-import { fetchMediaBlob } from "../../services/media";
+import { fetchMediaBlob, type MediaAccess } from "../../services/media";
 
-const props = defineProps<{ token: string; assetId: string; label: string }>();
+const props = defineProps<{ access: MediaAccess; assetId: string; label: string }>();
 const url = ref<string | null>(null);
 const failed = ref(false);
 
-watch([() => props.token, () => props.assetId], async ([token, assetId], _previous, onCleanup) => {
+watch([
+  () => props.access.kind,
+  () => props.access.kind === "public" ? props.access.token : props.access.consultationId,
+  () => props.assetId,
+], async ([, , assetId], _previous, onCleanup) => {
+  const access = { ...props.access };
   const abort = new AbortController();
   let previewUrl: string | undefined;
   url.value = null;
@@ -16,7 +21,7 @@ watch([() => props.token, () => props.assetId], async ([token, assetId], _previo
     if (previewUrl) URL.revokeObjectURL(previewUrl);
   });
   try {
-    const blob = await fetchMediaBlob({ kind: "public", token }, assetId, abort.signal);
+    const blob = await fetchMediaBlob(access, assetId, abort.signal);
     if (abort.signal.aborted) return;
     previewUrl = URL.createObjectURL(blob);
     url.value = previewUrl;
@@ -28,7 +33,7 @@ watch([() => props.token, () => props.assetId], async ([token, assetId], _previo
 
 <template>
   <img v-if="url" class="media-inline-preview" :src="url" :alt="label">
-  <p v-else-if="failed" class="field-help">미리보기를 불러오지 못했습니다.</p>
+  <span v-else-if="failed" class="field-help">미리보기를 불러오지 못했습니다.</span>
 </template>
 
 <style scoped>
