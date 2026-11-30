@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 // T09/P46~P48 구현 제안. 파일 식별자는 서버 UUID이며 파일명/경로를 권한 근거로 받지 않습니다.
-export const mediaLimits = { maxBytes: 10 * 1024 * 1024, maxPixels: 40_000_000, perConsultation: 20, perQuestionnaire: 5, pendingMinutes: 30, downloadSeconds: 60 } as const;
+const photoLimit = 5;
+export const mediaLimits = { maxBytes: 10 * 1024 * 1024, maxPixels: 40_000_000, perConsultation: 20, perQuestionnaire: photoLimit, perVisitPhotos: photoLimit, pendingMinutes: 30, downloadSeconds: 60 } as const;
 export const mediaTypeSchema = z.enum(["FOOT_PHOTO", "NAIL_PHOTO", "FOOTPRINT"]);
 export const mediaLateralitySchema = z.enum(["LEFT", "RIGHT", "UNSPECIFIED"]);
 export const mediaQualitySchema = z.enum(["NEEDS_REVIEW", "USABLE", "UNUSABLE"]);

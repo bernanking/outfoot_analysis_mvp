@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import PrimeVue from "primevue/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConsultationSubmission, VisitRecord } from "@outfoot/contracts";
-import { currentQuestionnaire, validateAnswers } from "@outfoot/questionnaire-definitions";
+import { currentQuestionnaire } from "@outfoot/questionnaire-definitions";
 import OriginalAnswers from "./OriginalAnswers.vue";
 import { workFixture, workId, workTime } from "../../test/workFixtures";
 import { signInForTest, syntheticMe } from "../../test/session";
@@ -51,45 +51,6 @@ beforeEach(() => {
 afterEach(() => { mounted.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = ""; vi.restoreAllMocks(); });
 
 describe("사전답변 읽기 전용 재구성", () => {
-  it("원답의 주의 후보만 모으고 방문에서 바뀐 값으로 후보를 추가하거나 없애지 않는다", async () => {
-    const original = submission(); const stored = visit();
-    expect(validateAnswers(currentQuestionnaire, original.answers).ok).toBe(true);
-    stored.confirmations.C05 = { status: "CONFIRMED", value: ["없음"], reason: "합성 방문 정정", note: "별도 확인 메모" };
-    stored.confirmations.C06 = { status: "CONFIRMED", value: ["색 변화"], reason: "합성 방문 추가 확인", note: "별도 메모" };
-    const before = JSON.stringify({ original, stored });
-    const wrapper = await mountAnswers(original, stored);
-    expect(wrapper.find('[data-test="to-confirm"]').exists()).toBe(true);
-    const top = wrapper.get('[data-test="to-confirm"]');
-    expect(top.get("h3").text()).toBe("원답 기반 확인 후보 2 · 미확인 1"); expect(top.text()).toContain("진단이 아닙니다");
-    expect(top.findAll("li")[0]!.text()).toContain("확인됨");
-    expect(top.findAll("li")[1]!.text()).toContain("미확인");
-    expect(top.text()).toContain("출혈, 고름"); expect(top.text()).not.toContain("색 변화");
-    expect(wrapper.findAll('a[href*="#confirmation-"]').map(link => link.attributes("href"))).toEqual([`${base}/visit#confirmation-C05`, `${base}/visit#confirmation-C09`]);
-    expect(wrapper.get('[data-field-id="C05"] .original-value').text()).toBe("출혈, 고름");
-    expect(wrapper.get('[data-field-id="C05"] .confirmed-value').text()).toContain("방문 확인값: 없음");
-    expect(JSON.stringify({ original, stored })).toBe(before);
-  });
-  it("저장된 확인 상태가 바뀌면 원답 후보를 유지하고 항목 상태와 미확인 수를 갱신한다", async () => {
-    const original = submission(); const stored = visit();
-    stored.confirmations.C05 = { status: "CONFIRMED", value: ["출혈", "고름"], reason: "", note: "합성 확인 메모" };
-    stored.confirmations.C09 = { status: "UNCONFIRMED", reason: "", note: "확인 전 합성 메모" };
-    const confirmed = { ...stored, confirmations: { ...stored.confirmations,
-      C09: { status: "CONFIRMED" as const, value: ["항응고·항혈소판"], reason: "", note: "합성 확인 메모" },
-    } };
-    const before = JSON.stringify({ original, stored, confirmed });
-    const wrapper = await mountAnswers(original, stored); const top = wrapper.get('[data-test="to-confirm"]');
-    expect(top.get("h3").text()).toBe("원답 기반 확인 후보 2 · 미확인 1");
-    expect(top.findAll("li")[0]!.text()).toContain("확인됨");
-    expect(top.findAll("li")[1]!.text()).toContain("미확인");
-    await wrapper.setProps({ visit: confirmed });
-    expect(top.get("h3").text()).toBe("원답 기반 확인 후보 2 · 미확인 0");
-    expect(top.findAll("li").every(item => item.text().includes("확인됨"))).toBe(true);
-    await wrapper.setProps({ visit: null });
-    expect(top.get("h3").text()).toBe("원답 기반 확인 후보 2 · 미확인 2");
-    expect(top.findAll("li").every(item => item.text().includes("미확인"))).toBe(true);
-    expect(top.findAll("a").map(link => link.attributes("href"))).toEqual([`${base}/visit#confirmation-C05`, `${base}/visit#confirmation-C09`]);
-    expect(JSON.stringify({ original, stored, confirmed })).toBe(before);
-  });
   it("고객의 답변 확인과 같은 순서의 카드를 모두 펼쳐 원답을 읽기 전용으로 표시한다", async () => {
     const wrapper = await mountAnswers();
     const cards = wrapper.findAll(".review-section");
@@ -126,8 +87,7 @@ describe("사전답변 읽기 전용 재구성", () => {
   it("원답에 후보가 없으면 확인 링크를 만들지 않고 정상 판정으로 바꾸지 않는다", async () => {
     const original = submission(); original.answers.C05 = ["없음"]; original.answers.C09 = ["없음"]; original.mediaIds = [];
     const wrapper = await mountAnswers(original);
-    expect(wrapper.find('[data-test="to-confirm"]').exists()).toBe(true);
-    expect(wrapper.get('[data-test="to-confirm"] h3').text()).toBe("원답 기반 확인 후보 0 · 미확인 0");
+    expect(wrapper.find('[data-test="to-confirm"]').exists()).toBe(false);
     expect(wrapper.findAll('a[href*="#confirmation-"]')).toHaveLength(0);
     expect(wrapper.text()).not.toContain("정상 판정");
     expect(wrapper.text()).toContain("질문지에 첨부한 사진이 없습니다"); expect(listMedia).not.toHaveBeenCalled();
@@ -147,10 +107,6 @@ describe("사전답변 읽기 전용 재구성", () => {
     const wrapper = await mountAnswers(original, stored);
     expect(wrapper.text()).toContain("저장된 추가 유형 방문 답변 · 원답과 별도 기록"); expect(wrapper.text()).toContain("열감");
     expect(wrapper.text()).toContain("정정 후 추가 확인 항목"); expect(wrapper.text()).toContain("합성 부위와 시기"); expect(wrapper.text()).toContain("합성 확인 시술자");
-    expect(wrapper.find('[data-test="to-confirm"]').exists()).toBe(true);
-    const top = wrapper.get('[data-test="to-confirm"]');
-    expect(top.find('a[href$="#confirmation-P08"]').exists()).toBe(false);
-    expect(top.find('a[href$="#confirmation-C07"]').exists()).toBe(false);
-    expect(top.text()).not.toContain("합성 부위와 시기");
+    expect(wrapper.find('[data-test="to-confirm"]').exists()).toBe(false);
   });
 });

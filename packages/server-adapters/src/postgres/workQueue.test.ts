@@ -57,6 +57,16 @@ describe("작업함 SQL 생성/응답 매핑(실제 DB 아님)", () => {
     expect(link(count)).toContain("l.expires_at <= clock_timestamp()");
     expect(link(count)).toContain("l.organization_id = c.organization_id and l.consultation_id = c.id order by l.created_at desc, l.id desc limit 1");
   });
+  it.each(["VISIT", "FOOTPRINT", "ANALYSIS"] as const)("목록 단계 %s는 표시값과 같은 기준으로 페이지 제한 전에 거른다", async stage => {
+    const { sql, queries } = recordingSql();
+    await createPostgresConsultationStore(sql).search({ organizationId: org, status: stage, limit: 3 });
+    const query = queries[0]!;
+    expect(query.text).toContain('progress.stage as "progressStage"');
+    expect(query.text).toContain("v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1");
+    expect(query.text).toContain("j.organization_id = c.organization_id and j.consultation_id = c.id");
+    expect(query.text).toMatch(/progress.stage = \?.*order by c.created_at desc, c.id desc limit \?$/);
+    expect(query.parameters).toEqual([org, stage, 3]);
+  });
   it("빈 집계도 다섯 묶음의 0을 반환한다", async () => {
     const { sql } = recordingSql();
     expect(await createPostgresConsultationStore(sql).queueCounts(org, me)).toEqual({ LINK_NEEDED: 0, AWAITING_QUESTIONNAIRE: 0, READY_FOR_VISIT: 0, IN_VISIT: 0, ANALYSIS_REVIEW: 0 });

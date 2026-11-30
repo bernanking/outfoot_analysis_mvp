@@ -14,6 +14,7 @@ import UiEmptyState from "../ui/UiEmptyState.vue";
 import AnalysisJobHistory from "./AnalysisJobHistory.vue";
 import { jobStateLabel, analysisErrorText } from "./analysisPresentation";
 
+const emit = defineEmits<{ changed: [] }>();
 const props = defineProps<{ consultationId: string }>();
 const session = useSessionStore(), requests = useAiRequestsStore();
 const data = ref<AiJobsResponse | null>(null), selectedId = ref("");
@@ -40,6 +41,8 @@ async function load() {
     if (!valid(gen, id)) return;
     // 서비스 계약 외에도 현재 요청의 상담에 속한 응답인지 확인합니다.
     if (next.jobs.some(job => job.consultationId !== id)) throw new Error("상담 응답 불일치");
+    const priorJob = data.value?.jobs[0];
+    if (data.value && (priorJob?.id !== next.jobs[0]?.id || priorJob?.status !== next.jobs[0]?.status)) emit("changed");
     data.value = next; fresh.value = true;
     const recovered = next.jobs.find(job => job.idempotencyKey === pending.value?.idempotencyKey);
     if (recovered) { requests.clear(id); selectedId.value = recovered.id; }
@@ -64,6 +67,7 @@ async function submit(retryOf: string | null = null, recover = false) {
     if (next.job.consultationId !== id || next.job.idempotencyKey !== body.idempotencyKey) throw new Error("작업 응답 불일치");
     requests.clear(id);
     if (data.value) data.value.jobs = [next.job, ...data.value.jobs.filter(job => job.id !== next.job.id)].slice(0, 20);
+    emit("changed");
     selectedId.value = next.job.id; retryTarget.value = null; acknowledged.value = false;
   } catch (cause) {
     if (!valid(gen, id)) return;

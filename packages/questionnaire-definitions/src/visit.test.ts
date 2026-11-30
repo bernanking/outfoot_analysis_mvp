@@ -3,6 +3,20 @@ import { currentQuestionnaire, deriveSafetyFlags, sameVisitValue, validateVisitP
 const submission = { definitionVersion: currentQuestionnaire.version, answers: { C01: ["NAIL"], C02: "합성 주호소", C04: 0, C05: ["출혈"], C06: ["없음"] } };
 const draft = (): VisitInput => ({ completionState: "DRAFT", confirmedTypes: ["NAIL"], fields: {}, additionalAnswers: {}, confirmations: {} });
 describe("방문 입력·주의 항목", () => {
+  it("방문 완료에 사전질문 재확인이나 추가 유형의 새 설문을 요구하지 않는다", () => {
+    const result = validateVisitPayload({ ...draft(), completionState: "COMPLETE", confirmedTypes: ["NAIL", "PAIN_INSOLE"] }, submission);
+    expect(result.fieldErrors["fields.V02"]).toBeDefined();
+    expect(Object.keys(result.fieldErrors).every(key => key.startsWith("fields."))).toBe(true);
+    expect(deriveSafetyFlags(submission, null)[0]?.values).toEqual(["출혈"]);
+  });
+  it.each(["의료기관 우선", "보류"])("%s 선택으로 방문을 완료하려면 진행 이유와 안전 안내가 모두 필요하다", decision => {
+    const visit: VisitInput = { ...draft(), completionState: "COMPLETE", fields: { V10: decision, V10_REASON: "결정 이유" } };
+    expect(validateVisitPayload(visit, submission).fieldErrors["fields.V10_SAFETY"]).toBeDefined();
+    const fields = { ...visit.fields, V10_SAFETY: "기록한 안내" };
+    const result = validateVisitPayload({ ...visit, fields }, submission);
+    expect(result.fieldErrors["fields.V10_SAFETY"]).toBeUndefined();
+    expect(result.fieldErrors["fields.V10_REASON"]).toBeUndefined();
+  });
   it("작성 중에는 부분 저장하고 점수 0을 유효값으로 보존한다", () => expect(validateVisitPayload({ ...draft(), fields: { V04: 0 } },submission).valid).toBe(true));
   it("필수입력은 확인 완료에서 검사한다", () => { const r=validateVisitPayload({ ...draft(), completionState:"COMPLETE",fields:{V04:0}},submission); expect(r.valid).toBe(false); expect(r.fieldErrors["fields.V02"]).toBeDefined(); expect(r.fieldErrors["fields.V04"]).toBeUndefined(); });
   it("미선택 유형·알 수 없는 항목·점수 범위를 거부한다", () => { const r=validateVisitPayload({...draft(),fields:{PV03:"합성",UNKNOWN:"합성",V04:11}},submission); expect(Object.keys(r.fieldErrors)).toEqual(["fields.PV03","fields.UNKNOWN","fields.V04"]); });

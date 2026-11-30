@@ -26,7 +26,7 @@ const messages = {
     <template v-else>
       <UiNotice v-if="value?.provenance.kind === 'MOCK'" tone="warning" title="합성 mock 분석 · 실제 측정 아님">업무 흐름 확인을 위한 합성 결과입니다. 실제 이미지 관찰·측정이나 임상 판정을 수행하지 않았습니다.</UiNotice>
       <UiStatusBadge v-bind="jobStateLabel(value?.status ?? 'NOT_CONFIGURED', currentness, true)" />
-      <p v-if="!value">분석 공급자가 연결되지 않았습니다. 측정값이 없습니다. 사진 등록과 품질 확인은 사진·발도장 단계에서 계속할 수 있습니다.</p>
+      <p v-if="!value">분석 공급자가 연결되지 않았습니다. 측정값이 없습니다. 이 화면에서 발도장을 등록하고 품질을 확인할 수 있습니다.</p>
       <p v-else-if="value.error">{{ messages[value.error.code] }}</p>
       <template v-if="value">
         <UiNotice v-if="currentness === 'STALE'" tone="warning" title="오래된 입력">이 결과를 최신 결과로 확정할 수 없습니다.</UiNotice>

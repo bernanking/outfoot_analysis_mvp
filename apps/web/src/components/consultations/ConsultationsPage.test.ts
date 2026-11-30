@@ -185,16 +185,16 @@ describe("상담 목록(S02): 실제 API 연결", () => {
     expect(lastSearch(api).body).toMatchObject({ concernType: "ALL" });
   });
 
-  it("상태 칩 5개와 상세 필터를 함께 표시하고 미제출 검색어는 칩 선택으로 보내지 않는다", async () => {
+  it("상태 칩 6개와 상세 필터를 함께 표시하고 미제출 검색어는 칩 선택으로 보내지 않는다", async () => {
     const { wrapper, api } = await openApp("/consultations", { role: "ADMIN" });
-    expect(wrapper.findAll('.filter-chips input[type="radio"]').map(input => input.attributes("value"))).toEqual(["ALL", "INTAKE", "QUESTIONNAIRE", "IN_VISIT", "ANALYSIS"]);
-    expect(wrapper.findAll(".filter-chips .choice-label").map(label => label.text())).toEqual(["전체", "접수", "사전질문", "방문상담", "AI 종합분석"]);
+    expect(wrapper.findAll('.filter-chips input[type="radio"]').map(input => input.attributes("value"))).toEqual(["ALL", "INTAKE", "QUESTIONNAIRE", "VISIT", "FOOTPRINT", "ANALYSIS"]);
+    expect(wrapper.findAll(".filter-chips .choice-label").map(label => label.text())).toEqual(["전체", "접수", "사전질문", "방문상담", "족문분석", "AI 종합분석"]);
     expect(wrapper.find(".list-filter-search-options #consultation-assignee-filter").exists()).toBe(true);
     expect(wrapper.find(".list-filter-search-options #consultation-concern-filter").exists()).toBe(true);
     expect(wrapper.find(".list-filter-search-options #consultation-safety-filter").exists()).toBe(true);
     await wrapper.get("#consultation-search").setValue("아직 제출하지 않은 이름");
-    await wrapper.get('.filter-chips input[value="IN_VISIT"]').setValue(); await flushPromises();
-    expect(lastSearch(api).body).toMatchObject({ query: "", status: "IN_VISIT" });
+    await wrapper.get('.filter-chips input[value="FOOTPRINT"]').setValue(); await flushPromises();
+    expect(lastSearch(api).body).toMatchObject({ query: "", status: "FOOTPRINT" });
     await chooseOption(wrapper.get("#consultation-assignee-filter"), "내 담당"); await flushPromises();
     expect(wrapper.get('[aria-label="적용한 상세 조건"]').text()).toContain("담당자 · 내 담당");
   });
@@ -219,9 +219,9 @@ describe("상담 목록(S02): 실제 API 연결", () => {
   });
 
   it.each([
-    ["INTAKE", null, "intake"], ["QUESTIONNAIRE", "ACTIVE", "intake"], ["QUESTIONNAIRE", "SUBMITTED", "visit"],
-    ["IN_VISIT", null, "visit"], ["ANALYSIS_REVIEW", null, "analysis"], ["FINALIZED", null, "result"],
-  ] as const)("%s/%s 행은 %s 단계로 열고 null 주의 건수는 사유를 단정하지 않는다", async (status, link, target) => {
+    ["INTAKE", null, "intake", undefined], ["QUESTIONNAIRE", "ACTIVE", "intake", undefined], ["QUESTIONNAIRE", "SUBMITTED", "visit", undefined],
+    ["IN_VISIT", null, "visit", undefined], ["IN_VISIT", null, "media", "FOOTPRINT"], ["IN_VISIT", null, "analysis", "ANALYSIS"], ["ANALYSIS_REVIEW", null, "analysis", undefined], ["FINALIZED", null, "result", undefined],
+  ] as const)("%s/%s 행은 %s 단계로 열고 null 주의 건수는 사유를 단정하지 않는다", async (status, link, target, progressStage) => {
     const { wrapper } = await openApp("/consultations", { role: "ADMIN" }, fake => {
       const original = fake.fetcher.getMockImplementation()!;
       fake.fetcher.mockImplementation(async (input, init) => {
@@ -229,13 +229,14 @@ describe("상담 목록(S02): 실제 API 연결", () => {
         if (!String(input).endsWith("/consultations/search")) return response;
         const payload = await response.json() as { data: ConsultationSearchResponse };
         const item = payload.data.consultations[0];
-        return new Response(JSON.stringify({ data: { ...payload.data, consultations: [{ ...item, status, questionnaireLink: link ? { state: link, expiresAt: "2026-12-01T00:00:00Z" } : null, safetyFlagCount: null, unreviewedSafetyFlagCount: null }] } }), { status: 200 });
+        return new Response(JSON.stringify({ data: { ...payload.data, consultations: [{ ...item, status, progressStage, questionnaireLink: link ? { state: link, expiresAt: "2026-12-01T00:00:00Z" } : null, safetyFlagCount: null, unreviewedSafetyFlagCount: null }] } }), { status: 200 });
       });
     });
     for (const selector of ["tbody tr", "li.record-card"]) {
       const first = wrapper.get(selector);
       expect(first.get("a.row-link").attributes("href")).toBe(`/consultations/${ids.c101}/${target}`);
       expect(first.findAll("a")).toHaveLength(1);
+      if (progressStage === "FOOTPRINT") expect(first.text()).toContain("족문분석");
       expect(first.text()).toContain("판정 불가");
       expect(first.text()).not.toMatch(/원답 없음|지원하지 않는 질문지/);
     }
@@ -848,7 +849,7 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
       initialStatuses = wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text());
     });
     expect(initialText).not.toContain("공통 상담 정보를 확인하지 못했습니다");
-    expect(initialStatuses).toEqual(Array(4).fill("확인 중"));
+    expect(initialStatuses).toEqual(Array(5).fill("확인 중"));
   });
   it.each([
     [null, false], ["ACTIVE", true], ["SUBMITTED", true], ["EXPIRED", false], ["REVOKED", false],
@@ -928,7 +929,7 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
   it("처음 work 조회가 지연되어도 접수를 렌더하며 변경 후 재조회를 버리지 않는다", async () => {
     const path = `/consultations/${ids.c101}/work`;
     const { wrapper, api } = await openApp(intake, {}, fake => fake.holdNext("GET", path));
-    expect(wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text())).toEqual(Array(4).fill("확인 중"));
+    expect(wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text())).toEqual(Array(5).fill("확인 중"));
     expect(button(wrapper, "질문지 링크 발급")).toBeDefined();
     await button(wrapper, "질문지 링크 발급")!.trigger("click"); await flushPromises();
     api.release("GET", path); await flushPromises();
@@ -941,9 +942,9 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
       fake.holdNext("GET", path); fake.failNext("GET", path, { status: 503, code: "INTERNAL_ERROR" });
     });
     const statuses = () => wrapper.get('[data-test="step-rail"]').findAll("small").map(item => item.text());
-    expect(statuses()).toEqual(Array(4).fill("확인 중"));
+    expect(statuses()).toEqual(Array(5).fill("확인 중"));
     api.release("GET", path); await flushPromises();
-    expect(statuses()).toEqual(["확인 불가", "확인 불가", "확인 불가", "일부 확인 불가"]);
+    expect(statuses()).toEqual(Array(5).fill("확인 불가"));
     await button(wrapper, "공통 정보 다시 불러오기")!.trigger("click"); await flushPromises();
     expect(statuses().slice(0, 3)).toEqual(["발급 필요", "제출 대기", "시작 전"]);
     expect(button(wrapper, "질문지 링크 발급")).toBeDefined();

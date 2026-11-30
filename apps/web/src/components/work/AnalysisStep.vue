@@ -2,7 +2,6 @@
 import { computed, inject } from "vue";
 import { RouterLink } from "vue-router";
 import { workspaceKey, visitEditorKey } from "../workspace/context";
-import FootprintJobsPanel from "./FootprintJobsPanel.vue";
 import AiJobsPanel from "./AiJobsPanel.vue";
 const props = defineProps<{ consultationId: string }>();
 const workspace = inject(workspaceKey);
@@ -27,14 +26,13 @@ const footText = (side: "left" | "right") => stepsLoading.value ? "조회 중" :
         <li>{{ visitText }} <RouterLink v-if="!visitComplete" :to="`${base}/visit`">③ 방문상담에서 확인 →</RouterLink></li>
         <li v-for="(label, side) in { left: '왼쪽', right: '오른쪽' }" :key="side">
           {{ label }} 발도장 {{ footText(side) }}
-          <RouterLink v-if="stepsLoading || !steps?.capture || steps.capture[side] !== 'FILE'" :to="`${base}/media`">사진·발도장에서 확인 →</RouterLink>
+          <RouterLink v-if="stepsLoading || !steps?.capture || steps.capture[side] !== 'FILE'" :to="`${base}/media`">④ 족문분석에서 확인 →</RouterLink>
         </li>
       </ul>
-      <p v-if="!stepsLoading && steps?.capture?.needsQualityCheck" class="field-help">품질 확인 필요 {{ steps.capture.needsQualityCheck }}건 · <RouterLink :to="`${base}/media`">사진·발도장에서 확인 →</RouterLink></p>
+      <p v-if="!stepsLoading && steps?.capture?.needsQualityCheck" class="field-help">품질 확인 필요 {{ steps.capture.needsQualityCheck }}건 · <RouterLink :to="`${base}/media`">④ 족문분석에서 확인 →</RouterLink></p>
       <p class="field-help">표시 기준이며 요청 가능 여부는 서버가 판단합니다. 방문 확인 완료·파일 등록은 분석 허가·품질 합격·임상 승인이 아닙니다.</p>
     </section>
-    <FootprintJobsPanel :consultation-id="consultationId" data-test="footprint-card" />
-    <AiJobsPanel :consultation-id="consultationId" data-test="ai-card" />
+    <AiJobsPanel :consultation-id="consultationId" data-test="ai-card" @changed="workspace.reloadSteps" />
   </div>
 </template>
 <style scoped>

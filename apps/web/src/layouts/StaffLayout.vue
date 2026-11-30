@@ -127,10 +127,7 @@ onUnmounted(() => {
       <a class="skip-link" href="#main-content">본문으로 건너뛰기</a>
       <header class="staff-topbar">
         <button v-if="!captureRoute" ref="menuToggle" class="menu-toggle" type="button" :aria-expanded="menuOpen" aria-controls="staff-menu" aria-label="메뉴 열기" @click="openMenu()">☰</button>
-        <div class="topbar-organization">
-          <span class="organization-name">{{ session.me?.organization.name }}</span><span class="organization-short">OUTFOOT</span>
-          <UiStatusBadge v-if="!connectedScreen" class="preview-badge" label="시안" tone="info" />
-        </div>
+        <UiStatusBadge v-if="!connectedScreen" class="preview-badge" label="시안" tone="info" />
         <div class="topbar-user">
           <span class="current-user" title="로그인한 계정">{{ session.displayName }} · {{ session.roleLabel }}</span>
           <TemporaryPasswordChange />

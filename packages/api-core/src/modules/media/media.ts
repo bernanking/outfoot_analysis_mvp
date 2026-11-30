@@ -146,7 +146,9 @@ export function createMediaService(deps: MediaServiceDeps): MediaService {
       }
       await replacement(tx, context, input);
       const counted = rows.filter((item) => item.quotaActive && active(item) && item.id !== input.replaceAssetId);
-      if (counted.length >= mediaLimits.perConsultation || context.linkId && counted.filter(item => item.questionnaireLinkId === context.linkId && item.submissionId === null).length >= mediaLimits.perQuestionnaire) throw new RouteError(409, "MEDIA_LIMIT_REACHED", { detail: "media:limit_reached" });
+      const visitPhotoLimitReached = access.kind === "STAFF" && input.mediaType !== "FOOTPRINT" && !input.replaceAssetId &&
+        counted.filter(item => item.source === "STAFF" && item.mediaType !== "FOOTPRINT").length >= mediaLimits.perVisitPhotos;
+      if (visitPhotoLimitReached || counted.length >= mediaLimits.perConsultation || context.linkId && counted.filter(item => item.questionnaireLinkId === context.linkId && item.submissionId === null).length >= mediaLimits.perQuestionnaire) throw new RouteError(409, "MEDIA_LIMIT_REACHED", { detail: "media:limit_reached" });
       if (input.mediaType === "FOOTPRINT" && counted.some((item) => item.mediaType === "FOOTPRINT" && item.laterality === input.laterality)) throw invalid("footprint_slot_occupied");
       const id = newId().toLowerCase();
       const base = `${context.consultation.organizationId}/${context.consultation.id}/${id}`;

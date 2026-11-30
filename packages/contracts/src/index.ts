@@ -585,8 +585,10 @@ export type QuestionnaireLinkRevokeResponse = z.infer<typeof questionnaireLinkRe
 export const consultationAssigneesResponseSchema = z.object({ assignees: z.array(z.object({ id: z.uuid(), displayName: z.string().min(1) })) });
 export type ConsultationAssigneesResponse = z.infer<typeof consultationAssigneesResponseSchema>;
 
-/** 목록 상태 필터. ANALYSIS는 분석 검토·종결을 묶고, 저장 상태는 각 값으로 조회할 수 있습니다. */
-export const consultationStatusFilterSchema = z.union([z.enum(["ALL", "OPEN", "CLOSED", "ANALYSIS"]), consultationStatusSchema]);
+/** 상담현황에 표시하는 업무 단계. 저장 상태와 별도로 최신 방문 기록과 분석 요청을 반영합니다. */
+export const consultationProgressStageSchema = z.enum(["INTAKE", "QUESTIONNAIRE", "VISIT", "FOOTPRINT", "ANALYSIS"]);
+export type ConsultationProgressStage = z.infer<typeof consultationProgressStageSchema>;
+export const consultationStatusFilterSchema = z.union([z.enum(["ALL", "OPEN", "CLOSED"]), consultationProgressStageSchema, consultationStatusSchema]);
 export type ConsultationStatusFilter = z.infer<typeof consultationStatusFilterSchema>;
 /**
  * POST /consultations/search. query는 고객 이름 일부 또는 전화번호 전체·뒤 네 자리다. queryMode가 NAME이면 이름만 검색한다.
@@ -606,6 +608,7 @@ export const consultationSearchRequestSchema = z.strictObject({
 export type ConsultationSearchRequest = z.input<typeof consultationSearchRequestSchema>;
 export const consultationListItemSchema = z.object({
   id: z.uuid(),
+  progressStage: consultationProgressStageSchema.optional(),
   sequence: z.int().positive(),
   status: consultationStatusSchema,
   finalDecision: finalDecisionSchema.nullable(),

@@ -1,3 +1,4 @@
+import { refreshVisitWorkspace } from "../../test/refreshVisitWorkspace";
 import { describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import type { ConsultationWorkResponse, WorkStepSummary } from "@outfoot/contracts";
@@ -9,14 +10,13 @@ import { button, deferred, mountWorkspace } from "./workspaceTest";
 
 // 최종본 변경 알림 이후의 공통 정보 갱신 경계. 실제 확정 요청/DB 검증이 아닙니다.
 describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
-  it("방문 STALE의 재조회 버튼들은 같은 이름으로 입력·기준 버전을 보존하며 복구한다", async () => {
+  it("방문 재조회 실패 안내에서 다시 시도하면 입력·기준 버전을 보존한다", async () => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
     await wrapper.get('#visit-V02').setValue("보존할 편집");
     api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline"));
-    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    refreshVisitWorkspace(wrapper); await flushPromises();
     const retry = wrapper.get('[data-test="stale-work"] button');
-    expect(retry.text()).toBe(wrapper.get('[data-test="reload-work"]').text());
-    expect(retry.text()).toBe(wrapper.get('[data-test="work-action-bar"] .secondary-button').text());
+    expect(retry.text()).toBe("다시 시도");
     const fresh = workFixture(); fresh.consultation.version += 1;
     api.getConsultationWork.mockResolvedValueOnce(fresh);
     await retry.trigger("click"); await flushPromises();
@@ -24,53 +24,28 @@ describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
     expect(wrapper.text()).toContain("편집 기준 버전 4은 유지했습니다");
     expect(api.saveConsultationVisit).not.toHaveBeenCalled();
   });
-  it.each(["success", "failure"])("상담 본문 재조회 %s 동안 초점을 유지하고 중복 실행을 막는다", async outcome => {
-    const { wrapper, api } = await mountWorkspace({ route: "visit" });
-    const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
-    const reload = wrapper.get<HTMLButtonElement>('[data-test="reload-work"]'); reload.element.focus();
-    await reload.trigger("click");
-    expect(reload.element.disabled).toBe(false); expect(reload.attributes("aria-disabled")).toBe("true");
-    expect(document.activeElement).toBe(reload.element);
-    await reload.trigger("click"); await reload.trigger("click");
-    expect(api.getConsultationWork).toHaveBeenCalledTimes(2);
-    if (outcome === "success") pending.resolve(workFixture()); else pending.reject(new Error("synthetic offline"));
-    await flushPromises();
-    expect(reload.attributes("aria-disabled")).toBeUndefined(); expect(reload.element.disabled).toBe(false);
-    expect(document.activeElement).toBe(reload.element);
-  });
-  it("재조회 완료는 사용자가 다른 조작으로 옮긴 초점을 되돌리지 않는다", async () => {
-    const { wrapper, api } = await mountWorkspace({ route: "visit" });
-    const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
-    const reload = wrapper.get<HTMLButtonElement>('[data-test="reload-work"]'); reload.element.focus(); await reload.trigger("click");
-    const other = wrapper.get<HTMLAnchorElement>('[data-test="step-rail"] a[href$="/questionnaire"]'); other.element.focus();
-    pending.resolve(workFixture()); await flushPromises(); expect(document.activeElement).toBe(other.element);
-  });
-  it("저장 중 상담 본문 재조회는 기존 native disabled 잠금을 유지한다", async () => {
-    const { wrapper, api } = await mountWorkspace({ route: "visit" });
-    api.saveConsultationVisit.mockReturnValueOnce(new Promise(() => {}));
-    await wrapper.get("#visit-V02").setValue("저장 중 합성 입력");
-    await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
-    const reload = wrapper.get<HTMLButtonElement>('[data-test="reload-work"]');
-    expect(reload.element.disabled).toBe(true); await reload.trigger("click");
-    expect(api.getConsultationWork).toHaveBeenCalledTimes(1);
-  });
   it.each([false, true])("재조회 진행·성공을 status에서 알리며 dirty=%s 입력 상태를 구분한다", async dirty => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
     if (dirty) await wrapper.get("#visit-V02").setValue("유지할 합성 입력");
+    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline"));
+    refreshVisitWorkspace(wrapper); await flushPromises();
     const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
-    await wrapper.get('[data-test="reload-work"]').trigger("click");
+    await wrapper.get('[data-test="stale-work"] button').trigger("click");
     const status = wrapper.get('[data-test="workspace-tools"] [role="status"]');
     expect(status.text()).toContain("현재 저장값을 불러오는 중입니다");
     pending.resolve(workFixture()); await flushPromises();
     expect(status.text()).toContain("현재 저장값을 불러왔습니다");
-    expect(status.text()).toContain(dirty ? "저장하지 않은 변경 있음" : "화면 입력과 저장 기준이 같습니다");
-    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe(dirty ? "유지할 합성 입력" : "");
+    expect(status.text().includes("저장하지 않은 변경 있음")).toBe(dirty);
+    expect(status.text()).not.toContain("저장할 변경 없음");
+    expect((wrapper.get("#visit-V02").element as HTMLTextAreaElement).value).toBe(dirty ? "유지할 합성 입력" : "합성 원답 주호소");
     expect(api.saveConsultationVisit).not.toHaveBeenCalled();
   });
   it("재조회 실패 status는 성공으로 알리지 않는다", async () => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
     api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline"));
-    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    refreshVisitWorkspace(wrapper); await flushPromises();
+    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline"));
+    await wrapper.get('[data-test="stale-work"] button').trigger("click"); await flushPromises();
     const status = wrapper.get('[data-test="workspace-tools"] [role="status"]');
     expect(status.text()).toContain("현재 저장값을 불러오지 못했습니다");
     expect(status.text()).not.toContain("현재 저장값을 불러왔습니다");
@@ -78,25 +53,23 @@ describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
   it.each([
     { selector: '[data-test="stale-work"] button', outcome: "success" },
     { selector: '[data-test="stale-work"] button', outcome: "failure" },
-    { selector: '[data-test="work-action-bar"] .secondary-button', outcome: "success" },
-    { selector: '[data-test="work-action-bar"] .secondary-button', outcome: "failure" },
   ])("$selector 재조회 $outcome는 요청을 중복하지 않고 남은 버튼 또는 안정된 상태에 초점을 둔다", async ({ selector, outcome }) => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
-    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); refreshVisitWorkspace(wrapper); await flushPromises();
     const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
     const retry = wrapper.get<HTMLButtonElement>(selector); retry.element.focus(); await retry.trigger("click");
     expect(retry.element.disabled).toBe(false); expect(retry.attributes("aria-disabled")).toBe("true");
     await retry.trigger("click"); expect(api.getConsultationWork).toHaveBeenCalledTimes(3);
     if (outcome === "success") pending.resolve(workFixture()); else pending.reject(new Error("synthetic offline"));
     await flushPromises();
-    if (outcome === "success") {
+    if (outcome === "success" && selector.includes("stale-work")) {
       expect(retry.element.isConnected).toBe(false);
       expect(document.activeElement).toBe(wrapper.get('[data-test="workspace-tools"] [role="status"]').element);
     } else expect(document.activeElement).toBe(retry.element);
   });
-  it.each(['[data-test="stale-work"] button', '[data-test="work-action-bar"] .secondary-button'])("%s 재조회 뒤 다른 곳으로 이동한 초점을 빼앗지 않는다", async selector => {
+  it.each(['[data-test="stale-work"] button'])("%s 재조회 뒤 다른 곳으로 이동한 초점을 빼앗지 않는다", async selector => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
-    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); refreshVisitWorkspace(wrapper); await flushPromises();
     const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
     const retry = wrapper.get<HTMLButtonElement>(selector); retry.element.focus(); await retry.trigger("click");
     const other = wrapper.get<HTMLAnchorElement>('[data-test="step-rail"] a[href$="/questionnaire"]'); other.element.focus();
@@ -104,7 +77,7 @@ describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
   });
   it("대기 재조회 중 경로를 바꾸면 늦게 끝나도 이전 상태로 초점을 옮기지 않는다", async () => {
     const { wrapper, api, router } = await mountWorkspace({ route: "visit" });
-    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); refreshVisitWorkspace(wrapper); await flushPromises();
     const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
     const retry = wrapper.get<HTMLButtonElement>('[data-test="stale-work"] button'); retry.element.focus(); await retry.trigger("click");
     await router.push("/error"); await flushPromises();
@@ -115,19 +88,19 @@ describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
     await wrapper.get("#visit-V02").setValue("충돌한 합성 입력");
     api.saveConsultationVisit.mockRejectedValueOnce(new ApiError(409, "VERSION_CONFLICT"));
-    await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
+    await button(wrapper, "임시저장").trigger("click"); await flushPromises();
     const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
-    const retry = wrapper.get<HTMLButtonElement>('[data-test="work-action-bar"] .secondary-button'); retry.element.focus(); await retry.trigger("click");
+    const retry = button(wrapper, "저장 기록 비교"); retry.element.focus(); await retry.trigger("click");
     expect(retry.element.disabled).toBe(false); expect(retry.attributes("aria-disabled")).toBe("true");
     await retry.trigger("click"); expect(api.getConsultationWork).toHaveBeenCalledTimes(2);
     if (outcome === "success") pending.resolve(workFixture()); else pending.reject(new Error("synthetic offline"));
-    await flushPromises(); expect(document.activeElement).toBe(retry.element);
+    await flushPromises(); expect(document.activeElement).toBe(wrapper.get('[data-test="workspace-tools"] [role="status"]').element);
     expect(wrapper.get<HTMLTextAreaElement>("#visit-V02").element.value).toBe("충돌한 합성 입력");
     expect(wrapper.text()).toContain("다른 저장 내용과 충돌했습니다"); expect(api.saveConsultationVisit).toHaveBeenCalledOnce();
   });
   it("대기 중 다른 조작에 갔다가 BODY로 초점을 풀어도 재조회가 다시 빼앗지 않는다", async () => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
-    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); refreshVisitWorkspace(wrapper); await flushPromises();
     const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
     const retry = wrapper.get<HTMLButtonElement>('[data-test="stale-work"] button'); retry.element.focus(); await retry.trigger("click");
     const other = wrapper.get<HTMLAnchorElement>('[data-test="step-rail"] a[href$="/questionnaire"]'); other.element.focus(); other.element.blur();
@@ -151,7 +124,7 @@ describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
   });
   it.each(["blank", "return"])("재조회 중 %s 조작은 가장 최근의 초점 의도를 따른다", async intent => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
-    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    api.getConsultationWork.mockRejectedValueOnce(new Error("synthetic offline")); refreshVisitWorkspace(wrapper); await flushPromises();
     const pending = deferred<ConsultationWorkResponse>(); api.getConsultationWork.mockReturnValueOnce(pending.promise);
     const retry = wrapper.get<HTMLButtonElement>('[data-test="stale-work"] button'); retry.element.focus(); await retry.trigger("click");
     if (intent === "blank") { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); retry.element.blur(); }
@@ -216,21 +189,19 @@ describe("작업 공간 검토 보완 F1/F3/F4/F7", () => {
     const { wrapper } = await mountWorkspace({ route: "visit" });
     expect(wrapper.find('[data-test="open-summary"], [data-test="summary-panel"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain("요약·주의");
-    expect(wrapper.get('[data-test="confirmation-progress"]').text()).toContain("주의 필수 확인");
-    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("확인 2");
+    expect(wrapper.find('[data-test="confirmation-progress"]').exists()).toBe(false);
+    expect(wrapper.get("#visit-tab-safety").text()).toBe("주의사항 확인");
+    expect(wrapper.find("#visit-safety #visit-V10_SAFETY").exists()).toBe(true);
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("제출됨");
   });
   it("단계 재조회 중에는 확인 중, 실패 뒤에는 확인 불가이며 이전 성공을 남기지 않는다", async () => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
     const pending = deferred<WorkStepSummary>();
     api.getConsultationWork.mockResolvedValueOnce(workFixture()); api.getWorkSteps.mockReturnValueOnce(pending.promise);
-    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    refreshVisitWorkspace(wrapper); await flushPromises();
     const rail = wrapper.get('[data-test="step-rail"]');
     expect(rail.text()).toContain("확인 중"); expect(rail.text()).not.toContain("확인 불가"); expect(rail.text()).not.toContain("미등록");
-    expect(wrapper.get('[data-test="capture-summary"]').text()).toContain("촬영 상태 확인 중");
-    expect(wrapper.get('[data-test="capture-summary"]').text()).not.toContain("미등록");
     pending.reject(new Error("synthetic offline")); await flushPromises();
-    expect(rail.text()).not.toContain("확인 중"); expect(rail.text()).toContain("일부 확인 불가");
-    expect(wrapper.get('[data-test="capture-summary"]').text()).toContain("촬영 상태 확인 불가");
-    expect(wrapper.get('[data-test="capture-summary"]').text()).not.toContain("미등록");
+    expect(rail.text()).not.toContain("확인 중"); expect(rail.text()).toContain("확인 불가");
   });
 });

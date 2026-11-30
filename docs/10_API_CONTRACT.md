@@ -1,5 +1,9 @@
 # API 계약 초안
 
+## 방문상담 저장 · 2026-11-30
+
+`PUT /consultations/:id/visit`은 방문 유형별 필수 기록으로 완료할 수 있다. 주의 응답이 있거나 방문에서 상담 유형을 추가해도 사전질문 재작성·문항별 확인·메모를 완료 조건에 넣지 않는다. 새 방문 기록은 `additionalAnswers`와 `confirmations`를 빈 객체로 보내며, 기존 기록을 편집할 때는 해당 유형의 저장된 이력을 유지한다. 주의 응답의 표시와 방문 기록 완료 여부는 독립적이다. 의료기관 우선·보류 선택 시 완료에 필요한 추가 필드는 진행 이유(`V10_REASON`)와 안전 안내(`V10_SAFETY`)다.
+
 ## 공개 질문지 수정 제출
 
 `POST /public/questionnaire/open`은 사전질문 단계의 유효한 링크에 최신 제출이 있을 때 `revision: { version, answers }`를 추가한다. 수정 제출은 `POST /public/questionnaire/submit`에 새 `submissionKey`와 조회한 `expectedSubmissionVersion`을 보낸다. 저장된 버전이 달라지면 `409 VERSION_CONFLICT`, 동일 링크·키 재전송은 유효기간 내 기존 처리 결과와 `created=false`다. 고객 식별 정보는 응답에 포함하지 않는다. 새 링크의 유효 기간은 한국시간 발급 시각부터 달력 기준 1개월이다.
@@ -208,7 +212,7 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 
 | 메서드·경로 | 요청 본문 | 성공 응답 `data` | 주요 오류 |
 | --- | --- | --- | --- |
-| POST `/consultations/search` | `{ query?, queryMode?, status?, assignee?, concernType?, safety?, queue?, cursor?, limit? }` — `query`는 고객 이름 일부 또는 전화번호 전체·뒤 네 자리. `queryMode: "NAME"`은 고객 이름만 부분 일치로 조회한다. `status`는 `ALL`·`OPEN`(종결 전)·`CLOSED`·`ANALYSIS`(분석 검토·종결)·단계 하나, `assignee`는 `ALL`·`MINE`·담당자 ID, `queue`는 아래 상태 묶음 5종 중 하나, `limit` 1~50(기본 20) | `{ mode, consultations: [{ id, sequence, status, finalDecision, createdAt, updatedAt, patient, practitioner, concernTypes, questionnaireLink: { state, expiresAt } \| null, canEdit }], nextCursor }` 최근 접수순 | 400(`fieldErrors.query`·`queryMode`·`cursor`·`queue` 등) |
+| POST `/consultations/search` | `{ query?, queryMode?, status?, assignee?, concernType?, safety?, queue?, cursor?, limit? }` — `query`는 고객 이름 일부 또는 전화번호 전체·뒤 네 자리. `queryMode: "NAME"`은 고객 이름만 부분 일치로 조회한다. `status`는 `ALL`·`OPEN`(종결 전)·`CLOSED`·표시 단계(`INTAKE`·`QUESTIONNAIRE`·`VISIT`·`FOOTPRINT`·`ANALYSIS`)·기존 저장 상태, `assignee`는 `ALL`·`MINE`·담당자 ID, `queue`는 아래 상태 묶음 5종 중 하나, `limit` 1~50(기본 20) | `{ mode, consultations: [{ id, sequence, status, finalDecision, createdAt, updatedAt, patient, practitioner, concernTypes, questionnaireLink: { state, expiresAt } \| null, canEdit }], nextCursor }` 최근 접수순 | 400(`fieldErrors.query`·`queryMode`·`cursor`·`queue` 등) |
 | POST `/consultations/queue-summary` | `{ scope: "MINE" \| "ORGANIZATION" }`만 허용 | `{ scope, counts: { LINK_NEEDED, AWAITING_QUESTIONNAIRE, READY_FOR_VISIT, IN_VISIT, ANALYSIS_REVIEW }, total }` — 다섯 건수 모두 정수·0 이상, `total`은 합계 | 400 `VALIDATION_ERROR`, 401 `AUTH_INVALID`, 403 `ACCOUNT_DISABLED`; 조회 실패는 5xx이며 0건 성공으로 바꾸지 않음 |
 | POST `/patients/:patientId/consultations` | `{ practitionerId?, expectedSequence, requestKey }` — 시술자만 접수 가능. `practitionerId`는 생략 또는 본인 ID, 담당자는 로그인한 시술자 | 201 `{ consultation, created: true }`, 같은 요청(같은 `requestKey`·환자·최초 담당자·`expectedSequence`) 재전송은 200 `{ consultation, created: false }`(처음 만든 상담의 현재 값, 그사이 담당자가 바뀌었어도) | 400(`fieldErrors.practitionerId` 등), 403 `FORBIDDEN`(관리자 접수 또는 시술자의 타인 지정), 404(환자), 409 `SEQUENCE_CONFLICT`(다음 회차가 바뀜, 이 키의 상담 없음), 409 `REQUEST_KEY_REUSED`(같은 키를 다른 환자·최초 담당자·회차로 보냄, 또는 그 키의 상담이 논리삭제됨 — 새 회차를 만들지 않음) |
 | GET `/consultations/:consultationId` | 없음 | `{ consultation }` | 404 |
@@ -217,6 +221,8 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 | GET `/consultations/:consultationId/questionnaire-links/:linkId/token` | 없음 | Node API에서 담당 시술자 또는 같은 기관 관리자가 사전질문 단계의 최신 유효 링크를 조회하면 `{ token }`. 일치하지 않거나 이전 방식의 토큰이면 `{ token: null }`. `cache-control: no-store` | 403, 404 |
 | POST `/consultations/:consultationId/questionnaire-links/:linkId/revoke` | `{}` | `{ consultation, changed }` — 이미 폐기된 링크는 `changed=false` | 403, 404, 409 `INVALID_STATE`(제출된 링크) |
 | GET `/consultation-assignees` | 없음 | `{ assignees: [{ id, displayName }] }` 기관 내 사용 중 시술자(이름순) | 401·403 |
+
+상담 목록 행의 `progressStage`는 화면 필터·표시·상세 이동에 같은 값을 사용한다. `IN_VISIT` 상담은 최신 방문 기록이 작성 중이면 `VISIT`, 완료이면 `FOOTPRINT`, 완료 후 AI 요청 이력이 있으면 `ANALYSIS`로 표시한다. `ANALYSIS_REVIEW`·`FINALIZED`도 `ANALYSIS`다. 저장 상태 `status`와 `IN_VISIT` 검색은 기존 의미를 유지한다. 표시 단계 필터는 커서 페이지 제한 전에 적용한다.
 
 - 중복 제출·재시도: 접수는 같은 `requestKey`로 다시 보내면 안전합니다(새 회차 없음). 같은 요청인지는 최초 접수 정보(환자·최초 담당자·`expectedSequence`)로 판정합니다(2026-10-06 검토 보완). 서버는 현재 요청자 확인(사용 중·역할)과 입력 조건(시술자의 타인 지정과 관리자 접수는 403)·환자 확인(404)을 먼저 하고, 그 뒤 같은 키를 찾으며, 키가 없을 때만 회차를 확인합니다. `SEQUENCE_CONFLICT`는 키 조회 뒤에만 나므로 그 키의 상담이 없다는 뜻이지만, 400(담당자 관련 포함)·403·404는 키 조회 전에 날 수 있어 그것만으로 이전 요청의 저장 여부를 단정할 수 없습니다(예: 담당자 없이 접수한 시술자가 관리자로 승격된 뒤 같은 요청을 다시 보내면 기존 상담이 있어도 403 `FORBIDDEN`). 2026-10-07 재검토 보완: 이전 문장("`SEQUENCE_CONFLICT`·담당자 400은 그 키의 상담이 없다는 뜻")은 담당자 관련 400 전체를 일반화한 잘못된 설명이라 정정했습니다. 화면은 결과를 모르는 실패(응답 유실·5xx) 뒤 보낸 값(환자·회차·키)을 고정해 같은 값으로 다시 확인하고, 회차 충돌 뒤에는 새 키를 만들며, `REQUEST_KEY_REUSED` 뒤에는 "미접수"로 단정하지 않고 회차를 다시 보여 준 뒤 사용자가 새 접수를 시작할 때만 새 키를 만듭니다. 다시 확인한 요청이 거부되면 `SEQUENCE_CONFLICT`·`REQUEST_KEY_REUSED`를 뺀 오류(키 조회 전일 수 있는 400·403·404 등, 예: 관리자로 승격된 뒤 403·환자 삭제 404)는 이전 결과를 여전히 모름("접수 결과를 아직 확인하지 못했습니다")으로 안내하고 같은 요청을 고정해 둡니다. 접수 처리 중 같은 화면에서 환자(`patientId` 쿼리)만 바뀌는 이동도 처리 중 확인을 거치며, 이동을 허용하면 그 요청의 늦은 응답(성공·`SEQUENCE_CONFLICT`·`REQUEST_KEY_REUSED`·결과 불명)은 새 환자의 화면·요청 키·회차·담당자·목적지를 바꾸지 않고 원래 환자에 묶인 알림으로만 보여 줍니다(2026-10-07 재검토 보완). 링크 발급은 `expectedOpenLinkId`로 한 번만 성공하며, 응답을 잃은 발급을 같은 값으로 다시 보내면 409로 알려 화면이 현재 상태를 다시 읽습니다(원문은 다시 받을 수 없으므로 재발급). 담당자 변경·폐기는 같은 요청을 다시 보내도 변경이 겹치지 않습니다.
 - 단계: T06에서 바뀌는 단계는 첫 링크 발급 때 접수 → 사전질문뿐입니다. 단계를 직접 바꾸는 경로는 없고 DB 트리거도 그 밖의 전이를 막습니다(T07·T08·T15).
@@ -357,6 +363,8 @@ PATCH 요청은 `If-Match` 또는 body `version`을 보내고 불일치 시 `409
 | POST /public/questionnaire/media/list·upload-request·complete·download·remove | 직원 인증 미사용, 매 요청 본문 token으로 OPEN 링크 확인. 그 링크의 사진만. FOOTPRINT 금지, 환자/상담 정보·직원 사진 비공개 |
 
 직원 조회/변경 권한은 D30 A안으로 확정했고 나머지 P46~P48 세부사항은 제안입니다. 역할 강등·담당 변경으로 변경 권한을 잃어도 같은 기관 활성 직원의 원본 조회는 유지합니다. 종결 상담은 조회 전용, 삭제 상담은404, 직원/기관 비활성은 새 URL 발급 거부입니다. 공개 링크 범위·미제출 공개 사진 비공개·제출 원본 보호는 그대로입니다.
+
+직원의 발·발톱 사진은 상담별 최대 5장이다. 새 예약 시 유효한 직원 사진 예약과 등록 사진을 함께 세며, 고객 제출 사진과 좌우 발도장은 이 5장에서 제외한다. 상담 전체 파일 한도는 20개다. 기존 사진은 조회·삭제할 수 있다.
 
 로컬 Node API에서 직원 또는 공개 사진 다운로드 경로에 `Accept: image/*`를 보내면 기존 사진 조회 권한을 확인한 뒤 같은 출처로 이미지 본문을 반환합니다. 서버가 지정된 저장소 인증서를 검증하고 JPEG·PNG·WebP와 10MiB 상한을 적용합니다. 응답은 캐시하지 않습니다. 기존 JSON 서명 URL 응답도 유지합니다.
 

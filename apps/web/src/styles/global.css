@@ -64,9 +64,7 @@ h1, h2, h3 { line-height: 1.3; }
 .sidebar-foot { display: none; }
 .staff-content { min-width: 0; }
 .staff-topbar { display: flex; min-height: 68px; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 32px; border-bottom: 1px solid var(--color-border); background: white; }
-.topbar-organization { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: var(--text-md); font-weight: 700; }
-.organization-short { display: none; }
-.topbar-user { display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); }
+.topbar-user { display: flex; align-items: center; margin-inline-start: auto; gap: 10px; font-size: var(--text-sm); }
 .current-user { color: var(--color-brand); font-weight: 700; white-space: nowrap; }
 .logout-link { display: inline-flex; min-height: var(--control-height); align-items: center; margin-left: 4px; padding: 0; border: 0; background: none; color: var(--color-brand); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .logout-link:disabled { cursor: progress; opacity: 0.6; }
@@ -433,7 +431,6 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
 @media (768px <= width < 1024px) {
   .staff-topbar { gap: 8px; padding: 10px 20px; }
   .staff-main { padding: 20px 16px 60px; }
-  .topbar-organization { gap: 6px; }
   .desktop-preview-badge { display: none; }
   .status-badge.mobile-preview-badge { display: inline-flex; }
 }
@@ -449,8 +446,7 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
   .menu-toggle { display: inline-grid; place-items: center; flex: none; }
   /* 상단은 한 줄: 메뉴 · 시안 표시 ─ 현재 사용자(로그아웃은 메뉴 안) */
   .staff-topbar { min-height: 60px; gap: 8px; padding: 8px 12px; }
-  .topbar-organization { flex-wrap: nowrap; gap: 6px; font-size: var(--text-sm); }
-  .organization-name, .organization-short, .desktop-preview-badge, .logout-link { display: none; }
+  .desktop-preview-badge, .logout-link { display: none; }
   .status-badge.mobile-preview-badge { display: inline-flex; }
   .topbar-user { gap: 6px; }
   .current-user { font-size: var(--text-sm); }

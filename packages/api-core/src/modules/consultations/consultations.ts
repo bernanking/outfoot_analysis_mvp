@@ -123,10 +123,11 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
 
   const toDetail = (view: ConsultationView, actor: { appUserId: string; role: StaffRole }) => consultationDetailOf(view, actor, deps.phone);
 
-  async function toListItem(view: ConsultationView, principal: StaffPrincipal): Promise<ConsultationListItem> {
+  async function toListItem(view: ConsultationListRow, principal: StaffPrincipal): Promise<ConsultationListItem> {
     const link = view.latestLink;
     return consultationListItemSchema.parse({
       id: view.id, sequence: view.sequence, status: view.status, finalDecision: view.finalDecision, createdAt: view.createdAt, updatedAt: view.updatedAt,
+      progressStage: view.progressStage,
       patient: { id: view.patientId, name: view.patientName, phone: await maskedPhone(view, deps.phone) },
       practitioner: practitionerOf(view),
       concernTypes: { patientSelected: view.patientSelected, practitionerConfirmed: view.practitionerConfirmed },

@@ -102,7 +102,11 @@ export function validateVisitPayload(payload: VisitInput, submission: SubmittedA
     if (field.kind === "multiple" && (!Array.isArray(value) || new Set(value).size !== value.length || value.some((v) => !field.options?.includes(v)) || (value.length > 1 && value.some((v) => ["없음","모름","미확인","해당없음"].includes(v))))) error(`fields.${key}`);
   }
   if (complete) for (const field of visitFields) if (field.required && visitFieldVisible(field, payload.confirmedTypes) && !isAnswered(payload.fields[field.id])) error(`fields.${field.id}`, "확인 완료 전에 입력해 주세요.");
-  if (["의료기관 우선","보류"].includes(String(payload.fields.V10)) && complete) for (const id of ["V10_REASON","V10_SAFETY"]) if (!isAnswered(payload.fields[id])) error(`fields.${id}`, "이유와 안전 안내를 기록해 주세요.");
+  if (complete && ["의료기관 우선", "보류"].includes(String(payload.fields.V10))) {
+    for (const id of ["V10_REASON", "V10_SAFETY"]) {
+      if (!isAnswered(payload.fields[id])) error(`fields.${id}`, "이유와 안전 안내를 기록해 주세요.");
+    }
+  }
   const measured = payload.fields.PV07_STATE === "측정";
   for (const id of ["PV07_LEFT_LENGTH","PV07_LEFT_WIDTH","PV07_RIGHT_LENGTH","PV07_RIGHT_WIDTH"]) {
     if (!measured && isAnswered(payload.fields[id])) error(`fields.${id}`, "미측정 값은 측정값으로 저장할 수 없습니다.");
@@ -131,9 +135,8 @@ export function validateVisitPayload(payload: VisitInput, submission: SubmittedA
     const wasVisible = field && isFieldVisible(definition,field,confirmationSource);
     const touched = field && (field.optionsFrom && payload.confirmations[field.optionsFrom]?.status === "CONFIRMED"
       || field.visibleWhen && payload.confirmations[field.visibleWhen.field]?.status === "CONFIRMED");
-    if (touched && (complete || isAnswered(effective[id]) || wasVisible)) error(`confirmations.${id}`, message);
+    if (touched && (isAnswered(effective[id]) || wasVisible)) error(`confirmations.${id}`, message);
   }
-  if (complete) for (const id of flagIds) if (payload.confirmations[id]?.status !== "CONFIRMED") error(`confirmations.${id}`, "주의 항목을 확인해 주세요.");
   const additionalFields = additionalVisitFields(definition,originalTypes,payload.confirmedTypes);
   const additionalIds = new Set(additionalFields.map((f) => f.id));
   for (const [id,value] of Object.entries(payload.additionalAnswers)) {
@@ -144,6 +147,6 @@ export function validateVisitPayload(payload: VisitInput, submission: SubmittedA
   }
   const combined = { ...submission.answers, C01: [...payload.confirmedTypes], ...payload.additionalAnswers };
   const validation = validateAnswers(definition,combined);
-  for (const field of additionalFields) if (!validation.ok && validation.fieldErrors[field.id] && (complete || isAnswered(payload.additionalAnswers[field.id]))) error(`additionalAnswers.${field.id}`, validation.fieldErrors[field.id]);
+  for (const field of additionalFields) if (!validation.ok && validation.fieldErrors[field.id] && isAnswered(payload.additionalAnswers[field.id])) error(`additionalAnswers.${field.id}`, validation.fieldErrors[field.id]);
   return { valid: Object.keys(fieldErrors).length === 0, fieldErrors };
 }

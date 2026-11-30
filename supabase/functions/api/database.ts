@@ -426,14 +426,14 @@ export function consultationOperations() {
     l.created_at as "issuedAt", l.expires_at as "expiresAt", l.revoked_at as "revokedAt", l.revoke_reason as "revokeReason", l.submitted_at as "submittedAt",
     (l.expires_at <= clock_timestamp()) as "expired"`;
   // 화면용 상담: 환자 이름·암호문, 담당자 이름·역할·상태, 상담 유형, 가장 최근 링크(발급 시각 순). 삭제되지 않은 상담만.
-  const viewQuery = (tx: Transaction, where: Fragment, tail: Fragment) => tx<ViewRow[]>`
+  const viewQuery = (tx: Transaction, where: Fragment, tail: Fragment, includeProgress = false) => tx<ViewRow[]>`
     select ${columns(tx)},
+      ${includeProgress ? tx`progress.stage as "progressStage",` : tx``}
       p.name as "patientName", p.phone_encrypted as "patientPhoneEncrypted",
       u.display_name as "practitionerName", u.role as "practitionerRole", u.status as "practitionerStatus",
       coalesce(${latestPatientTypes(tx)}, (select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
         where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PATIENT_SELECTED'), '{}') as "patientSelected",
-      coalesce((select v.confirmed_types from public.visit_records v
-        where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
+      coalesce(latest_visit.confirmed_types,
         (select array_agg(t.concern_type order by t.concern_type) from public.consultation_concern_types t
         where t.organization_id = c.organization_id and t.consultation_id = c.id and t.source = 'PRACTITIONER_CONFIRMED'), '{}') as "practitionerConfirmed",
       ${safetyColumns(tx)},
@@ -444,6 +444,17 @@ export function consultationOperations() {
     join public.patients p on p.organization_id = c.organization_id and p.id = c.patient_id
     join public.app_users u on u.organization_id = c.organization_id and u.id = c.practitioner_id
     ${latestConsultationLink(tx)}
+    left join lateral (
+      select v.confirmed_types, v.completion_state from public.visit_records v
+      where v.organization_id = c.organization_id and v.consultation_id = c.id
+      order by v.version desc limit 1
+    ) latest_visit on true
+    ${includeProgress ? tx`cross join lateral (select case
+      when c.status in ('ANALYSIS_REVIEW', 'FINALIZED') then 'ANALYSIS'
+      when c.status <> 'IN_VISIT' then c.status
+      when latest_visit.completion_state is distinct from 'COMPLETE' then 'VISIT'
+      when exists (select 1 from public.ai_jobs j where j.organization_id = c.organization_id and j.consultation_id = c.id) then 'ANALYSIS'
+      else 'FOOTPRINT' end as stage) progress` : tx``}
     where c.deleted_at is null and ${where}
     ${tail}`;
   const viewById = async (tx: Transaction, organizationId: string, id: string) => {
@@ -595,12 +606,11 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
           filter.patientName !== undefined ? tx`p.name ilike ${`%${escapeLike(filter.patientName)}%`} escape '\\'` : null,
           filter.status === "OPEN" ? tx`c.status <> 'FINALIZED'`
             : filter.status === "CLOSED" ? tx`c.status = 'FINALIZED'`
-            : filter.status === "ANALYSIS" ? tx`c.status in ('ANALYSIS_REVIEW', 'FINALIZED')`
+            : filter.status === "VISIT" || filter.status === "FOOTPRINT" || filter.status === "ANALYSIS" ? tx`progress.stage = ${filter.status}`
             : filter.status ? tx`c.status = ${filter.status}` : null,
           filter.practitionerId !== undefined ? tx`c.practitioner_id = ${filter.practitionerId}::uuid` : null,
           filter.concernType !== undefined ? tx`${filter.concernType} = any(coalesce(
-            (select v.confirmed_types from public.visit_records v
-              where v.organization_id = c.organization_id and v.consultation_id = c.id order by v.version desc limit 1),
+            latest_visit.confirmed_types,
             ${latestPatientTypes(tx)},
             (select array_agg(distinct t.concern_type) from public.consultation_concern_types t
               where t.organization_id = c.organization_id and t.consultation_id = c.id), '{}'::text[]))` : null,
@@ -610,7 +620,7 @@ export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
           filter.after ? tx`(c.created_at, c.id) < (${filter.after.createdAt}::text::timestamptz, ${filter.after.id}::uuid)` : null,
         ].filter((item): item is NonNullable<typeof item> => item !== null);
         const where = conditions.reduce((joined, condition) => tx`${joined} and ${condition}`);
-        return viewQuery(tx, where, tx`order by c.created_at desc, c.id desc limit ${filter.limit}`);
+        return viewQuery(tx, where, tx`order by c.created_at desc, c.id desc limit ${filter.limit}`, true);
       });
       return rows.map(toView);
     },

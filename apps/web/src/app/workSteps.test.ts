@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { defaultStepFor, stepFromRouteName, workSteps } from "./workSteps";
+import { defaultStepFor, stepFromRouteName, workProgressSteps, progressLabelFor } from "./workSteps";
 
 describe("상담 단계 모델", () => {
-  it("6단계를 업무 순서로 정의하고 기존 경로를 쓴다", () => {
-    expect(workSteps.map((step) => `${step.number}.${step.label}`)).toEqual(["1.접수·질문지 링크", "2.사전답변", "3.방문상담", "4.발도장·사진 촬영", "5.분석", "6.최종결과"]);
-    expect(workSteps[3].path("abc")).toBe("/consultations/abc/media");
-    expect(workSteps.map((step) => step.shortLabel)).toEqual(["접수", "사전답변", "방문상담", "촬영", "분석", "최종결과"]);   // U1 가로 단계 막대
+  it("다섯 단계와 발도장·상담 사진의 경로를 구분한다", () => {
+    expect(workProgressSteps.map(step => step.label)).toEqual(["접수", "사전질문", "방문상담", "족문분석", "AI 종합분석"]);
+    expect(workProgressSteps[3]!.path("abc")).toBe("/consultations/abc/media");
+    expect(stepFromRouteName("consultation-photos")).toBeNull();
+    expect(defaultStepFor("IN_VISIT", "SUBMITTED", "FOOTPRINT")).toBe("capture");
+    expect(progressLabelFor("IN_VISIT", "FOOTPRINT")).toBe("족문분석");
+    expect(defaultStepFor("IN_VISIT", "SUBMITTED", "ANALYSIS")).toBe("analysis");
   });
   it.each([
     ["INTAKE", null, "intake"], ["QUESTIONNAIRE", "ACTIVE", "intake"], ["QUESTIONNAIRE", "EXPIRED", "intake"],

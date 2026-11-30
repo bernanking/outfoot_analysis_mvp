@@ -18,8 +18,8 @@ beforeEach(() => {
 afterEach(() => { mounted.splice(0).forEach(w => w.unmount()); document.body.innerHTML = ""; });
 async function openCaptureSummary() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
-  await router.push(`/consultations/${id}/visit`);
-  const wrapper = mount(CaptureSummaryCard, { attachTo: appRoot(), props: { consultationId: id, mediaPath: `/consultations/${id}/media`, capture: { left: "FILE", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 }, loading: false }, global: { plugins: [router] } });
+  await router.push(`/consultations/${id}/media`);
+  const wrapper = mount(CaptureSummaryCard, { attachTo: appRoot(), props: { consultationId: id, capture: { left: "FILE", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 }, loading: false }, global: { plugins: [router] } });
   mounted.push(wrapper); return wrapper;
 }
 function qrButton(wrapper: VueWrapper) { return wrapper.findAll('button').find(b => b.text() === '휴대폰으로 촬영 (QR)'); }
@@ -35,12 +35,11 @@ it("PC 촬영 요약에서 주소만 담은 QR과 로그인 안내를 열고 닫
   await bodyButton('닫기').trigger('click'); await flushPromises();
   expect(bodyFind('[role="dialog"]')).toBeNull();
 });
-it("터치 촬영 요약은 QR 없이 촬영 링크와 좌우 등록 상태를 보여 준다", async () => {
+it("터치 촬영 요약은 좌우 등록 상태를 보여 준다", async () => {
   stubMatchMedia(true); const wrapper = await openCaptureSummary();
   expect(qrButton(wrapper)).toBeUndefined();
   expect(wrapper.text()).toContain('왼쪽 등록됨 · 오른쪽 미등록');
-  const link = wrapper.findAll('a').find(a => a.text() === '촬영 화면 열기 →');
-  expect(link?.attributes('href')).toBe(`/consultations/${id}/media`);
+  expect(wrapper.find('a').exists()).toBe(false);
   expect(encode).not.toHaveBeenCalled();
   await wrapper.setProps({ capture: null }); expect(wrapper.text()).toContain('촬영 상태 확인 불가');
 });

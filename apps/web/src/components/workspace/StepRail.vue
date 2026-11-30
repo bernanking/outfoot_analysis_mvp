@@ -5,14 +5,22 @@ import type { WorkStepKey } from "../../app/workSteps";
 export function stepStatusText(key: WorkStepKey, work: ConsultationWorkResponse | null, steps: WorkStepSummary | null, definitionSupported = true, loading = false): string {
   if (!work && loading) return "확인 중";
   if (key === "intake") return !work ? "확인 불가" : work.consultation.questionnaireLink?.state === "SUBMITTED" ? "제출됨" : work.consultation.questionnaireLink?.state === "ACTIVE" ? "발급됨" : "발급 필요";
-  if (key === "questionnaire") return !work ? "확인 불가" : !work.submission ? "제출 대기" : !definitionSupported ? "판정 불가" : (() => { const n = work.safetyFlags.filter((flag) => flag.reviewStatus === "UNCONFIRMED").length; return n ? `확인 ${n}` : "확인 완료"; })();   // 재검토 F5: 미지원 정의는 ‘확인 완료’가 아님
+  if (key === "questionnaire") return !work ? "확인 불가" : !work.submission ? "제출 대기" : !definitionSupported ? "판정 불가" : "제출됨";
   if (key === "visit") {
     if (!work) return "확인 불가";
     if (!work.visit) return work.submission && work.permissions.canSave && definitionSupported ? "입력 가능" : "시작 전";
     return work.visit.completionState === "COMPLETE" ? "확인 완료" : "작성 중";
   }
   if (loading) return "확인 중";
-  if (key === "capture") {
+  if (key === "analysis" || key === "capture") {
+    const job = key === "analysis" ? steps?.ai : steps?.footprint;
+    if (job === "NOT_CONFIGURED") return "미구성";
+    if (job === "UNKNOWN" || job === "FAILED") return "확인 필요";
+    if (job === "RUNNING") return "실행 중";
+    if (job === "SUCCEEDED_CHANGED") return "입력 변경됨";
+    if (job === "SUCCEEDED_CURRENT") return key === "analysis" ? "AI 초안 있음" : "발도장 결과 있음";
+    if (key === "analysis") return job === "NONE" ? "요청 전" : "확인 불가";
+
     const c = steps?.capture; if (!c) return "확인 불가";
     if (c.left === "CAPTURE_UNAVAILABLE" && c.right === "CAPTURE_UNAVAILABLE") return "좌우 촬영 불가";
     if (c.left === "CAPTURE_UNAVAILABLE" || c.right === "CAPTURE_UNAVAILABLE") {
@@ -21,19 +29,6 @@ export function stepStatusText(key: WorkStepKey, work: ConsultationWorkResponse 
     }
     const l = c.left === "FILE", r = c.right === "FILE";
     return l && r ? (c.needsQualityCheck ? `품질 확인 ${c.needsQualityCheck}` : "좌우 등록됨") : l ? "왼쪽만 등록됨" : r ? "오른쪽만 등록됨" : "미등록";
-  }
-  if (key === "analysis") {
-    // 재검토 F5: 두 작업의 조합을 모두 정의합니다. 우선순위: 일부 확인 불가 > 확인 필요 > 입력 변경됨 > 실행 중 > 결과 있음 > 미구성 > 요청 전.
-    const a = steps?.ai ?? null, f = steps?.footprint ?? null;
-    if (!steps || a === null || f === null) return "일부 확인 불가";
-    if ([a, f].some((state) => state === "FAILED" || state === "UNKNOWN")) return "확인 필요";
-    if ([a, f].includes("SUCCEEDED_CHANGED")) return "입력 변경됨";
-    if ([a, f].includes("RUNNING")) return "실행 중";
-    if (a === "SUCCEEDED_CURRENT" && f === "SUCCEEDED_CURRENT") return "발도장·AI 결과 있음";
-    if (a === "SUCCEEDED_CURRENT") return "AI 초안 있음";
-    if (f === "SUCCEEDED_CURRENT") return "발도장 결과 있음";
-    if ([a, f].includes("NOT_CONFIGURED")) return "미구성";
-    return "요청 전";   // a·f 모두 NONE일 때만
   }
   const r = steps?.result;
   if (!r) return "확인 불가";
@@ -112,7 +107,7 @@ async function changeStep(value: WorkStepKey | null): Promise<void> {
 }
 .step-bar {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-1);
 }
 :is(.step-rail, .step-bar) a {

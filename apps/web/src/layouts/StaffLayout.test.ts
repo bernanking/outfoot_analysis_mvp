@@ -94,10 +94,10 @@ describe("staff layout with a signed-in session", () => {
     expect(active[0].attributes("href")).toBe(activeHref);
   });
 
-  it("shows the signed-in user and organization from /me, without a preview role switcher", async () => {
+  it("shows the signed-in user and role and omits the organization name from the header", async () => {
     const { wrapper } = await mountLayout("/consultations/c-101/visit");
     expect(wrapper.get(".current-user").text()).toBe("시술자 김 · 시술자");
-    expect(wrapper.get(".organization-name").text()).toBe("OUTFOOT 합성 기관");
+    expect(wrapper.get(".staff-topbar").text()).not.toContain("OUTFOOT 합성 기관");
     expect(wrapper.find("#preview-role").exists()).toBe(false);
     expect(wrapper.find(".topbar-user details.preview-tools").exists()).toBe(false);
     // Task 5: 개발용 연결 표시를 없애고 합성 시안 경로(c-101)에서만 ‘시안’ 배지 하나를 남깁니다.

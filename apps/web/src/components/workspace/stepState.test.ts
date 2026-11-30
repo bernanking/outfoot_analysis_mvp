@@ -8,7 +8,7 @@ describe("단계 요약의 제공 상태와 최신성", () => {
     for (const key of ["intake", "questionnaire", "visit"] as const) expect(stepStatusText(key, null, null, true, true)).toBe("확인 중");
     const work = workFixture();
     expect(stepStatusText("intake", work, null, true, true)).toBe("발급 필요");
-    expect(stepStatusText("questionnaire", work, null, true, true)).toBe("확인 2");
+    expect(stepStatusText("questionnaire", work, null, true, true)).toBe("제출됨");
     expect(stepStatusText("visit", work, null, true, true)).toBe("입력 가능");
   });
   it.each([

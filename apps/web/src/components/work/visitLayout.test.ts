@@ -1,15 +1,17 @@
 import { visitFields } from "@outfoot/questionnaire-definitions";
 import { describe, expect, it } from "vitest";
-import { sectionOf, visitSections } from "./visitLayout";
+import { visitSections } from "./visitLayout";
 
 describe("방문상담 구역 배치", () => {
-  it("5개 구역을 업무 순서로 두고 모든 방문 필드를 정확히 한 구역에 배정한다", () => {
-    expect(visitSections.map((section) => section.title)).toEqual(["1. 오늘 달라진 점", "2. 안전정보 확인", "3. 생활·신발", "4. 부위별 관찰", "5. 오늘의 진행 결정"]);
-    for (const field of visitFields) expect(visitSections.map((section) => section.key)).toContain(sectionOf(field.id));
+  it("네 구역에 모든 방문 입력을 정확히 한 번 배치한다", () => {
+    expect(visitSections.map(section => section.title)).toEqual(["오늘의 상담", "주의사항 확인", "부위별 확인", "상담 결과와 다음 계획"]);
+    const inputs = visitSections.flatMap(section => section.blocks.flatMap(block => block.fields));
+    expect(inputs.sort()).toEqual(visitFields.map(field => field.id).sort());
   });
-  it("처음부터 보이는 필드는 정의에 있는 ID만 쓴다", () => {
-    const ids = new Set(visitFields.map((field) => field.id));
-    for (const section of visitSections) for (const id of section.primary) expect(ids.has(id), id).toBe(true);
+  it("사전 질문과 그 보조 입력은 같은 주제에서 한 번만 확인한다", () => {
+    const questions = visitSections.flatMap(section => section.blocks.flatMap(block => block.questions));
+    const expected = new Set(questionnaireV1.fields.map(field => field.question));
+    expect(questions.sort()).toEqual([...expected].sort());
   });
 });
 // visitLayout.test.ts에 추가 — 오류 키 → 연결 ID·라벨(순수 함수)
@@ -17,7 +19,7 @@ import { definitionByVersion, questionnaireV1 } from "@outfoot/questionnaire-def
 import { errorAnchor, errorLabel } from "./visitErrors";
 import { visitSaveRequestSchema } from "@outfoot/contracts";
 it.each([
-  ["fields.V04", "visit-V04", "현재 불편점수"], ["additionalAnswers.N02", "additional-N02", "현재 불편 (추가 유형)"],
+  ["fields.V04", "visit-V04", "오늘의 불편 정도"], ["additionalAnswers.N02", "additional-N02", "현재 불편 (추가 유형)"],
   ["confirmations.N02.value", "confirmed-N02", "현재 불편 확인값"], ["confirmations.C05.reason", "confirm-reason-C05", "출혈·고름·상처·심한 붓기·열감 정정 이유"],
   ["confirmations.C05.note", "confirm-note-C05", "출혈·고름·상처·심한 붓기·열감 확인 메모"], ["confirmations.C05", "confirm-status-C05", "출혈·고름·상처·심한 붓기·열감 확인 상태"],
   ["confirmedTypes", "visit-types-title", "상담 유형 확인"], ["definitionVersion", null, "입력 확인"],

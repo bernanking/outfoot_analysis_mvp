@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 import type { ConsultationSubmission, VisitRecord } from "@outfoot/contracts";
-import { answerText, definitionByVersion, deriveSafetyFlags, isFieldVisible, type AnswerValue } from "@outfoot/questionnaire-definitions";
-import { RouterLink } from "vue-router";
+import { answerText, definitionByVersion, isFieldVisible, type AnswerValue } from "@outfoot/questionnaire-definitions";
 import { formatDateTime } from "../patients/patientFormat";
 import UiNotice from "../ui/UiNotice.vue";
 import MediaPanel from "../media/MediaPanel.vue";
@@ -11,9 +10,6 @@ import { questionnaireReview } from "../questionnaire/questionnaireReview";
 
 const props = withDefaults(defineProps<{ submission: ConsultationSubmission; visit: VisitRecord | null; base: string; showPhotos?: boolean; showSummary?: boolean }>(), { showPhotos: true, showSummary: true });
 const titleId = useId();
-// 상단은 환자 원답의 후보만 설명합니다. 방문 추가·정정 후보는 공통 요약과 방문 화면에 남습니다.
-const originalFlags = computed(() => deriveSafetyFlags(props.submission, null));
-const unconfirmedOriginalCount = computed(() => originalFlags.value.filter(flag => props.visit?.confirmations[flag.questionId]?.status !== "CONFIRMED").length);
 const definition = computed(() => definitionByVersion(props.submission.definitionVersion));
 const visitAnswers = computed(() => ({ ...props.submission.answers, ...props.visit?.additionalAnswers, C01: props.visit?.confirmedTypes ?? props.submission.answers.C01 }));
 const effectiveAnswers = computed<Record<string, AnswerValue>>(() => {
@@ -50,25 +46,19 @@ function confirmationText(id: string): string {
     </div>
     <UiNotice v-if="!definition" title="이 질문지 버전을 표시할 수 없습니다" tone="warning">현재 앱에 제출 당시 정의가 없습니다. 원답을 다른 버전으로 바꾸어 표시하지 않습니다.</UiNotice>
     <template v-else>
-      <section v-if="showSummary" data-test="to-confirm" class="reference-box">
-        <h3>원답 기반 확인 후보 {{ originalFlags.length }} · 미확인 {{ unconfirmedOriginalCount }}</h3>
-        <p class="field-help">고객 원답에서 나온 확인 후보이며 진단이 아닙니다.</p>
-        <ul v-if="originalFlags.length"><li v-for="flag in originalFlags" :key="flag.questionId"><strong>{{ flag.label }}</strong> — {{ flag.values.join(', ') }} · {{ visit?.confirmations[flag.questionId]?.status === 'CONFIRMED' ? '확인됨' : '미확인' }} <RouterLink class="text-link" :to="`${base}/visit#confirmation-${flag.questionId}`">방문에서 확인 →</RouterLink></li></ul>
-        <p v-else class="field-help">원답에서 나온 확인 후보가 없습니다. 방문 확인을 대신하지 않습니다.</p>
-      </section>
       <QuestionnaireReviewCard v-for="section in reviewSections" :key="section.title" :section="section">
         <template #after-answer="{ id }">
-          <div v-if="visit?.confirmations[id]?.status === 'CONFIRMED'" class="confirmed-value field-help">
+          <div v-if="showSummary && visit?.confirmations[id]?.status === 'CONFIRMED'" class="confirmed-value field-help">
             방문 확인값: {{ confirmationText(id) }}<br>
             정정 이유: {{ visit.confirmations[id].reason || '원답과 같음' }}<br>
             확인 메모: {{ visit.confirmations[id].note || '없음' }}<br>
             확인자: {{ confirmationStamp(id) }}
           </div>
-          <p v-else-if="excludedFromVisit.has(id)" class="field-help">저장된 방문 확인값에 따라 현재 확인 대상에서 제외된 항목입니다. 고객 원답은 보존됩니다.</p>
+          <p v-else-if="showSummary && excludedFromVisit.has(id)" class="field-help">저장된 방문 확인값에 따라 현재 확인 대상에서 제외된 항목입니다. 고객 원답은 보존됩니다.</p>
         </template>
       </QuestionnaireReviewCard>
-      <details v-if="visit && addedFields.length" class="answer-group"><summary>저장된 추가 유형 방문 답변 · 원답과 별도 기록</summary><p>개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="answer-list original-list"><div v-for="field in addedFields" :key="field.id"><dt>{{ field.label }} <span class="field-code">{{ field.id }}</span></dt><dd>{{ answerText(definition, field, visitAnswers) ?? '미응답' }}</dd><dd v-if="visit.confirmations[field.id]?.status === 'CONFIRMED'" class="confirmed-value">방문 확인값: {{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason || '추가 답변과 같음' }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></details>
-      <details v-if="visit && extraConfirmations.length" class="answer-group"><summary>정정 후 추가 확인 항목</summary><p>원답에는 없던 조건부 문항의 방문 확인값입니다. 개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="answer-list original-list"><div v-for="field in extraConfirmations" :key="field.id"><dt>{{ field.label }} <span class="field-code">{{ field.id }}</span></dt><dd>{{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></details>
+      <details v-if="showSummary && visit && addedFields.length" class="answer-group"><summary>저장된 추가 유형 방문 답변 · 원답과 별도 기록</summary><p>개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="answer-list original-list"><div v-for="field in addedFields" :key="field.id"><dt>{{ field.label }} <span class="field-code">{{ field.id }}</span></dt><dd>{{ answerText(definition, field, visitAnswers) ?? '미응답' }}</dd><dd v-if="visit.confirmations[field.id]?.status === 'CONFIRMED'" class="confirmed-value">방문 확인값: {{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason || '추가 답변과 같음' }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></details>
+      <details v-if="showSummary && visit && extraConfirmations.length" class="answer-group"><summary>정정 후 추가 확인 항목</summary><p>원답에는 없던 조건부 문항의 방문 확인값입니다. 개정 저장자: {{ visit.recordedBy.displayName }} · {{ formatDateTime(visit.recordedAt) }}</p><dl class="answer-list original-list"><div v-for="field in extraConfirmations" :key="field.id"><dt>{{ field.label }} <span class="field-code">{{ field.id }}</span></dt><dd>{{ confirmationText(field.id) }}<br>정정 이유: {{ visit.confirmations[field.id]!.reason }}<br>확인 메모: {{ visit.confirmations[field.id]!.note || '없음' }}<br>확인자: {{ confirmationStamp(field.id) }}</dd></div></dl></details>
       <section v-if="showPhotos" class="surface-card form-stack" aria-label="고객 첨부 사진">
         <h2>고객 첨부 사진</h2>
         <MediaPanel

@@ -125,6 +125,16 @@ describe("T09 권한·예약·객체 경계", () => {
     await t.reserve(); expect(t.state.rows).toHaveLength(21);
     expect((await t.service.list(owner, cid)).assets).toHaveLength(1);
   });
+  it("고객 사진과 시술자 사진을 합산해 상담 전체 한도를 지킨다", async () => {
+    const t = setup();
+    await t.reserve();
+    const staffPhoto = t.state.rows[0]!;
+    t.state.rows.push(...Array.from({ length: 19 }, (_, n) => ({
+      ...staffPhoto, id: id(200 + n), requestKey: id(300 + n), source: "QUESTIONNAIRE" as const,
+      questionnaireLinkId: id(500), state: "READY" as const,
+    })));
+    await expect(t.reserve(request({ requestKey: id(21) }))).rejects.toMatchObject({ code: "MEDIA_LIMIT_REACHED" });
+  });
   it("만료된 예약 재전송은 새 URL을 만들지 않으며 완료도 거부한다", async () => {
     const t = setup(); const a = await t.reserve(); t.state.rows[0]!.expired = true;
     expect((await t.reserve()).uploadUrl).toBeNull(); expect(t.storage.createUploadUrl).toHaveBeenCalledTimes(1);
@@ -132,9 +142,10 @@ describe("T09 권한·예약·객체 경계", () => {
   });
   it("동시 같은 예약은 하나만 생성하고 만료 PENDING은 할당량에서 빠진다", async () => {
     const t = setup(); const [a, b] = await Promise.all([t.reserve(), t.reserve()]); expect(a.asset.id).toBe(b.asset.id);
-    for (let n = 11; n < 30; n++) await t.reserve(request({ requestKey: id(n) }));
-    await expect(t.reserve(request({ requestKey: id(30) }))).rejects.toMatchObject({ code: "MEDIA_LIMIT_REACHED" });
-    t.state.rows[0]!.expired = true; await t.reserve(request({ requestKey: id(30) })); expect(t.state.rows).toHaveLength(21);
+    for (let n = 11; n < 15; n++) await t.reserve(request({ requestKey: id(n) }));
+    await expect(t.reserve(request({ requestKey: id(15) }))).rejects.toMatchObject({ code: "MEDIA_LIMIT_REACHED" });
+    await t.reserve(request({ requestKey: id(31), mediaType: "FOOTPRINT", toeNumber: null }));
+    t.state.rows[0]!.expired = true; await t.reserve(request({ requestKey: id(15) })); expect(t.state.rows).toHaveLength(7);
   });
 });
 

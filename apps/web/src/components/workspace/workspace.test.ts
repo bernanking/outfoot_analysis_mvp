@@ -1,3 +1,4 @@
+import { refreshVisitWorkspace } from "../../test/refreshVisitWorkspace";
 // workspace.test.ts
 import type { ConsultationWorkResponse } from "@outfoot/contracts";
 import { flushPromises } from "@vue/test-utils";
@@ -14,9 +15,9 @@ describe("상담 작업 공간", () => {
     const { wrapper, api, pinia, auth } = await mountWorkspace({ route: "visit" });
     api.getConsultationWork.mockResolvedValueOnce(workFixture());
     api.getWorkSteps.mockRejectedValueOnce(new Error("offline"));
-    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    refreshVisitWorkspace(wrapper); await flushPromises();
     expect(wrapper.text()).toContain("단계 상태를 확인하지 못했습니다");
-    expect(wrapper.get('[data-test="step-rail"]').text()).toContain("일부 확인 불가");
+    expect(wrapper.get('[data-test="step-rail"]').text()).toContain("확인 불가");
     const late = deferred<Awaited<ReturnType<typeof api.getWorkSteps>>>(); api.getWorkSteps.mockReturnValueOnce(late.promise);
     await button(wrapper, "단계 상태 다시 확인").trigger("click");
     useSessionStore(pinia).expire("ACCOUNT_DISABLED", auth.stored()!.accessToken); await flushPromises();
@@ -30,48 +31,43 @@ describe("상담 작업 공간", () => {
     try {
       await wrapper.get('#visit-V02').setValue("합성 입력");
       api.saveConsultationVisit.mockResolvedValueOnce({ work: savedWork("합성 입력"), changed: true });
-      await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
+      await button(wrapper, "임시저장").trigger("click"); await flushPromises();
       expect(wrapper.get('[data-test="work-action-bar"]').element.previousElementSibling?.textContent).toContain("방문 기록을 저장했습니다");
       await vi.advanceTimersByTimeAsync(2000); await flushPromises();
       expect(wrapper.text()).not.toContain("방문 기록을 저장했습니다");
-      expect(wrapper.get('[data-test="work-action-bar"]').text()).toContain("화면 입력과 저장 기준이 같습니다");
+      expect(wrapper.get('[data-test="work-action-bar"]').text()).not.toContain("저장할 변경 없음");
       await wrapper.get('#visit-V02').setValue("또 다른 합성 입력");
       api.saveConsultationVisit.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
-      await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
+      await button(wrapper, "임시저장").trigger("click"); await flushPromises();
       await vi.advanceTimersByTimeAsync(2000); await flushPromises();
-      expect(button(wrapper, "같은 입력으로 저장 결과 다시 확인")).toBeDefined();
+      expect(button(wrapper, "임시저장")).toBeDefined();
       expect(wrapper.text()).toContain("저장 결과를 확인하지 못했습니다");
     } finally { vi.useRealTimers(); }
   });
   it("가로 단계 막대는 짧은 이름·상태와 전체 접근성 이름을 유지한다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit" });
     const bar = wrapper.get('[data-test="step-bar"]'); const links = bar.findAll("a");
-    expect(links.map(link => link.get(".step-number").text())).toEqual(["1", "2", "3", "4"]);
-    expect(links.map(link => link.get(".step-label").text())).toEqual(["접수", "사전질문", "방문상담", "AI 종합분석"]);
+    expect(links.map(link => link.get(".step-number").text())).toEqual(["1", "2", "3", "4", "5"]);
+    expect(links.map(link => link.get(".step-label").text())).toEqual(["접수", "사전질문", "방문상담", "족문분석", "AI 종합분석"]);
     expect(bar.findAll('[aria-current="step"]')).toHaveLength(1);
-    expect(links[3]!.attributes("aria-label")).toBe("4 AI 종합분석 · 요청 전");
+    expect(links[4]!.attributes("aria-label")).toBe("5 AI 종합분석 · 요청 전");
   });
-  const jobStates = [null, "NONE", "NOT_CONFIGURED", "RUNNING", "SUCCEEDED_CURRENT", "SUCCEEDED_CHANGED", "FAILED", "UNKNOWN"] as const;
   it.each([
-    [{ ai: "FAILED", footprint: "NONE" }, "확인 필요"], [{ ai: "UNKNOWN", footprint: "NONE" }, "확인 필요"],
-    [{ ai: null, footprint: "NONE" }, "일부 확인 불가"], [{ ai: "NONE", footprint: "NONE" }, "요청 전"],
-    [{ ai: "NONE", footprint: "SUCCEEDED_CURRENT" }, "발도장 결과 있음"], [{ ai: "SUCCEEDED_CURRENT", footprint: "NOT_CONFIGURED" }, "AI 초안 있음"],
-    [{ ai: "SUCCEEDED_CURRENT", footprint: "SUCCEEDED_CURRENT" }, "발도장·AI 결과 있음"], [{ ai: "NONE", footprint: "NOT_CONFIGURED" }, "미구성"],
-  ] as const)("분석 상태 %o → %s", (jobs, text) => {
-    expect(stepStatusText("analysis", null, { capture: null, result: null, ...jobs })).toBe(text);
-  });
-  it("두 작업의 모든 조합에서 ‘요청 전’은 둘 다 NONE일 때만 나온다", () => {
-    for (const ai of jobStates) for (const footprint of jobStates) {
-      const text = stepStatusText("analysis", null, { capture: null, result: null, ai, footprint });
-      expect(text === "요청 전").toBe(ai === "NONE" && footprint === "NONE");
-    }
+    ["NONE", "요청 전", "미등록"], ["NOT_CONFIGURED", "미구성", "미구성"],
+    ["FAILED", "확인 필요", "확인 필요"], ["UNKNOWN", "확인 필요", "확인 필요"],
+    ["RUNNING", "실행 중", "실행 중"], ["SUCCEEDED_CHANGED", "입력 변경됨", "입력 변경됨"],
+    ["SUCCEEDED_CURRENT", "AI 초안 있음", "발도장 결과 있음"],
+  ] as const)("족문과 AI의 %s 상태를 각각 표시한다", (job, aiText, footprintText) => {
+    const capture = { left: "NOT_PROVIDED", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 } as const;
+    expect(stepStatusText("analysis", null, { capture, result: null, ai: job, footprint: "RUNNING" })).toBe(aiText);
+    expect(stepStatusText("capture", null, { capture, result: null, ai: "RUNNING", footprint: job })).toBe(footprintText);
   });
   it("제출은 있으나 정의를 지원하지 않으면 사전답변 단계는 ‘판정 불가’다(주의 후보가 비어도 ‘확인 완료’가 아님)", () => {
     const work = workFixture({ submission: { definitionVersion: "unsupported-v0" }, safetyFlags: [] });
     expect(stepStatusText("questionnaire", work, null, false)).toBe("판정 불가");
   });
   it("단계 상태를 글자로 계산하고 미구성·확인 불가를 완료로 표시하지 않는다", () => {
-    expect(stepStatusText("analysis", null, { capture: null, footprint: "NOT_CONFIGURED", ai: "NONE", result: null })).toBe("미구성");
+    expect(stepStatusText("capture", null, { capture: null, footprint: "NOT_CONFIGURED", ai: "NONE", result: null })).toBe("미구성");
     expect(stepStatusText("capture", null, { capture: { left: "FILE", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 }, footprint: null, ai: null, result: null })).toBe("왼쪽만 등록됨");
     expect(stepStatusText("result", null, null)).toBe("확인 불가");
   });
@@ -80,7 +76,7 @@ describe("상담 작업 공간", () => {
     const work = workFixture();
     work.consultation.patient.phone = { status: "AVAILABLE", masked: "010-****-1201" };
     api.getConsultationWork.mockResolvedValueOnce(work);
-    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    refreshVisitWorkspace(wrapper); await flushPromises();
     const bar = wrapper.get('[data-test="context-bar"]');
     expect(bar.get("h1").text()).toBe("합성 환자 다");
     expect(bar.findAll(".context-label").map(label => label.text())).toEqual(["고객명", "연락처", "상담등록일", "회차"]);
@@ -88,7 +84,7 @@ describe("상담 작업 공간", () => {
     expect(bar.findAll("dd").map(value => value.text())).toEqual(["010-****-1201", "2026. 10. 08.", "1회"]);
     expect(bar.find("button, [role=status], .status-badge").exists()).toBe(false);
     for (const text of ["발톱", "시술자 이", "방문상담", "주의 미확인"]) expect(bar.text()).not.toContain(text);
-    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("확인 2");
+    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("제출됨");
   });
   it("원답 없는 상담은 판정 불가로 표시하고 방문 입력 대신 링크 관리로 안내한다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", submission: null });
@@ -103,7 +99,7 @@ describe("상담 작업 공간", () => {
   it("관리자는 서버가 canSave=true를 주면 방문 저장 버튼이 보인다(최종확정 제한은 ⑥에서만)", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", role: "ADMIN", canSave: true });
     expect(wrapper.find('[data-test="workspace-tools"]').text()).not.toContain("조회 전용");
-    expect(wrapper.get('[data-test="work-action-bar"] .primary-button').text()).toBe("확인 완료로 저장");
+    expect(wrapper.get('[data-test="work-action-bar"] .primary-button').text()).toBe("상담 기록 저장");
   });
   it("제출은 있으나 정의 버전을 지원하지 않으면 사전질문 단계에 판정 불가를 표시한다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", definitionVersion: "unsupported-v0" });
@@ -112,13 +108,13 @@ describe("상담 작업 공간", () => {
   it("재조회 실패 뒤에는 마지막 값 경고가 보이고, 상담 본문의 '현재 저장값 불러오기'로 다시 불러온다", async () => {
     const { wrapper, api } = await mountWorkspace({ route: "visit" });
     api.getConsultationWork.mockRejectedValueOnce(new Error("offline"));
-    await wrapper.get('[data-test="reload-work"]').trigger("click"); await flushPromises();
+    refreshVisitWorkspace(wrapper); await flushPromises();
     expect(wrapper.text()).toContain("마지막으로 불러온 값입니다");
   });
   it("저장하지 않은 변경이 있을 때 단계 목록으로 이동하면 이탈 확인이 열린다", async () => {
     const { wrapper, router } = await mountWorkspace({ route: "visit" });
     await wrapper.find('textarea').setValue("합성 입력");
-    await wrapper.find('[data-test="step-details"] a[href$="/media"]').trigger("click");
+    await wrapper.find('[data-test="step-bar"] a[href$="/media"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-visit");
     expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");   // 대화상자는 Teleport(R7)
@@ -127,7 +123,7 @@ describe("상담 작업 공간", () => {
     const { wrapper, router } = await mountWorkspace({ route: "visit" });
     await wrapper.get('#visit-V02').setValue("아직 저장하지 않은 합성 입력");
     const select = wrapper.get('[data-test="step-select"]');
-    await chooseOption(select, "4 AI 종합분석 · 요청 전 (4/4)"); await flushPromises();
+    await chooseOption(select, "5 AI 종합분석 · 요청 전 (5/5)"); await flushPromises();
     await bodyButton("계속 작성").trigger("click"); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-visit");
     expect(dropdownTrigger(select).text()).toContain("3 방문상담");
@@ -154,7 +150,7 @@ describe("상담 작업 공간", () => {
     it("그 화면에서 저장하면 응답을 반영하고(settleLeave true), 그 뒤 이동은 확인 없이 된다", async () => {
       const { wrapper, router, api } = await fromQuestionnaireToVisit();
       api.saveConsultationVisit.mockResolvedValueOnce({ work: savedWork("합성 입력"), changed: true });
-      await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
+      await button(wrapper, "임시저장").trigger("click"); await flushPromises();
       expect(wrapper.text()).toContain("방문 기록을 저장했습니다");
       await router.push("/consultations"); await flushPromises();
       expect(router.currentRoute.value.path).toBe("/consultations");
@@ -164,7 +160,7 @@ describe("상담 작업 공간", () => {
       const { wrapper, router, api, consultationId } = await fromQuestionnaireToVisit();
       const saving = deferred<{ work: ConsultationWorkResponse; changed: boolean }>();
       api.saveConsultationVisit.mockReturnValueOnce(saving.promise);
-      await button(wrapper, "작성 중으로 저장").trigger("click");
+      await button(wrapper, "임시저장").trigger("click");
       await router.push(`/consultations/${consultationId}/media`).catch(() => undefined); await flushPromises();
       expect(bodyGet('[role="dialog"]').text()).toContain("저장 요청을 처리하는 중입니다");
       await bodyButton("결과를 보지 않고 이동").trigger("click"); await flushPromises();
@@ -176,7 +172,7 @@ describe("상담 작업 공간", () => {
       const { wrapper, router, api, consultationId } = await fromQuestionnaireToVisit();
       const saving = deferred<{ work: ConsultationWorkResponse; changed: boolean }>();
       api.saveConsultationVisit.mockReturnValueOnce(saving.promise);
-      await button(wrapper, "작성 중으로 저장").trigger("click");
+      await button(wrapper, "임시저장").trigger("click");
       await router.push(`/consultations/${consultationId}/media`).catch(() => undefined); await flushPromises();
       await bodyButton("기다리기").trigger("click"); await flushPromises();
       saving.resolve({ work: savedWork("합성 입력"), changed: true }); await flushPromises();
@@ -186,12 +182,12 @@ describe("상담 작업 공간", () => {
     it("결과 불명이면 이동 전에 확인하고, ‘계속 작성’이면 고정 입력과 같은 요청 본문으로만 다시 확인한다", async () => {
       const { wrapper, router, api, consultationId } = await fromQuestionnaireToVisit();
       api.saveConsultationVisit.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
-      await button(wrapper, "작성 중으로 저장").trigger("click"); await flushPromises();
+      await button(wrapper, "임시저장").trigger("click"); await flushPromises();
       await router.push(`/consultations/${consultationId}/media`).catch(() => undefined); await flushPromises();
       expect(bodyGet('[role="dialog"]').text()).toContain("저장하지 않은 변경이 있습니다");
       await bodyButton("계속 작성").trigger("click"); await flushPromises();
       api.saveConsultationVisit.mockResolvedValueOnce({ work: savedWork("합성 입력"), changed: false });
-      await button(wrapper, "같은 입력으로 저장 결과 다시 확인").trigger("click"); await flushPromises();
+      await button(wrapper, "임시저장").trigger("click"); await flushPromises();
       expect(api.saveConsultationVisit.mock.calls[1]![1]).toEqual(api.saveConsultationVisit.mock.calls[0]![1]);
     });
   });
@@ -201,7 +197,7 @@ describe("상담 작업 공간", () => {
     expect(wrapper.get('[data-test="step-bar"]').classes()).toEqual(expect.arrayContaining(["narrow-only", "desktop-only"]));
     const select = wrapper.get('[data-test="step-select"]');
     expect(select.classes()).toContain("mobile-only");
-    await chooseOption(select, "4 AI 종합분석 · 요청 전 (4/4)"); await flushPromises();
+    await chooseOption(select, "5 AI 종합분석 · 요청 전 (5/5)"); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-analysis");
     await wrapper.get('[data-test="step-details"] a[href$="/result"]').trigger("click"); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-result");

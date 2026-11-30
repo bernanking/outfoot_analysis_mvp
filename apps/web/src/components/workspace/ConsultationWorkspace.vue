@@ -21,7 +21,7 @@ const steps = ref<WorkStepSummary | null>(null);
 const stepsFailed = ref(false);
 const stepsLoading = ref(false);
 const current = computed(() => stepFromRouteName(String(route.name)));
-const detailGroup = computed(() => workProgressSteps.find(step => step.routes.length > 1 && step.routes.some(key => key === current.value)));
+const detailGroup = computed(() => workProgressSteps.find(step => step.status !== "VISIT" && step.routes.length > 1 && step.routes.some(key => key === current.value)));
 const detailSteps = computed(() => workSteps.filter(step => detailGroup.value?.routes.includes(step.key)));
 const intakeStep = computed(() => current.value === "intake");
 const questionnaireStep = computed(() => current.value === "questionnaire");
@@ -130,13 +130,12 @@ onUnmounted(() => { disposed = true; refreshQueued = false; stepRequest++; obser
           </nav>
           <div v-if="work" class="workspace-tools" data-test="workspace-tools">
             <UiStatusBadge v-if="readOnly && !questionnaireStep" label="조회 전용" tone="neutral" />
-            <span ref="status" tabindex="-1" class="save-status" :class="{ 'sr-only': questionnaireStep || !statusText }" role="status">{{ statusText }}</span>
-            <button v-if="current === 'visit'" class="secondary-button" data-test="reload-work" type="button" :disabled="editor.saving.value" :aria-disabled="editor.reloading.value || undefined" :aria-busy="editor.reloading.value || undefined" @click="reloadFromUI">현재 저장값 불러오기</button>
+            <span ref="status" tabindex="-1" class="save-status" :class="{ 'sr-only': visitStep || !statusText }" role="status">{{ statusText }}</span>
           </div>
           <UiNotice v-if="work && currentness === 'STALE'" data-test="stale-work" live tone="warning" title="마지막으로 불러온 값입니다">
             <template v-if="visitStep">현재 저장값을 확인하지 못했습니다. 아래 기록은 바뀌었을 수 있으며 다시 불러올 때까지 방문 기록을 저장할 수 없습니다.</template>
             <template v-else>공통 상담 정보를 확인하지 못했습니다. 상단 정보는 마지막 조회 값이며 바뀌었을 수 있습니다.</template>
-            {{ loadError }} <button class="secondary-button" type="button" :disabled="editor.saving.value" :aria-disabled="editor.reloading.value || undefined" :aria-busy="editor.reloading.value || undefined" @click="reloadFromUI($event)">{{ visitStep ? '현재 저장값 불러오기' : '공통 정보 다시 불러오기' }}</button>
+            {{ loadError }} <button class="secondary-button" type="button" :disabled="editor.saving.value" :aria-disabled="editor.reloading.value || undefined" :aria-busy="editor.reloading.value || undefined" @click="reloadFromUI($event)">{{ visitStep ? '다시 시도' : '공통 정보 다시 불러오기' }}</button>
           </UiNotice>
           <UiNotice v-if="stepsFailed" tone="warning" title="단계 상태를 확인하지 못했습니다">파일·분석·최종결과 상태를 없음으로 표시하지 않습니다. <button class="secondary-button" type="button" :disabled="stepsLoading" @click="reloadSteps">단계 상태 다시 확인</button></UiNotice>
           <slot :work="work" :steps="steps" :refresh-work="refreshWork" />

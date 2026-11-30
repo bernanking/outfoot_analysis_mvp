@@ -57,6 +57,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
           { path: "consultations/:consultationId/intake", name: "consultation-intake", component: IntakePage, meta: { nav: "consultations", connected: true } },
           { path: "consultations/:consultationId/questionnaire", name: "consultation-questionnaire", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },
           { path: "consultations/:consultationId/visit", name: "consultation-visit", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },
+          { path: "consultations/:consultationId/photos", redirect: to => ({ name: "consultation-visit", params: to.params, hash: "#visit-observe" }) },
           { path: "consultations/:consultationId/media", name: "consultation-media", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },
           { path: "consultations/:consultationId/analysis", name: "consultation-analysis", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },
           { path: "consultations/:consultationId/result", name: "consultation-result", component: ConsultationWorkPage, meta: { nav: "consultations", connectedWork: true } },

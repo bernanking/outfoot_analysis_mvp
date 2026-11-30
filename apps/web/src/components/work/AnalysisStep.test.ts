@@ -12,9 +12,9 @@ import { useConsultationWork, type ConsultationWorkController } from "../workspa
 import { workspaceKey, visitEditorKey } from "../workspace/context";
 import AnalysisStep from "./AnalysisStep.vue";
 
-it("실제 분석 경로는 요청 전 확인→발도장→AI이며 저장값과 단계 링크를 쓴다", async () => {
+it("AI 종합분석은 저장 상태와 족문분석 링크, AI 요청만 표시한다", async () => {
   const { wrapper, api, consultationId } = await mountWorkspace({ route: "analysis" });
-  expect(wrapper.findAll('[data-test="step-body"] h2').map(h => h.text())).toEqual(["요청 전 확인", "발도장 분석", "AI 검토 초안"]);
+  expect(wrapper.findAll('[data-test="step-body"] h2').map(h => h.text())).toEqual(["요청 전 확인", "AI 검토 초안"]);
   const preflight = wrapper.find('[data-test="analysis-preflight"]'); expect(preflight.exists()).toBe(true);
   expect(preflight.text()).toContain("방문 확인 저장 기록 없음"); expect(preflight.text()).toContain("왼쪽 발도장 미제공");
   expect(preflight.find(`a[href="/consultations/${consultationId}/visit"]`).exists()).toBe(true);

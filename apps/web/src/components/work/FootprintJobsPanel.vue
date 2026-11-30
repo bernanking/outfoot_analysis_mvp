@@ -14,6 +14,7 @@ import UiEmptyState from "../ui/UiEmptyState.vue";
 import AnalysisJobHistory from "./AnalysisJobHistory.vue";
 import { jobStateLabel, analysisErrorText } from "./analysisPresentation";
 
+const emit = defineEmits<{ changed: [] }>();
 const props = defineProps<{ consultationId: string }>();
 const session = useSessionStore(), requests = useFootprintRequestsStore();
 const data = ref<FootprintJobsResponse | null>(null), selectedId = ref("");
@@ -28,18 +29,28 @@ const unconfigured = computed(() => fresh.value && data.value?.mockEligible === 
 let generation = 0, disposed = false, timer: ReturnType<typeof setTimeout> | undefined;
 function stopTimer() { if (timer) clearTimeout(timer); timer = undefined; }
 function valid(gen: number, id: string) { return !disposed && generation === gen && props.consultationId === id && session.status === "authenticated"; }
+let inputsChanged = false;
+function refreshInputs() {
+  inputsChanged = true;
+  if (!busy.value) void load();
+}
+defineExpose({ refreshInputs });
 function schedule() {
   stopTimer();
+  if (inputsChanged) { void load(); return; }
   if (active.value && fresh.value && session.status === "authenticated") timer = setTimeout(() => { void load(); }, 3000);
 }
 async function load() {
   if (busy.value || session.status !== "authenticated") return;
+  inputsChanged = false;
   const gen = generation, id = props.consultationId; busy.value = true; stopTimer(); error.value = "";
   try {
     const next = await listFootprintJobs(id);
     if (!valid(gen, id)) return;
     // 서비스 계약 외에도 현재 요청의 상담에 속한 응답인지 확인합니다.
     if (next.jobs.some(job => job.consultationId !== id)) throw new Error("상담 응답 불일치");
+    const priorJob = data.value?.jobs[0];
+    if (data.value && (priorJob?.id !== next.jobs[0]?.id || priorJob?.status !== next.jobs[0]?.status)) emit("changed");
     data.value = next; fresh.value = true;
     const recovered = next.jobs.find(job => job.idempotencyKey === pending.value?.idempotencyKey);
     if (recovered) { requests.clear(id); selectedId.value = recovered.id; }
@@ -64,6 +75,7 @@ async function submit(retryOf: string | null = null, recover = false) {
     if (next.job.consultationId !== id || next.job.idempotencyKey !== body.idempotencyKey) throw new Error("작업 응답 불일치");
     requests.clear(id);
     if (data.value) data.value.jobs = [next.job, ...data.value.jobs.filter(job => job.id !== next.job.id)].slice(0, 20);
+    emit("changed");
     selectedId.value = next.job.id; retryTarget.value = null; acknowledged.value = false;
   } catch (cause) {
     if (!valid(gen, id)) return;
@@ -78,7 +90,7 @@ async function submit(retryOf: string | null = null, recover = false) {
 }
 function startRetry(job: FootprintJob) { retryTarget.value = job.id; acknowledged.value = false; }
 watch(() => [props.consultationId, session.userId, session.status], () => {
-  generation++; stopTimer(); data.value = null; selectedId.value = ""; busy.value = false; creating.value = false; fresh.value = false; error.value = ""; retryTarget.value = null; acknowledged.value = false;
+  inputsChanged = false; generation++; stopTimer(); data.value = null; selectedId.value = ""; busy.value = false; creating.value = false; fresh.value = false; error.value = ""; retryTarget.value = null; acknowledged.value = false;
   if (session.status === "authenticated") void load();
 }, { immediate: true, flush: "sync" });
 onUnmounted(() => { disposed = true; generation++; stopTimer(); });

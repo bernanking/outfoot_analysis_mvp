@@ -5,7 +5,7 @@ import type { ConsultationAssigneesResponse, ConsultationListItem, ConsultationS
 import DataList from "../lists/DataList.vue";
 import FilterBar from "../lists/FilterBar.vue";
 import ConsultationCardDeleteDialog from "./ConsultationCardDeleteDialog.vue";
-import { consultationProgressLabel, defaultStepFor, progressLabelFor, workSteps } from "../../app/workSteps";
+import { workProgressSteps, defaultStepFor, progressLabelFor, workSteps } from "../../app/workSteps";
 import UiNotice from "../ui/UiNotice.vue";
 import UiSelect from "../ui/UiSelect.vue";
 import UiStatusBadge from "../ui/UiStatusBadge.vue";
@@ -60,10 +60,7 @@ watch(input, value => { store.draftQuery = value; }, { flush: "sync" });
 
 const statusOptions: Array<{ value: ConsultationStatusFilter; label: string }> = [
   { value: "ALL", label: "전체" },
-  { value: "INTAKE", label: consultationProgressLabel.INTAKE },
-  { value: "QUESTIONNAIRE", label: consultationProgressLabel.QUESTIONNAIRE },
-  { value: "IN_VISIT", label: consultationProgressLabel.IN_VISIT },
-  { value: "ANALYSIS", label: consultationProgressLabel.ANALYSIS },
+  ...workProgressSteps.map(({ status: value, label }) => ({ value, label })),
 ];
 const columns = [
   { key: "date", label: "접수일", class: "num nowrap" }, { key: "patient", label: "고객명" },
@@ -77,7 +74,7 @@ function thumbnailType(item: ConsultationListItem): string {
   const types = displayTypes(item);
   return types.length > 1 ? "발톱 + 통증·인솔" : concernText(types) || "미선택";
 }
-const stepFor = (item: ConsultationListItem) => workSteps.find((step) => step.key === defaultStepFor(item.status, item.questionnaireLink?.state ?? null))!;
+const stepFor = (item: ConsultationListItem) => workSteps.find((step) => step.key === defaultStepFor(item.status, item.questionnaireLink?.state ?? null, item.progressStage))!;
 const rowTo = (item: ConsultationListItem) => stepFor(item).path(item.id);
 let attempted: Filters = { ...initial };
 function setStatus(value: string): void {
@@ -237,7 +234,7 @@ onMounted(() => {
           <template #cell-phone="{ row }">{{ phoneText(row.patient.phone) }}</template>
           <template #cell-concern="{ row }">{{ tableType(row) }}</template>
           <template #cell-status="{ row }">
-            <UiStatusBadge :label="progressLabelFor(row.status)" :tone="consultationStatusTone[row.status]" />
+            <UiStatusBadge :label="progressLabelFor(row.status, row.progressStage)" :tone="consultationStatusTone[row.status]" />
           </template>
           <template #cell-link="{ row }"><UiStatusBadge :label="linkBadge(row.questionnaireLink).label" :tone="linkBadge(row.questionnaireLink).tone" /></template>
           <template #cell-safety="{ row }">{{ safetySummary(row) }}</template>
@@ -246,7 +243,7 @@ onMounted(() => {
               <div class="consultation-card-heading">
                 <div class="consultation-card-labels">
                   <span class="consultation-card-thumbnail" :title="tableType(row)">{{ thumbnailType(row) }}</span>
-                  <UiStatusBadge :label="progressLabelFor(row.status)" :tone="consultationStatusTone[row.status]" />
+                  <UiStatusBadge :label="progressLabelFor(row.status, row.progressStage)" :tone="consultationStatusTone[row.status]" />
                 </div>
                 <div class="consultation-card-identity">
                   <strong>{{ row.patient.name }}</strong><span>{{ row.sequence }}회</span>
@@ -323,9 +320,9 @@ onMounted(() => {
   text-overflow: ellipsis;
 }
 .consultation-filters :deep(.filter-chips .choice-grid) {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: var(--space-2);
-  max-width: 36rem;
+  max-width: 42rem;
 }
 .consultation-filters :deep(.filter-chips .checkbox-row) {
   position: relative;

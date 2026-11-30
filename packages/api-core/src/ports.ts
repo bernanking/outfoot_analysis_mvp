@@ -2,7 +2,7 @@
 // 구현체는 실행환경 진입점(현재 supabase/functions/*)에 두고, 해당 기능 작업 때 필요한 것만 만듭니다.
 // AWS 이전 시 같은 타입으로 RDS·S3·Node 구현을 붙입니다(docs/19_PLATFORM_MIGRATION.md).
 import type {
-  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationStatus, ConsultationStatusFilter, FinalDecision, PatientAddress, PatientSex, QuestionnaireLinkRevokeReason, StaffRole, WorkQueueKey,
+  AccountStatus, ConsultationSubmission, VisitPayload, VisitRecord, ConcernType, ConsultationProgressStage, ConsultationStatus, ConsultationStatusFilter, FinalDecision, PatientAddress, PatientSex, QuestionnaireLinkRevokeReason, StaffRole, WorkQueueKey,
 } from "@outfoot/contracts";
 
 /**
@@ -279,6 +279,7 @@ export interface ConsultationView extends ConsultationRecord {
 
 /** 목록 행. cursorKey는 접수 시각(마이크로초까지)의 문자열로 다음 페이지 기준에만 씁니다. */
 export interface ConsultationListRow extends ConsultationView {
+  progressStage?: ConsultationProgressStage;
   cursorKey: string;
 }
 
@@ -290,7 +291,7 @@ export interface ConsultationSearchFilter {
   organizationId: string;
   patientName?: string;
   phoneLookupHash?: string;
-  /** OPEN: 종결 전, CLOSED: 종결, ANALYSIS: 분석 검토·종결. 값 생략 시 전체. */
+  /** 표시 단계 또는 저장 상태. OPEN/CLOSED는 종결 여부로 조회합니다. */
   status?: Exclude<ConsultationStatusFilter, "ALL">;
   practitionerId?: string;
   after?: { createdAt: string; id: string };
