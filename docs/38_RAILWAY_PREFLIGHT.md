@@ -1,5 +1,27 @@
 # M07/T18A 원격 중간 검수 사전 점검
 
+<a id="railway-first-deploy"></a>
+
+## 첫 Railway 배포 준비 · 2026-11-30
+
+앱 기준 커밋은 `37c5383`이다. API가 웹과 HTTP 요청을 같은 주소에서 제공하고, Worker는 별도 프로세스로 실행한다. Railway의 각 서비스에서 GitHub 저장소 `bernanking/outfoot_analysis_mvp`의 `main`을 선택한다. 빌드 루트는 저장소 최상위이며, 서비스별 **Config File Path**와 **Variables**에 다음 값을 사용한다. 시작 명령은 Docker 이미지의 기본값을 사용한다. [Railway 설정 파일 경로](https://docs.railway.com/config-as-code) · [Docker 빌드 변수](https://docs.railway.com/builds/dockerfiles)
+
+| 서비스 설정 | 웹/API | Worker |
+| --- | --- | --- |
+| Config File Path | `/deploy/railway/api.json` | `/deploy/railway/worker.json` |
+| 서비스 변수 `OUTFOOT_IMAGE_TARGET` | `api` | `worker` (필수, 기본값은 `api`) |
+| 주소 | Railway 기본 HTTPS 도메인 | 공개 도메인 없이 실행 |
+| 기동 확인 | Railway 헬스체크 `/api/v1/live`, 이후 서비스 도메인에서 `/api/v1/ready` 200 확인 | 로그에서 `worker_started`, `databaseChecked: true` 확인 |
+
+**로컬에서 확인한 범위.** 두 서비스 설정을 Railway 공식 JSON 스키마로 검증했다. Git에 추적된 소스와 운영용 웹 빌드 기본값으로 `linux/amd64` 이미지를 빌드했다. 두 이미지 모두 UID/GID 1000으로 실행한다. 외부 네트워크를 끈 API 이미지에 로컬 점검용 환경값을 주고 로그인 페이지·웹 진입 번들·live의 HTTP 200과 DB 미연결 시 ready의 HTTP 503을 확인했다. 운영 환경에서 필수 설정을 비운 두 이미지는 각각 `PRODUCTION_CONFIG_INVALID`, `WORKER_CONFIG_INVALID`로 시작을 차단했다. 웹 번들 비밀값 검사 59파일 통과, 메인 청크 500kB 초과 경고가 있다. [Railway 헬스체크](https://docs.railway.com/deployments/healthchecks)
+
+**원격 첫 실행 순서**
+
+1. 대상 워크스페이스와 프로젝트를 지정한다. 싱가포르 컴퓨트와 버킷 리전을 선택하고, API·Worker·DB·두 버킷·백업·임시 복원을 포함해 월 50달러 예산을 확인한다. [컴퓨트 리전](https://docs.railway.com/deployments/regions) · [버킷 리전](https://docs.railway.com/cli/bucket) · [비용 관리](https://docs.railway.com/pricing/cost-control)
+2. 합성 자료용 빈 PostgreSQL 17과 비공개 업로드 검증용·원본용 버킷 두 개를 준비한다. DB private hostname과 CA로 `verify-full`을 확인한다. **원격 빈 DB 초기화 실행기는 미구현이다.** 최초 배포 전 역할 7개 마이그레이션과 업무 마이그레이션 20개(`0001`~`0020`)의 적용·원장 검증, 저장소 등록 및 최초 관리자 준비가 필요하다. 아래 11월 14일 기록의 `0014`는 당시 기준이다. [현재 필수 마이그레이션](../packages/server-adapters/src/postgres/required-migrations.ts) · [초기화 범위](#remote-db-bootstrap)
+3. 두 서비스에 `APP_ENV=production`과 서비스별 `OUTFOOT_RUNTIME_BUNDLE_JSON`, 독립 검증한 `OUTFOOT_RUNTIME_MANIFEST_JSON`, 같은 대상의 `OUTFOOT_RUNTIME_DEPLOYMENT_ID`를 설정한다. API에는 `AI_MODE=disabled`, `OUTFOOT_INGRESS_MODE=fixed-https`, 인증 origin과 동일한 단일 `ALLOWED_ORIGINS`가 필요하다. mock 플래그는 양쪽 모두 미설정 또는 `false`다. 비밀값은 서비스별 런타임 변수로 전달한다. [서비스별 입력 계약](#구현한-연결과-입력)
+4. 합성 자료로 API의 ready, 직원 로그인, 상담 저장, 사진 업로드·다운로드와 Worker 기동을 확인한다. 독립 백업을 임시 대상에 복원해 검증한 뒤 실자료 전환 여부를 결정한다. [운영 전환 조건](#최소-연결과-실행-경계)
+
 <a id="d40-preflight-20261114"></a>
 
 ## D40 사전 조사·MVP-03 검토 보완 · 2026-11-14
@@ -15,6 +37,8 @@
 | Docker 빌드 | [Railway Dockerfiles](https://docs.railway.com/builds/dockerfiles)는 서비스 변수를 Docker ARG로 사용 가능하며 사용 stage에 선언하도록 설명한다. [Docker 다단계 문서](https://docs.docker.com/build/building/multi-stage/)는 마지막 산출물과 명시적 --target을 설명한다 | 현재 마지막 `FROM ${OUTFOOT_IMAGE_TARGET} AS railway`, API=api·Worker=worker ARG를 사용한다. **Railway 문서에서 마지막 stage 선택을 명시한 문장은 이번에 확인하지 못했다.** Docker 기본 동작에 따른 설계 추론이며 실제 서비스별 빌드 로그·실행 진입점 확인 필요. 비밀값은 ARG에 넣지 않음 |
 
 TLS 확인이 실패하면 선택지는 (1) 검증 가능한 공식 PG17 이미지/CA 전달 경로, (2) 자체 PG17 이미지·호스트 SAN/CA 운영, (3) PG17·verify-full을 지원하는 별도 DB다. (2)는 인증서 보관/갱신·백업·운영 책임과 추가 구현·검증 **4~8시간 가정**, (3)은 별도 서비스 요금·네트워크/리전·국외 처리 경계 검토가 추가된다. 비용 실견적은 미확인이며 월$50 내라고 보장하지 않는다. **이번에는 대안 채택·CA/인증서 도구 개발을 하지 않으며**, 실제 불일치가 확인될 때 영향과 견적을 모아 사용자 결정에 올린다. 이 원격 검토는 D37의 로컬 검수 인증서 갱신 금지를 변경하지 않는다.
+
+<a id="remote-db-bootstrap"></a>
 
 ### 원격 DB 준비 실행기 — 아직 없음
 
