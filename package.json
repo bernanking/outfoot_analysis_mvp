@@ -48,6 +48,8 @@
     "reports:check-local": "node --experimental-transform-types --no-warnings scripts/check-final-reports.mjs",
     "ai:check-local": "node --experimental-transform-types --no-warnings scripts/check-ai-jobs.mjs",
     "auth:check-audit-local": "node --experimental-transform-types --no-warnings scripts/check-auth-audit.mjs",
+    "pg:first-deploy": "node db/postgres/tools/first-deploy-cli.ts",
+    "pg:test-first-deploy": "node --test db/postgres/tools/first-deploy-docker.integration.ts",
     "pg:up": "node db/postgres/tools/cli.ts up",
     "pg:status": "node db/postgres/tools/cli.ts status",
     "pg:stop": "node db/postgres/tools/cli.ts stop",

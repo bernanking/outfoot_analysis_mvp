@@ -18,7 +18,7 @@
 **원격 첫 실행 순서**
 
 1. 대상 워크스페이스와 프로젝트를 지정한다. 싱가포르 컴퓨트와 버킷 리전을 선택하고, API·Worker·DB·두 버킷·백업·임시 복원을 포함해 월 50달러 예산을 확인한다. [컴퓨트 리전](https://docs.railway.com/deployments/regions) · [버킷 리전](https://docs.railway.com/cli/bucket) · [비용 관리](https://docs.railway.com/pricing/cost-control)
-2. 합성 자료용 빈 PostgreSQL 17과 비공개 업로드 검증용·원본용 버킷 두 개를 준비한다. DB private hostname과 CA로 `verify-full`을 확인한다. **원격 빈 DB 초기화 실행기는 미구현이다.** 최초 배포 전 역할 7개 마이그레이션과 업무 마이그레이션 20개(`0001`~`0020`)의 적용·원장 검증, 저장소 등록 및 최초 관리자 준비가 필요하다. 아래 11월 14일 기록의 `0014`는 당시 기준이다. [현재 필수 마이그레이션](../packages/server-adapters/src/postgres/required-migrations.ts) · [초기화 범위](#remote-db-bootstrap)
+2. 합성 자료용 빈 PostgreSQL 17과 비공개 업로드 검증용·원본용 버킷 두 개를 준비한다. DB private hostname과 CA로 `verify-full`을 확인한다. 새 전용 DB 이름을 `outfoot_m02a`로 준비한 뒤, 아래 일회성 CLI로 역할 마이그레이션 7개와 업무 마이그레이션 20개, 저장소 등록, 최초 관리자 생성을 검증한다. 아래 11월 14일 기록의 `0014`는 당시 기준이다. [현재 필수 마이그레이션](../packages/server-adapters/src/postgres/required-migrations.ts) · [초기화 범위](#remote-db-bootstrap)
 3. 두 서비스에 `APP_ENV=production`과 서비스별 `OUTFOOT_RUNTIME_BUNDLE_JSON`, 독립 검증한 `OUTFOOT_RUNTIME_MANIFEST_JSON`, 같은 대상의 `OUTFOOT_RUNTIME_DEPLOYMENT_ID`를 설정한다. API에는 `AI_MODE=disabled`, `OUTFOOT_INGRESS_MODE=fixed-https`, 인증 origin과 동일한 단일 `ALLOWED_ORIGINS`가 필요하다. mock 플래그는 양쪽 모두 미설정 또는 `false`다. 비밀값은 서비스별 런타임 변수로 전달한다. [서비스별 입력 계약](#구현한-연결과-입력)
 4. 합성 자료로 API의 ready, 직원 로그인, 상담 저장, 사진 업로드·다운로드와 Worker 기동을 확인한다. 독립 백업을 임시 대상에 복원해 검증한 뒤 실자료 전환 여부를 결정한다. [운영 전환 조건](#최소-연결과-실행-경계)
 
@@ -40,11 +40,37 @@ TLS 확인이 실패하면 선택지는 (1) 검증 가능한 공식 PG17 이미�
 
 <a id="remote-db-bootstrap"></a>
 
-### 원격 DB 준비 실행기 — 아직 없음
+### 빈 PostgreSQL 최초 초기화
 
-로컬 prepare/apply 도구는 로컬 대상에 묶여 있다. 원격 endpoint 허용만 풀어 재사용하지 않는다. 새 빈 원격 DB 전용 실행 범위는 대상/CA·PG17·빈 DB 확인 → owner/migrator/control identity → 제한 API/Auth collector/Storage verifier/Worker 역할과 role0001~0007 → 업무0001~0014 checksum/원장/transaction/lock → Storage registry·최초 관리자 준비 → 제한 계정 probe와 비밀 없는 결과 저장이다. 앱 시작에서 DDL/seed를 실행하지 않는다.
+전용 PostgreSQL 17의 빈 `outfoot_m02a` 데이터베이스에 한 번 실행한다. 기존 역할 SQL의 네 파일이 이 이름으로 CONNECT 권한을 부여하므로 최초 실행기는 DB 이름을 고정한다. 실행 위치는 DB의 인증서 호스트명으로 접속할 수 있고 저장소 전체와 루트 npm 의존성이 설치된 운영자 환경이다. API와 Worker는 일반 실행 중 이 명령을 호출하지 않는다.
 
-실행기 구현·합성/실제 입력 검토·단위 회귀 준비 **4~7시간**을 잔여 계획에 별도 포함한다. 실제 계정 대상 적용/remote smoke는 MVP-05 실행 시간에 포함하여 중복 계산하지 않는다. 기존 자료/DB 적용·실패 자동 덮어쓰기·원장 보충은 범위 밖이다. 원격 실행기의 구체적인 대상/권한·TLS 확인은 원격 실행 전 조건으로 남는다.
+운영자가 Railway에서 대상 서비스와 데이터 볼륨을 식별한 뒤 해당 DB의 관리 콘솔에서 다음 읽기 전용 쿼리로 클러스터 ID와 DB OID를 확인한다. 새 UUID를 `identityToken`으로 정하고 API·Worker 런타임 설정에도 같은 값을 사용한다.
+
+```sql
+select current_database(), d.oid::text as database_oid, s.system_identifier::text as system_id
+from pg_database d cross join pg_control_system() s where d.datname = current_database();
+```
+
+비공개 JSON 입력은 소유자 전용 디렉터리와 파일(0700/0600)에 보관한다. 아래 표의 키는 모두 필수다. DB 소유권과 클러스터 역할 생성·대상 조회·세션 로깅 설정 권한을 갖춘 초기화 계정으로 실행한다. 이 계정과 migrator 자격은 앱 환경변수에 포함하지 않는다. 실행 호스트와 DB에서 바인드 인자·SQL 원문을 외부 APM 또는 감사 확장에 수집하는 설정도 먼저 확인한다.
+
+| 입력 | 값 |
+| --- | --- |
+| `host`, `port`, `database`, `databaseOid`, `systemId`, `identityToken` | 인증서 SAN과 일치하는 호스트명, 숫자 포트, `outfoot_m02a`, 숫자 OID, 문자열 클러스터 ID, 대상 UUID |
+| `ca`, `username`, `password` | 신뢰한 CA의 PEM 본문, 초기화 계정명과 비밀번호 |
+| `passwords` | `outfoot_migrator`, `outfoot_api_connection`, `outfoot_auth_connection`, `outfoot_auth_collector_connection`, `outfoot_storage_connection`, `outfoot_worker_connection` 여섯 키. 각 값은 독립 생성한 32바이트 난수의 소문자 16진수 64자 |
+| `storage` | `configurationId`, `finalBucket`. 사전에 준비한 비공개 원본 버킷의 이름을 DB에 등록한다. 격리 버킷과 S3 연결은 별도 런타임 설정에 둔다. |
+| `admin` | `organizationName`, `displayName`, `loginId`, `password`. 임시 비밀번호는 10~64자이며 첫 로그인에서 변경하도록 표시한다. |
+
+```sh
+npm run --silent pg:first-deploy -- plan < /private/path/bootstrap.json
+npm run --silent pg:first-deploy -- apply < /private/path/bootstrap.json
+```
+
+- `plan`은 읽기 전용으로 대상·SQL 체크섬을 검사한다. 새 대상은 `EMPTY`, 완료된 같은 대상은 `INITIALIZED`로 표시한다.
+- `apply`는 같은 잠금과 트랜잭션 안에서 역할, 업무 스키마, 두 원장, 저장소 등록, 최초 관리자와 완료 기록을 함께 커밋한다. 업무 SQL은 `outfoot_owner` 역할로 실행한다. 중간에 프로세스가 종료되면 PostgreSQL이 전체 트랜잭션을 취소한다.
+- 커밋 후 여섯 제한 계정으로 각각 다시 로그인해 대상과 권한을 검사한다. 첫 성공은 `CREATED`와 `verifiedLogins: 6`이다. 완료된 입력을 다시 실행하면 원장과 계정 연결을 확인하고 `INITIALIZED`를 반환한다. 이후에 변경한 직원 비밀번호를 초기화하지 않는다.
+- 응답 유실 시 같은 입력으로 먼저 `plan`을 실행한다. `EMPTY`면 다시 적용하고 `INITIALIZED`면 `apply`로 제한 계정 확인을 마친다. `BOOTSTRAP_BUSY`면 실행 중인 트랜잭션 종료 후 상태를 확인한다. `BOOTSTRAP_LOGIN_PROBE`는 커밋된 DB에서 계정 검사가 실패했음을 뜻한다. `BOOTSTRAP_TARGET`, `BOOTSTRAP_FOREIGN`, `BOOTSTRAP_NOT_EMPTY`, `BOOTSTRAP_DRIFT`는 대상이나 원장을 확인해야 한다. 기존 DB 또는 원장을 자동으로 고치지 않는다.
+- 로컬 검증 명령은 `npm run pg:test-first-deploy`다. 전용 임시 Docker PostgreSQL 17을 생성하고 두 단계에서 CLI를 강제 종료한다. 완전 재시도, 중복 실행, 잘못된 대상, 로그인·원장 실패를 검사한 뒤 이 테스트의 컨테이너만 정리한다.
 
 ### 이번 코드 보완과 검증 경계
 
@@ -89,7 +115,7 @@ PRIVATE_RUNTIME_PRESERVED 또는 자원 종료 실패가 보고되면 자동 삭
 ### 준비→검사→결과의 범위
 
 1. 승인된 새 대상에서 PostgreSQL17·verify-full TLS·대상 token/systemId/database/역할을 확인하고, 독립 manifest와 runtime bundle을 준비한다. API/Worker를 실행하기 전 DB bootstrap/마이그레이션을 마쳐야 한다.
-2. 새 빈 DB에만 control identity/원장·owner/migrator 및 제한 역할을 준비한다. 버전된 `db/postgres/role-migrations/0001~0007`을 순서대로 준비하고 `db/postgres/migrations/0001~0014`의 원본 checksum/순서를 검증해 적용한다. 기존 `applyMigrations`의 대상 확인 이후 실행·원장 대조·advisory lock·파일별 transaction 계약을 따른다. 앱 시작은 DDL/seed를 실행하지 않는다. **로컬 CLI를 원격으로 강제하거나 기존 DB에 적용하지 않는다. 원격 bootstrap 실행기는 현재 완성된 것으로 주장하지 않으며 실제 대상 권한/실행 범위를 별도로 확인해야 한다.**
+2. 새 빈 DB의 실제 실행은 [최초 초기화 절차](#remote-db-bootstrap)에 따른다. 원격 대상의 권한과 적용 범위를 확인한 뒤 앱 기동 전에 수행한다.
 3. 앱 계정은 API/Auth collector/Storage verifier/Worker 제한 계정으로 나눈다. storage registry의 final 위치와 quarantine/final credentials를 고정한다. 가짜 자료 DB와 이후 빈 실자료 DB에 같은 검증된 schema/권한을 적용하되 키·Auth secret·대상 identity는 재사용하지 않는다.
 4. API 조립은 DB identity/설정된 migration checksum·권한 probe, Auth, Storage, 서로 다른 전화번호 키와 핵심 업무 서비스의 연결을 확인한다. production에서 빠지거나 실패하면 HTTP 포트를 열기 전에 종료한다. Worker는 자기 DB probe 후에만 polling을 시작한다.
 5. `/api/v1/live`는 프로세스 생존만 표시한다. `/api/v1/ready`는 현재 DB/Auth/Storage probe와 업무 서비스 조립을 함께 만족해야200, 아니면503이다. 시작 로그도 시작 시 probe 결과를 사용한다. **readiness는 업로드/조건부 쓰기·Worker 실동작·업무 전체 왕복·운영 승인을 보장하지 않는다.** 실제 PG 감사/업무 결과와 정리·보존 증거는 MVP-04에서 따로 저장한다.
