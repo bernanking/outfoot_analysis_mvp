@@ -63,7 +63,13 @@ async function main(): Promise<void> {
       args: mode === "dev"
         ? ["--experimental-transform-types", "--no-warnings", join(sourceRoot, "tools/ui-review/local-dev-process.ts")]
         : [apiEntry],
-      env: apiEnvironment(state, target.dir, webRoot),
+      env: {
+        ...apiEnvironment(state, target.dir, webRoot),
+        OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+        OPENAI_MODEL: process.env.OPENAI_MODEL,
+        OUTFOOT_CARE_EXTERNAL_DATA_APPROVED: process.env.OUTFOOT_CARE_EXTERNAL_DATA_APPROVED,
+        OUTFOOT_CARE_INCLUDE_FREE_TEXT: process.env.OUTFOOT_CARE_INCLUDE_FREE_TEXT,
+      },
     }),
     startupWaitMs: 1500,
   });

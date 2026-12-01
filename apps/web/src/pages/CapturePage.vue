@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { z } from "zod";
 import type { ConsultationWorkResponse } from "@outfoot/contracts";
 import MediaPanel from "../components/media/MediaPanel.vue";
@@ -9,7 +9,7 @@ import { formatDate } from "../components/patients/patientFormat";
 import { getConsultationWork } from "../services/consultationWork";
 import { useSessionStore } from "../stores/session";
 
-const route = useRoute(); const session = useSessionStore();
+const route = useRoute(); const router = useRouter(); const session = useSessionStore();
 const consultationId = computed(() => typeof route.params.consultationId === "string" ? route.params.consultationId : "");
 const validId = computed(() => z.string().uuid().safeParse(consultationId.value).success);
 const work = ref<ConsultationWorkResponse | null>(null);
@@ -30,6 +30,10 @@ async function load(): Promise<void> {
     if (owner !== generation || session.status !== "authenticated") return;
     // 다른 상담 응답을 촬영 대상으로 표시하지 않습니다. 편집 여부는 MediaPanel의 파일 API 권한을 따릅니다.
     if (result.consultation.id !== id) { failed.value = true; return; }
+    if (!result.submission) {
+      await router.replace({ name: "consultation-intake", params: { consultationId: id } });
+      return;
+    }
     work.value = result;
   } catch {
     if (owner === generation) failed.value = true;

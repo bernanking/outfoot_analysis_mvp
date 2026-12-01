@@ -11,13 +11,15 @@ import UiNotice from "../ui/UiNotice.vue";
 import UiConfirmDialog from "../ui/UiConfirmDialog.vue";
 import UiDialog from "../ui/UiDialog.vue";
 import UiSelect from "../ui/UiSelect.vue";
+import FootprintScanDialog from "./FootprintScanDialog.vue";
+import FootprintImageCard from "./FootprintImageCard.vue";
 import MediaSlotCard from "./MediaSlotCard.vue";
 import MediaInlinePreview from "./MediaInlinePreview.vue";
 import CaptureQr from "./CaptureQr.vue";
 import { useTouchInput } from "../../app/useTouchInput";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
 
-const props = withDefaults(defineProps<{ access: MediaAccess; staffView?: "all" | "photos" | "footprints"; disabled?: boolean; active?: boolean; readonlyIds?: readonly string[]; submittedPhotoGallery?: boolean; allowSubmittedAssessment?: boolean; footprintRequired?: boolean; confirmBeforeUpload?: boolean; targetLabel?: string; showQr?: boolean; initialExcludedPhotoIds?: readonly string[]; submittedPhotoIds?: readonly string[] }>(), { staffView: "all", disabled: false, active: true, readonlyIds: undefined, submittedPhotoGallery: false, allowSubmittedAssessment: false, footprintRequired: undefined, confirmBeforeUpload: false, targetLabel: "현재 상담", showQr: true });
+const props = withDefaults(defineProps<{ access: MediaAccess; staffView?: "all" | "photos" | "footprints"; allowFootprintAssessment?: boolean; disabled?: boolean; active?: boolean; readonlyIds?: readonly string[]; submittedPhotoGallery?: boolean; allowSubmittedAssessment?: boolean; footprintRequired?: boolean; confirmBeforeUpload?: boolean; targetLabel?: string; showQr?: boolean; initialExcludedPhotoIds?: readonly string[]; submittedPhotoIds?: readonly string[] }>(), { staffView: "all", disabled: false, active: true, readonlyIds: undefined, submittedPhotoGallery: false, allowSubmittedAssessment: false, footprintRequired: undefined, confirmBeforeUpload: false, targetLabel: "현재 상담", showQr: true });
 const emit = defineEmits<{ changed: []; state: [state: { readyIds: string[]; busy: boolean; unresolved: boolean; loaded: boolean }]; photoExclusions: [ids: string[]] }>();
 const session = useSessionStore();
 const touch = useTouchInput();
@@ -39,19 +41,21 @@ type SelectedPhoto = { file: File; url: string; failed?: boolean; reservedId?: s
 const selectedPhotos = shallowRef<SelectedPhoto[]>([]);
 const activePhoto = shallowRef<SelectedPhoto | null>(null);
 const checkedPendingPhotos = new Set<string>();
-type CaptureCandidate = { file: File; previewUrl: string; epoch: number; consultationId: string; slotKey: string; selection: MediaSelection; targetLabel: string };
+type CaptureCandidate = { scanPaper: boolean; file: File; previewUrl: string; epoch: number; consultationId: string; slotKey: string; selection: MediaSelection; targetLabel: string };
 const captureCandidate = shallowRef<CaptureCandidate | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 const cameraInput = ref<HTMLInputElement | null>(null);
+function isHandheldDevice(): boolean {
+  const platform = (navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || platform === "Android" || platform === "iOS"
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
 const cameraAvailable = ref(false);
 watch(cameraInput, (input, _previous, onCleanup) => {
   cameraAvailable.value = false;
-  if (!input || !("capture" in input)) return;
-  const platform = (navigator as Navigator & { userAgentData?: { platform: string } }).userAgentData?.platform;
-  const handheld = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || platform === "Android" || platform === "iOS"
-    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!input || !("capture" in input) || !isHandheldDevice()) return;
   const devices = navigator.mediaDevices;
-  if (!handheld || !devices?.enumerateDevices) return;
+  if (!devices?.enumerateDevices) return;
 
   let check = 0;
   async function checkCamera() {
@@ -71,7 +75,7 @@ watch(cameraInput, (input, _previous, onCleanup) => {
     devices.removeEventListener?.("devicechange", checkCamera);
   });
 });
-const photoSourceOpen = ref(false);
+const photoSource = ref<"photos" | "LEFT" | "RIGHT" | null>(null);
 const imageUploadButton = ref<HTMLButtonElement | null>(null);
 const photoCarousel = ref<HTMLDivElement | null>(null);
 const photoIndex = ref(0);
@@ -90,6 +94,7 @@ type RemoveTarget = { asset: MediaAsset; access: MediaAccess; key: string; owner
 const removeTarget = shallowRef<RemoveTarget | null>(null);
 const accessKey = () => props.access.kind === "staff" ? `staff:${props.access.consultationId}` : `public:${props.access.token}`;
 const isPublic = computed(() => props.access.kind === "public");
+const footprintEditor = computed(() => staffWork.value && props.staffView === "footprints");
 const staffPhotos = computed(() => staffWork.value && props.staffView === "photos");
 const photoEditor = computed(() => isPublic.value || staffPhotos.value);
 const photoLimit = computed(() => staffPhotos.value ? mediaLimits.perVisitPhotos : mediaLimits.perQuestionnaire);
@@ -140,7 +145,7 @@ function closeViewer(): void { if (viewer.value) URL.revokeObjectURL(viewer.valu
 function clearPrivate(): void {
   transferAbort?.abort(); transferAbort=undefined;
   viewAbort?.abort(); viewAbort=undefined;
-  epoch++; closeViewer(); closeSideBySide(); clearCaptureCandidate(); clearSelection(); photoSourceOpen.value = false; photoIndex.value = 0; removeTarget.value = null; data.value = null; pending.value = null; uncertain.value = false;
+  epoch++; closeViewer(); closeSideBySide(); clearCaptureCandidate(); clearSelection(); photoSource.value = null; photoIndex.value = 0; removeTarget.value = null; data.value = null; pending.value = null; uncertain.value = false;
   activePhoto.value = null; checkedPendingPhotos.clear();
   busy.value = false; loading.value = false; viewing.value = false; listNeedsConfirmation.value = false; message.value = ""; loadError.value = ""; excludedIds.value = [];
   for (const key of Object.keys(assessments)) delete assessments[key];
@@ -229,11 +234,16 @@ function applyMutationResult(result: unknown): void {
 function pickFromCard(file: File, target: MediaSelection): void {
   if (!canEdit.value) return;
   // 확인 여부는 선택 순간에 고정하며, 이후 입력 방식이 바뀌어도 전송하지 않습니다.
-  if (props.access.kind === "staff" && (props.confirmBeforeUpload || touch.value)) {
+  const scanPaper = target.mediaType === "FOOTPRINT" && isHandheldDevice();
+  if (scanPaper && (!file.size || !questionnairePhotoType(file))) {
+    message.value = "지원되는 이미지 파일을 선택해 주세요.";
+    return;
+  }
+  if (props.access.kind === "staff" && (scanPaper || props.confirmBeforeUpload || (touch.value && !footprintEditor.value))) {
     const slotKey = target.mediaType === "FOOTPRINT" ? `FOOTPRINT-${target.laterality}` : target.mediaType;
     const destination = target.mediaType === "FOOTPRINT" ? `${sideLabel(target.laterality)} 발도장` : `${typeLabel(target.mediaType)} · ${sideLabel(target.laterality)}${target.toeNumber ? ` ${target.laterality === 'LEFT' ? 'L' : 'R'}${target.toeNumber}` : ''}`;
     try {
-      captureCandidate.value = { file, previewUrl: URL.createObjectURL(file), epoch, consultationId: props.access.consultationId, slotKey, selection: { ...target }, targetLabel: `${props.targetLabel} · ${destination}` };
+      captureCandidate.value = { scanPaper, file, previewUrl: URL.createObjectURL(file), epoch, consultationId: props.access.consultationId, slotKey, selection: { ...target }, targetLabel: `${props.targetLabel} · ${destination}` };
       message.value = "";
     } catch { message.value = "선택한 사진의 미리보기를 만들지 못했습니다. 파일을 다시 선택해 주세요."; }
     return;
@@ -245,20 +255,22 @@ function clearCaptureCandidate(): void {
   captureCandidate.value = null;
   if (fileInput.value) fileInput.value.value = "";
 }
-function confirmCapture(): void {
+function confirmCapture(scanned?: File): void {
   const candidate = captureCandidate.value;
-  if (!candidate) return;
+  if (!candidate || candidate.scanPaper !== !!scanned) return;
   if (!ownerCurrent(candidate.epoch) || props.access.kind !== "staff" || props.access.consultationId !== candidate.consultationId || props.readonlyIds) { clearCaptureCandidate(); return; }
-  if (!mutationUnlocked.value) return;
-  clearCaptureCandidate(); // 미리보기만 해제합니다. 같은 File은 기존 pending 상태 머신으로 넘깁니다.
-  Object.assign(selection, candidate.selection); chosenFile.value = candidate.file; void upload();
+  if (!props.active || !mutationUnlocked.value) return;
+  clearCaptureCandidate();
+  Object.assign(selection, candidate.selection); chosenFile.value = scanned ?? candidate.file; void upload();
 }
 const footprintCards = computed(() => (["LEFT", "RIGHT"] as const).map(side => {
   const slot = data.value?.slots.find(item => item.laterality === side);
   const asset = slot?.state === "FILE" ? assets.value.find(item => item.id === slot.mediaId && item.mediaType === "FOOTPRINT" && item.laterality === side)
     : assets.value.find(item => item.mediaType === "FOOTPRINT" && item.laterality === side && item.status === "PENDING");
-  return { side, slot, asset };
+  const pendingAsset = assets.value.find(item => item.mediaType === "FOOTPRINT" && item.laterality === side && item.status === "PENDING");
+  return { side, slot, asset, pendingAsset };
 }));
+const readyFootprintSides = computed(() => footprintCards.value.filter(card => card.asset?.status === "READY").map(card => card.side));
 const otherAssets = computed(() => assets.value.filter(asset => !footprintCards.value.some(card => card.asset?.id === asset.id)));
 const pairAssets = computed(() => {
   const left = footprintCards.value[0]!; const right = footprintCards.value[1]!;
@@ -295,12 +307,20 @@ function openSideBySide(): void {
 }
 
 function fileChanged(event: Event): void {
-  if (!canPickPhoto.value) return;
+  const destination = photoSource.value;
   const input = event.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
   input.value = "";
-  if (!files.length) return;
-  photoSourceOpen.value = false;
+  if (!files.length || !destination) return;
+  photoSource.value = null;
+  if (destination !== "photos") {
+    const card = footprintCards.value.find(item => item.side === destination);
+    if (footprintEditor.value && props.active && card && !card.asset && !card.pendingAsset) {
+      pickFromCard(files[0]!, { mediaType: "FOOTPRINT", laterality: destination, toeNumber: null, replaceAssetId: null });
+    }
+    return;
+  }
+  if (!canPickPhoto.value) return;
   if (files.length > photoSlots.value) {
     message.value = `사진은 최대 ${photoLimit.value}장까지 올릴 수 있습니다.`;
     return;
@@ -399,7 +419,12 @@ async function uploadFile(file: File, photo?: SelectedPhoto): Promise<boolean | 
     const body = await prepareMediaUpload(file, target);
     if (!await mayApply(owner)) return;
     pending.value = { kind: "upload", file, body, stage: "reserve" };
-  } catch (error) { if (ownerCurrent(owner)) message.value = error instanceof Error ? error.message : "파일을 읽지 못했습니다."; }
+  } catch (error) {
+    if (ownerCurrent(owner)) {
+      message.value = error instanceof Error ? error.message : "파일을 읽지 못했습니다.";
+      if (footprintEditor.value) clearSelection();
+    }
+  }
   finally { if (ownerCurrent(owner)) { busy.value = false; guard.clearBusy(); } }
   if (ownerCurrent(owner) && pending.value) return execute();
 }
@@ -444,7 +469,7 @@ async function execute(reupload = false): Promise<boolean | undefined> {
       const photo = activePhoto.value;
       if (photo) removeSelectedPhoto(photo);
     }
-    message.value = photoEditor.value ? "사진 처리 결과를 확인했습니다." : "파일 처리 결과를 확인했습니다. 등록 완료는 분석 성공을 뜻하지 않습니다.";
+    message.value = footprintEditor.value ? "" : photoEditor.value ? "사진 처리 결과를 확인했습니다." : "파일 처리 결과를 확인했습니다. 등록 완료는 분석 성공을 뜻하지 않습니다.";
   } catch (error) {
     if (!await mayApply(owner)) return;
     uncertain.value = true;
@@ -483,6 +508,7 @@ async function removePhoto(asset: MediaAsset, event: MouseEvent): Promise<void> 
   if (!canEdit.value || !canReplaceOrRemove(asset) || !galleryAssets.value.some(item => item.id === asset.id)) return;
   const owner = epoch;
   const hadFocus = document.activeElement === event.currentTarget;
+  const footprintCard = footprintEditor.value && event.currentTarget instanceof HTMLElement ? event.currentTarget.closest("article") : null;
   if (isSubmittedPhoto(asset.id)) {
     if (!excludedIds.value.includes(asset.id)) {
       excludedIds.value = [...excludedIds.value.filter(isSubmittedPhoto), asset.id];
@@ -494,7 +520,10 @@ async function removePhoto(asset: MediaAsset, event: MouseEvent): Promise<void> 
   }
   await nextTick();
   if (ownerCurrent(owner) && hadFocus && document.activeElement === document.body
-    && !galleryAssets.value.some(item => item.id === asset.id)) imageUploadButton.value?.focus();
+    && !galleryAssets.value.some(item => item.id === asset.id)) {
+    const register = footprintCard?.querySelector<HTMLButtonElement>(".footprint-register") ?? imageUploadButton.value;
+    register?.focus();
+  }
 }
 // 직원이 확인할 때 고른 때와 같은 접근·세대인지 확인하고 당시 ID·버전으로 삭제합니다.
 function askRemove(asset: MediaAsset): void { if (canReplaceOrRemove(asset)) removeTarget.value = { asset, access: { ...props.access }, key: accessKey(), owner: epoch }; }
@@ -505,6 +534,10 @@ function confirmRemove(): void {
   void change(() => removeMedia(access, body), "파일 삭제");
 }
 function complete(asset: MediaAsset): void { const access = { ...props.access }; void change(() => completeMediaUpload(access, asset.id), "완료 확인"); }
+function confirmFootprintUsable(asset: MediaAsset) {
+  if (!props.allowFootprintAssessment || !footprintEditor.value || !canAssess(asset) || asset.assessment.quality !== "NEEDS_REVIEW") return;
+  void change(() => assessMedia(asset.id, { version: asset.assessment.version, quality: "USABLE", reason: null }), "품질 확인 기록", asset);
+}
 function assess(asset: MediaAsset): void {
   if (!canAssess(asset)) return;
   const draft = assessments[asset.id]; if (!draft) return;
@@ -558,7 +591,7 @@ watch(() => session.status, status => { if (!isPublic.value && status !== "authe
 watch(() => props.active, active => { if (active && !data.value) void refresh(); }, { immediate: true });
 watch(accessKey, () => { clearPrivate(); if (props.active) void refresh(); }, { flush: "sync" });
 watch(() => props.disabled || !!props.readonlyIds, blocked => {
-  if (blocked) { clearCaptureCandidate(); photoSourceOpen.value = false; }
+  if (blocked) { clearCaptureCandidate(); photoSource.value = null; }
 }, { flush: "sync" });
 watch([readyIds, busy, unresolved, data, loading, activePhoto], () => {
   if (!disposed) emit("state", { readyIds: [...readyIds.value], busy: busy.value || loading.value || !!activePhoto.value, unresolved: unresolved.value, loaded: !!data.value });
@@ -576,18 +609,29 @@ onBeforeUnmount(() => {
 <template>
   <section v-if="isPublic || session.status === 'authenticated'" class="media-panel form-stack" :class="{ 'media-panel--capture': confirmBeforeUpload }" :aria-label="isPublic ? '상담 부위 사진' : staffPhotos ? '시술자 상담 사진' : submittedGallery ? '첨부 이미지 목록' : '사진과 발도장 파일'">
     <p v-if="photoEditor" class="field-help">{{ questionnairePhotoHint }}</p>
+    <h2 v-else-if="footprintEditor">발도장 이미지</h2>
     <p v-else-if="staffWork" class="field-help">JPEG·PNG·WebP, 파일당 10MiB 이하. 좌우를 확인해 주세요. 등록은 분석 성공을 뜻하지 않습니다.</p>
     <UiNotice v-else-if="!submittedGallery" title="사진 안내">JPEG·PNG·WebP, 파일당 10MiB 이하입니다. 전체 발과 문제 부위를 밝고 선명하게 촬영하고 좌우를 확인해 주세요. 파일 등록·수동 품질 확인은 측정이나 분석 성공이 아닙니다.</UiNotice>
     <UiNotice v-if="loadError" live tone="danger" title="파일 목록을 확인하지 못했습니다">{{ loadError }}</UiNotice>
     <UiNotice v-if="message" live :tone="uncertain ? 'warning' : 'info'" :title="busy ? '처리 중' : uncertain ? '파일 처리 결과 확인 필요' : '파일 안내'">{{ message }}</UiNotice>
-    <div v-if="!photoEditor && !submittedGallery" class="action-row"><button class="secondary-button" type="button" :disabled="busy || loading || disabled" @click="refresh">{{ loading ? '파일 목록 불러오는 중…' : '파일 목록 다시 확인' }}</button><button v-if="metadataDirty" class="secondary-button" type="button" :disabled="busy || loading || !!loadError || disabled" @click="resetMetadata">품질·사유 입력 버리고 현재 값 사용</button></div>
+    <div v-if="!photoEditor && !submittedGallery && (!footprintEditor || loadError || uncertain)" class="action-row"><button class="secondary-button" type="button" :disabled="busy || loading || disabled" @click="refresh">{{ loading ? '파일 목록 불러오는 중…' : '파일 목록 다시 확인' }}</button><button v-if="metadataDirty" class="secondary-button" type="button" :disabled="busy || loading || !!loadError || disabled" @click="resetMetadata">품질·사유 입력 버리고 현재 값 사용</button></div>
     <UiNotice v-if="metadataDirty" title="저장하지 않은 품질·사유 입력이 있습니다">목록을 다시 읽어도 입력과 편집 기준 버전은 유지합니다. 카드에 표시된 저장 상태와 비교하거나 현재 값으로 다시 시작해 주세요.</UiNotice>
     <div v-if="!photoEditor && pending && uncertain" class="surface-card form-stack"><p>앞선 요청과 선택 파일은 이 화면 메모리에만 보관됩니다. 새로고침하면 사라집니다. 현재 목록 확인과 새 작업 시작은 별개입니다.</p><div class="action-row"><button class="primary-button" type="button" :disabled="busy || loading || disabled" @click="retryUpload()">같은 파일 요청 다시 확인</button><button v-if="pending.kind === 'upload' && pending.asset" class="secondary-button" type="button" :disabled="busy || loading || disabled" @click="retryUpload(true)">같은 파일 다시 전송</button><button class="secondary-button" type="button" :disabled="!refreshed || busy || loading || disabled" @click="restart">현재 목록으로 새 작업 시작</button></div></div>
     <p v-if="(staffPhotos || submittedGallery) && !data && loading" class="field-help" role="status">사진을 불러오는 중입니다.</p>
+    <p v-if="footprintEditor && !data && loading" role="status">이미지를 불러오는 중…</p>
     <template v-if="data">
       <p v-if="!submittedGallery && readonlyIds && allowSubmittedAssessment && !isPublic && data.canEdit" class="field-help">원본 사진은 조회 전용입니다. 품질 확인은 원본과 별도 기록으로 남깁니다.</p>
-      <p v-else-if="!staffPhotos && !submittedGallery && (!data.canEdit || readonlyIds)" class="field-help">조회 전용입니다. 허용된 파일만 열거나 내려받을 수 있습니다.</p>
-      <template v-if="staffWork && !staffPhotos">
+      <p v-else-if="!footprintEditor && !staffPhotos && !submittedGallery && (!data.canEdit || readonlyIds)" class="field-help">조회 전용입니다. 허용된 파일만 열거나 내려받을 수 있습니다.</p>
+      <div v-if="footprintEditor" class="footprint-images">
+        <FootprintImageCard
+          v-for="card in footprintCards" :key="card.side"
+          :side="card.side" :asset="card.asset" :pending-asset="card.pendingAsset" :access="access"
+          :editable="data.canEdit" :busy="!canEdit" :handheld="isHandheldDevice()" :allow-assessment="allowFootprintAssessment"
+          @choose-source="photoSource = card.side" @pick="pickFromCard" @delete="removePhoto"
+          @confirm-usable="confirmFootprintUsable" @complete="complete" @remove="askRemove"
+        />
+      </div>
+      <template v-else-if="staffWork && !staffPhotos">
         <p v-if="staffView !== 'footprints'" class="field-help">고객 첨부 사진은 ② 사전질문에서 확인</p>
         <section v-if="staffView !== 'photos'" class="form-stack">
           <h2>좌우 발도장 · {{ footprintNeedLabel }}</h2>
@@ -622,7 +666,7 @@ onBeforeUnmount(() => {
       <section v-else-if="photoEditor || submittedGallery" class="form-stack" :class="{ 'surface-card public-photo-card': photoEditor }" :data-test="isPublic ? 'public-photo-card' : staffPhotos ? 'visit-photo-card' : undefined">
         <div v-if="photoEditor" class="surface-heading">
           <h2>사진 업로드</h2>
-          <button v-if="data.canEdit && !readonlyIds" ref="imageUploadButton" class="primary-button" type="button" aria-haspopup="dialog" :disabled="!canPickPhoto" @click="photoSourceOpen = true">이미지 업로드</button>
+          <button v-if="data.canEdit && !readonlyIds" ref="imageUploadButton" class="primary-button" type="button" aria-haspopup="dialog" :disabled="!canPickPhoto" @click="photoSource = 'photos'">이미지 업로드</button>
         </div>
         <div v-if="selectedPhotos.length" class="photo-previews" aria-label="업로드 대기 사진">
           <div v-for="(photo, index) in selectedPhotos" :key="photo.url" data-test="selected-photo" class="form-stack">
@@ -661,14 +705,15 @@ onBeforeUnmount(() => {
           <article v-for="(asset, index) in assets" :key="asset.id" class="surface-card form-stack media-card" :data-media-id="asset.id"><h3>{{ typeLabel(asset.mediaType) + ' · ' + sideLabel(asset.laterality) }}<span v-if="asset.toeNumber"> · {{ asset.laterality === 'LEFT' ? 'L' : 'R' }}{{ asset.toeNumber }}</span></h3><p>{{ statusLabel(asset) }} · {{ qualityLabel(asset.assessment.quality) }}</p><p class="field-help">{{ asset.source === 'QUESTIONNAIRE' ? '질문지 사진' : asset.uploadedByName ?? '시술자·관리자' }} · {{ formatDateTime(asset.createdAt) }} · {{ (asset.sizeBytes / 1024).toFixed(1) }}KiB<span v-if="asset.width && asset.height"> · {{ asset.width }} × {{ asset.height }}px</span></p><p v-if="asset.source === 'QUESTIONNAIRE'" class="field-help">제출 원본 사진은 보존되며 교체하거나 삭제할 수 없습니다.</p><p v-if="asset.assessment.reason">품질 확인 사유: {{ asset.assessment.reason }}</p><div class="action-row"><button v-if="asset.status === 'READY'" class="secondary-button" type="button" :disabled="viewing" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 사진 보기`" @click="view(asset)">사진 보기</button><button v-if="asset.status === 'READY'" class="secondary-button" type="button" :disabled="viewing" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 원본 다운로드`" @click="view(asset, true)">원본 다운로드</button><button v-if="asset.status === 'PENDING' && data.canEdit && !readonlyIds" class="secondary-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 업로드 완료 다시 확인`" @click="complete(asset)">업로드 완료 다시 확인</button><button v-if="asset.status === 'READY' && data.canEdit && !readonlyIds && canReplaceOrRemove(asset)" class="secondary-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 다른 파일로 교체`" @click="replace(asset)">다른 파일로 교체</button><button v-if="data.canEdit && !readonlyIds && canReplaceOrRemove(asset)" data-test="remove" class="danger-button" type="button" :disabled="!canEdit" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 파일 삭제`" @click="askRemove(asset)">파일 삭제</button></div><div v-if="assessmentAllowed(asset) && assessments[asset.id]" class="form-stack"><UiSelect v-model="assessments[asset.id]!.quality" label="수동 품질 확인" :options="qualityOptions" :disabled="!canAssess(asset)" /><label class="stacked-label">품질 확인 사유<textarea v-model="assessments[asset.id]!.reason" :disabled="!canAssess(asset)" maxlength="500" /></label><button class="secondary-button" type="button" :disabled="!canAssess(asset)" :aria-label="`${typeLabel(asset.mediaType)} · ${sideLabel(asset.laterality)}${asset.toeNumber ? ` ${asset.toeNumber}번 발가락` : ''} · 사진 ${index + 1} 품질 확인 기록 저장`" @click="assess(asset)">품질 확인 기록 저장</button><p class="field-help">흐림·잘림·좌우를 확인하고 부족하면 재촬영 후 교체해 주세요. 임상 정상 판정이나 분석 결과가 아닙니다.</p></div></article>
       </template>
     </template>
-    <UiDialog v-if="photoSourceOpen" title="사진 가져오기" @close="photoSourceOpen = false">
+    <UiDialog v-if="photoSource" title="사진 가져오기" @close="photoSource = null">
       <div class="form-stack">
+        <p v-if="photoSource !== 'photos'">용지 네 모서리가 모두 보이도록 위에서 촬영해 주세요.</p>
         <button class="primary-button" type="button" :disabled="!cameraAvailable" @click="cameraInput?.click()">카메라로 촬영</button>
         <button class="secondary-button" type="button" @click="fileInput?.click()">사진 보관함·파일</button>
-        <button class="secondary-button secondary-button--filled" type="button" @click="photoSourceOpen = false">취소</button>
+        <button class="secondary-button secondary-button--filled" type="button" @click="photoSource = null">취소</button>
       </div>
       <input ref="cameraInput" class="photo-source-input" type="file" data-test="public-camera-input" hidden accept="image/*" capture="environment" :disabled="!cameraAvailable" @change="fileChanged">
-      <input ref="fileInput" class="photo-source-input" type="file" data-test="public-gallery-input" hidden multiple :accept="questionnairePhotoAccept" @change="fileChanged">
+      <input ref="fileInput" class="photo-source-input" type="file" data-test="public-gallery-input" hidden :multiple="photoSource === 'photos'" :accept="questionnairePhotoAccept" @change="fileChanged">
     </UiDialog>
     <UiDialog v-if="viewer" :title="`${typeLabel(viewer.asset.mediaType)} · ${sideLabel(viewer.asset.laterality)}`" @close="closeViewer"><div class="media-viewer"><img :src="viewer.url" alt="권한 확인 후 불러온 상담 사진" :style="{ transform: `rotate(${viewer.rotation}deg) scale(${viewer.zoom})` }"></div><p class="field-help">확대·회전은 보기 설정이며 저장된 원본을 바꾸지 않습니다.</p><div class="action-row"><button class="secondary-button" type="button" @click="viewer.zoom = Math.min(3, viewer.zoom + 0.25)">확대</button><button class="secondary-button" type="button" @click="viewer.zoom = Math.max(0.5, viewer.zoom - 0.25)">축소</button><button class="secondary-button" type="button" @click="viewer.rotation = (viewer.rotation + 90) % 360">90도 회전</button><button class="secondary-button" type="button" @click="closeViewer">닫기</button></div></UiDialog>
     <UiDialog v-if="sideBySide" title="좌우 발도장 나란히 보기" @close="closeSideBySide">
@@ -688,15 +733,24 @@ onBeforeUnmount(() => {
     <UiConfirmDialog v-if="removeTarget" title="파일을 삭제할까요?" confirm-label="파일 삭제"
       :target="[{ label: '파일', value: `${typeLabel(removeTarget.asset.mediaType)} · ${sideLabel(removeTarget.asset.laterality)}` }, { label: '등록', value: formatDateTime(removeTarget.asset.createdAt) }]"
       @confirm="confirmRemove" @cancel="removeTarget = null"><p>목록과 좌우 칸에서 빠집니다. 원본 기록은 보존되며 화면에서 되돌릴 수 없습니다.</p></UiConfirmDialog>
-    <UiConfirmDialog v-if="captureCandidate" data-test="capture-confirm" title="사진을 올릴 대상을 확인해 주세요" tone="primary" confirm-label="이 칸에 올리기" :confirm-disabled="!mutationUnlocked" :target="[{ label: '올릴 곳', value: captureCandidate.targetLabel }]" @confirm="confirmCapture" @cancel="clearCaptureCandidate">
+    <FootprintScanDialog
+      v-if="captureCandidate?.scanPaper" :key="captureCandidate.previewUrl" :src="captureCandidate.previewUrl" :target="captureCandidate.targetLabel"
+      :disabled="!mutationUnlocked || !active" @confirm="confirmCapture" @cancel="clearCaptureCandidate"
+    />
+    <UiConfirmDialog v-else-if="captureCandidate" data-test="capture-confirm" title="사진을 올릴 대상을 확인해 주세요" tone="primary" confirm-label="이 칸에 올리기" :confirm-disabled="!mutationUnlocked" :target="[{ label: '올릴 곳', value: captureCandidate.targetLabel }]" @confirm="confirmCapture()" @cancel="clearCaptureCandidate">
       <img class="capture-preview" :src="captureCandidate.previewUrl" :alt="`${captureCandidate.targetLabel}에 올리기 전 미리보기`">
       <p>고객과 좌우·발가락이 맞는지 확인해 주세요. 아직 파일을 전송하지 않았습니다.</p>
     </UiConfirmDialog>
     <LeaveGuardDialog v-if="guard.pending.value" :pending="guard.pending.value" unsaved-title="확인하지 않은 파일 작업이 있습니다" unsaved-text="이동하면 선택한 파일과 확인 중인 요청을 화면에서 잃습니다. 서버의 파일은 자동으로 삭제되지 않습니다." busy-text="다시 상담을 열어 파일 목록과 완료 여부를 확인해 주세요." @stay="guard.stay()" @leave="guard.leave()" />
+    <slot
+      v-if="footprintEditor" name="analysis" :ready-sides="readyFootprintSides"
+      :media-busy="!data || loading || busy || !!loadError || listNeedsConfirmation || uncertain || !!pending"
+    />
   </section>
 </template>
 
 <style scoped>
+.footprint-images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .media-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .media-slots figure { min-width: 0; margin: 0; }
 .media-panel, .media-card, .media-upload { min-width: 0; }

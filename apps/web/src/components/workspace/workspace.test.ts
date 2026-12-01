@@ -4,7 +4,7 @@ import type { ConsultationWorkResponse } from "@outfoot/contracts";
 import { flushPromises } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../services/http";
-import { bodyButton, bodyFind, bodyGet, chooseOption, dropdownTrigger } from "../../test/dom";
+import { bodyButton, bodyFind, bodyGet, chooseOption, dropdownTrigger, openOptions } from "../../test/dom";
 import { workFixture } from "../../test/workFixtures";
 import { stepStatusText } from "./StepRail.vue";
 import { button, deferred, mountWorkspace, savedWork } from "./workspaceTest";   // 신규 하네스: 가짜 getConsultationWork/getWorkSteps/saveConsultationVisit + 실제 앱 라우터
@@ -56,7 +56,7 @@ describe("상담 작업 공간", () => {
     ["NONE", "요청 전", "미등록"], ["NOT_CONFIGURED", "미구성", "미구성"],
     ["FAILED", "확인 필요", "확인 필요"], ["UNKNOWN", "확인 필요", "확인 필요"],
     ["RUNNING", "실행 중", "실행 중"], ["SUCCEEDED_CHANGED", "입력 변경됨", "입력 변경됨"],
-    ["SUCCEEDED_CURRENT", "AI 초안 있음", "발도장 결과 있음"],
+    ["SUCCEEDED_CURRENT", "AI 분석 결과 있음", "발도장 결과 있음"],
   ] as const)("족문과 AI의 %s 상태를 각각 표시한다", (job, aiText, footprintText) => {
     const capture = { left: "NOT_PROVIDED", right: "NOT_PROVIDED", photoCount: 0, needsQualityCheck: 0 } as const;
     expect(stepStatusText("analysis", null, { capture, result: null, ai: job, footprint: "RUNNING" })).toBe(aiText);
@@ -86,10 +86,31 @@ describe("상담 작업 공간", () => {
     for (const text of ["발톱", "시술자 이", "방문상담", "주의 미확인"]) expect(bar.text()).not.toContain(text);
     expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("제출됨");
   });
-  it("원답 없는 상담은 판정 불가로 표시하고 방문 입력 대신 링크 관리로 안내한다", async () => {
-    const { wrapper } = await mountWorkspace({ route: "visit", submission: null });
-    expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("제출 대기");
-    expect(wrapper.find('[data-test="step-body"]').text()).toContain("질문지 링크");
+  it("첫 상담 접수에서 제출 대기 단계 네 개는 모든 화면 크기에서 선택할 수 없다", async () => {
+    const { wrapper, router, api } = await mountWorkspace({ route: "intake", submission: null });
+    for (const selector of ["step-rail", "step-bar"]) {
+      const nav = wrapper.get(`[data-test="${selector}"]`);
+      expect(nav.findAll("a")).toHaveLength(1);
+      expect(nav.get("a").attributes("href")).toMatch(/\/intake$/);
+      const disabled = nav.findAll('[aria-disabled="true"]');
+      expect(disabled.map(item => item.get(".step-label").text())).toEqual(["사전질문", "방문상담", "족문분석", "AI 종합분석"]);
+      for (const item of disabled) {
+        expect(item.attributes("href")).toBeUndefined();
+        expect(item.attributes("tabindex")).toBeUndefined();
+        await item.trigger("click");
+        await item.trigger("keydown", { key: "Enter" });
+      }
+    }
+    const select = wrapper.get('[data-test="step-select"]');
+    const list = await openOptions(select);
+    const options = list.findAll('[role="option"][aria-disabled="true"]');
+    expect(options).toHaveLength(4);
+    await options[0]!.trigger("mousedown");
+    await dropdownTrigger(select).trigger("keydown", { key: "ArrowDown", code: "ArrowDown" });
+    await dropdownTrigger(select).trigger("keydown", { key: "Enter", code: "Enter" });
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("consultation-intake");
+    expect(api.getWorkSteps).not.toHaveBeenCalled();
   });
   it("담당 외 시술자는 방문 화면에서 조회 전용 표시만 보고 저장 버튼이 없다", async () => {
     const { wrapper } = await mountWorkspace({ route: "visit", role: "PRACTITIONER", canSave: false });
@@ -199,8 +220,10 @@ describe("상담 작업 공간", () => {
     expect(select.classes()).toContain("mobile-only");
     await chooseOption(select, "5 AI 종합분석 · 요청 전 (5/5)"); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-analysis");
-    await wrapper.get('[data-test="step-details"] a[href$="/result"]').trigger("click"); await flushPromises();
+    expect(wrapper.find('nav[aria-label="AI 종합분석 세부 화면"]').exists()).toBe(false);
+    await router.push({ name: "consultation-result", params: router.currentRoute.value.params }); await flushPromises();
     expect(router.currentRoute.value.name).toBe("consultation-result");
+    expect(wrapper.find('nav[aria-label="AI 종합분석 세부 화면"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="step-rail"] [aria-current="step"] .step-label').text()).toBe("AI 종합분석");
   });
   // 실제 가시성·배치·소수 경계 폭은 jsdom이 아니라 Task 23 브라우저 확인에서 검증합니다.

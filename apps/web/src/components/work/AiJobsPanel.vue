@@ -15,7 +15,7 @@ import AnalysisJobHistory from "./AnalysisJobHistory.vue";
 import { jobStateLabel, analysisErrorText } from "./analysisPresentation";
 
 const emit = defineEmits<{ changed: [] }>();
-const props = defineProps<{ consultationId: string }>();
+const props = defineProps<{ consultationId: string; historyOnly?: boolean }>();
 const session = useSessionStore(), requests = useAiRequestsStore();
 const data = ref<AiJobsResponse | null>(null), selectedId = ref("");
 const busy = ref(false), creating = ref(false), fresh = ref(false), error = ref("");
@@ -89,22 +89,26 @@ onUnmounted(() => { disposed = true; generation++; stopTimer(); });
 </script>
 
 <template>
-  <section class="surface-card form-stack ai-jobs" aria-label="AI 상담 검토 초안">
-    <h2>AI 검토 초안</h2>
-    <p class="field-help">서버에 저장된 상담·방문 기록·파일을 기준으로 요청합니다. 방문 확인 완료는 분석 허가나 임상 승인을 뜻하지 않습니다.</p>
-    <UiNotice v-if="error" live tone="warning" title="최신 상태 확인 실패">{{ error }} 마지막 조회 기록은 바뀌었을 수 있습니다. 새 작업을 요청하기 전에 다시 확인해 주세요.</UiNotice>
-    <UiNotice v-if="pending" live tone="warning" title="요청 접수 여부 확인 필요">새 작업을 만들기 전에 이력을 새로고침하거나 같은 요청으로 접수 여부를 확인해 주세요. 화면을 다시 열어도 이 로그인 동안 요청 키를 유지합니다.</UiNotice>
-    <UiNotice v-if="data?.mockEligible" tone="warning" title="합성 검증 승인 상담">이 상담 개정은 서버에서 합성 검증용으로 승인되었습니다. 요청 시 mock을 사용하며 실제 AI 분석을 호출하지 않습니다.</UiNotice>
-    <UiEmptyState v-if="unconfigured" title="현재 분석을 사용할 수 없습니다" description="분석 공급자 미구성 상태입니다." />
-    <div class="action-row">
-      <button type="button" class="secondary-button" :disabled="busy || session.status !== 'authenticated'" @click="load">작업 새로고침</button>
-      <button v-if="pending && !creating" type="button" class="secondary-button" :disabled="busy || !data" @click="submit(null, true)">같은 요청으로 접수 확인</button>
-      <button v-else type="button" :class="unconfigured || retryTarget ? 'secondary-button' : 'primary-button'" :disabled="!canNewRequest" @click="submit()">{{ creating ? '분석 요청 중…' : unconfigured ? '미구성 기록 남기기' : 'AI 검토 초안 요청' }}</button>
-    </div>
-    <p v-if="data && !data.canRequest" class="field-help">조회 전용입니다. 담당 시술자·관리자만 종결 전 상담에 요청할 수 있습니다.</p>
-    <p v-if="data?.jobs[0] && ['FAILED', 'OUTCOME_UNKNOWN'].includes(data.jobs[0].status)" class="field-help">실패·결과 불명 뒤에는 이력의 수동 재시도로 새 작업을 요청해 주세요.</p>
-    <p v-if="busy && !data" role="status">작업을 불러오는 중…</p>
-    <p v-else-if="data && !data.jobs.length">저장된 작업 없음</p>
+  <component :is="historyOnly ? 'details' : 'section'" v-if="!historyOnly || data?.jobs.length || error" :class="historyOnly ? 'care-history' : 'surface-card form-stack ai-jobs'" aria-label="AI 상담 검토 초안">
+    <summary v-if="historyOnly">이전 AI 검토 초안 이력</summary>
+    <template v-if="!historyOnly">
+      <h2>AI 검토 초안</h2>
+      <p class="field-help">서버에 저장된 상담·방문 기록·파일을 기준으로 요청합니다. 방문 확인 완료는 분석 허가나 임상 승인을 뜻하지 않습니다.</p>
+      <UiNotice v-if="error" live tone="warning" title="최신 상태 확인 실패">{{ error }} 마지막 조회 기록은 바뀌었을 수 있습니다. 새 작업을 요청하기 전에 다시 확인해 주세요.</UiNotice>
+      <UiNotice v-if="pending" live tone="warning" title="요청 접수 여부 확인 필요">새 작업을 만들기 전에 이력을 새로고침하거나 같은 요청으로 접수 여부를 확인해 주세요. 화면을 다시 열어도 이 로그인 동안 요청 키를 유지합니다.</UiNotice>
+      <UiNotice v-if="data?.mockEligible" tone="warning" title="합성 검증 승인 상담">이 상담 개정은 서버에서 합성 검증용으로 승인되었습니다. 요청 시 mock을 사용하며 실제 AI 분석을 호출하지 않습니다.</UiNotice>
+      <UiEmptyState v-if="unconfigured" title="현재 분석을 사용할 수 없습니다" description="분석 공급자 미구성 상태입니다." />
+      <div class="action-row">
+        <button type="button" class="secondary-button" :disabled="busy || session.status !== 'authenticated'" @click="load">작업 새로고침</button>
+        <button v-if="pending && !creating" type="button" class="secondary-button" :disabled="busy || !data" @click="submit(null, true)">같은 요청으로 접수 확인</button>
+        <button v-else type="button" :class="unconfigured || retryTarget ? 'secondary-button' : 'primary-button'" :disabled="!canNewRequest" @click="submit()">{{ creating ? '분석 요청 중…' : unconfigured ? '미구성 기록 남기기' : 'AI 검토 초안 요청' }}</button>
+      </div>
+      <p v-if="data && !data.canRequest" class="field-help">조회 전용입니다. 담당 시술자·관리자만 종결 전 상담에 요청할 수 있습니다.</p>
+      <p v-if="data?.jobs[0] && ['FAILED', 'OUTCOME_UNKNOWN'].includes(data.jobs[0].status)" class="field-help">실패·결과 불명 뒤에는 이력의 수동 재시도로 새 작업을 요청해 주세요.</p>
+      <p v-if="busy && !data" role="status">작업을 불러오는 중…</p>
+      <p v-else-if="data && !data.jobs.length">저장된 작업 없음</p>
+    </template>
+    <div v-if="historyOnly && error" role="status">이전 이력을 확인하지 못했습니다. <button type="button" class="secondary-button" :disabled="busy" @click="load">이력 다시 조회</button></div>
     <AnalysisJobHistory v-if="data" :jobs="data.jobs" :selected-id="selectedId" :busy="busy" :fresh="fresh" @select="selectedId = $event; retryTarget = null; acknowledged = false" />
     <template v-if="selected">
       <UiStatusBadge v-bind="jobStateLabel(selected.status, selected.currentness, fresh)" />
@@ -120,12 +124,12 @@ onUnmounted(() => { disposed = true; generation++; stopTimer(); });
       <p v-if="selected.status === 'QUEUED' || selected.status === 'RUNNING'" class="field-help">화면을 닫아도 서버의 주기 실행과 복구가 계속됩니다. 상태를 주기적으로 확인합니다.</p>
       <p v-if="selected.retryOf" class="field-help">이전 작업을 보존한 수동 재시도입니다. 확인 시각 {{ formatDateTime(selected.retryAcknowledgedAt!) }}</p>
       <AiAnalysisStatus v-if="selected.result" :result="selected.result" :currentness="fresh ? selected.currentness : null" />
-      <button v-if="selected.status === 'FAILED' || selected.status === 'OUTCOME_UNKNOWN'" type="button" class="secondary-button" :disabled="!canRequest" @click="startRetry(selected)">수동 재시도</button>
+      <button v-if="!historyOnly && (selected.status === 'FAILED' || selected.status === 'OUTCOME_UNKNOWN')" type="button" class="secondary-button" :disabled="!canRequest" @click="startRetry(selected)">수동 재시도</button>
       <div v-if="retryTarget === selected.id" class="form-stack" role="group" aria-label="수동 재시도 확인">
         <p>이전 결과를 보존하고 현재 저장된 입력으로 새 작업을 만듭니다. 이전 외부 실행의 성공 여부를 확인할 수 없다면 중복 실행·비용이 발생할 수 있습니다.</p>
         <label><input v-model="acknowledged" type="checkbox"> 중복 실행 가능성을 확인했고 새 작업을 요청합니다.</label>
         <div class="action-row"><button type="button" class="primary-button" :disabled="!canRequest || !acknowledged" @click="submit(retryTarget)">확인하고 새 작업 요청</button><button type="button" class="secondary-button" :disabled="busy" @click="retryTarget = null">취소</button></div>
       </div>
     </template>
-  </section>
+  </component>
 </template>

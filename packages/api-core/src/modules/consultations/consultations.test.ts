@@ -520,6 +520,23 @@ describe("질문지 링크(P39)", () => {
     expect(await service.recoverLink(kim, created.id, linkId)).toEqual({ token: null });
   });
 
+  it.each(["IN_VISIT", "ANALYSIS_REVIEW", "FINALIZED"] as const)("restores the same submitted link for display after entering %s", async status => {
+    const { service, state } = await setup(true);
+    const { consultation } = (await createFor(service, kim, {})).data;
+    const issued = await service.issueLink(kim, consultation.id, { expectedOpenLinkId: null }, "issue");
+    const link = state.links[0];
+    link.submittedAt = link.issuedAt;
+    state.consultations[0].status = status;
+
+    expect((await service.recoverLink(kim, consultation.id, link.id)).token === issued.token).toBe(true);
+    expect((await service.recoverLink(park, consultation.id, link.id)).token === issued.token).toBe(true);
+    await expectRouteError(service.recoverLink(lee, consultation.id, link.id), 403, "FORBIDDEN");
+    await expectRouteError(service.recoverLink(otherOrgStaff, consultation.id, link.id), 404, "NOT_FOUND");
+    await expectRouteError(service.issueLink(kim, consultation.id, { expectedOpenLinkId: null }, "again"), 409, "INVALID_STATE");
+    state.clock = Date.parse(link.expiresAt);
+    expect(await service.recoverLink(kim, consultation.id, link.id)).toEqual({ token: null });
+  });
+
   it("issues a 43-character token once, stores only its hash, moves INTAKE to QUESTIONNAIRE and audits without the token", async () => {
     const { service, state, calls } = await setup();
     const created = (await createFor(service, kim, {})).data.consultation;

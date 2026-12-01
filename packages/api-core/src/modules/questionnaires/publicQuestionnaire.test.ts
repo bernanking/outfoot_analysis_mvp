@@ -10,6 +10,7 @@ import { createPublicQuestionnaireService, publicQuestionnaireStateOf } from "./
 // 실제 DB 잠금·RLS·트리거·동시성은 pgTAP(t07)과 로컬 통합 검사(npm run questionnaires:check-local)에서 따로 확인합니다.
 
 const org = "00000000-0000-4000-8000-000000000001";
+const patientId = "00000000-0000-4000-8000-0000000000a1";
 const consultationId = "00000000-0000-4000-8000-0000000000c1";
 const linkId = "00000000-0000-4000-8000-0000000000d1";
 const key = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
@@ -29,17 +30,17 @@ const typeSets: ConcernType[][] = [["NAIL"], ["PAIN_INSOLE"], ["NAIL", "PAIN_INS
 type StoredSubmission = QuestionnaireSubmissionRecord & { answers: Record<string, unknown>; consultationId: string };
 interface Row {
   link: { id: string; tokenHash: string; expiresAt: number; revokedAt: string | null; revokeReason: "REISSUED" | "REVOKED_BY_STAFF" | null; submittedAt: string | null };
-  consultation: { status: ConsultationStatus; deleted: boolean };
+  consultation: { patientId: string; sequence: number; status: ConsultationStatus; deleted: boolean };
   organizationActive: boolean;
 }
 
-async function setup(options: { status?: ConsultationStatus; existingTypes?: ConcernType[]; mediaReady?: boolean; mediaFailure?: boolean } = {}) {
+async function setup(options: { status?: ConsultationStatus; existingTypes?: ConcernType[]; mediaReady?: boolean; mediaFailure?: boolean; sequence?: number; prior?: { definitionVersion: string; answers: Record<string, unknown> } } = {}) {
   const issued = await generateQuestionnaireToken();
   const state = {
     clock: Date.parse("2026-10-07T00:00:00.000Z"),
     row: {
       link: { id: linkId, tokenHash: issued.tokenHash, expiresAt: Date.parse("2026-10-10T00:00:00.000Z"), revokedAt: null, revokeReason: null, submittedAt: null },
-      consultation: { status: options.status ?? "QUESTIONNAIRE", deleted: false },
+      consultation: { patientId, sequence: options.sequence ?? 1, status: options.status ?? "QUESTIONNAIRE", deleted: false },
       organizationActive: true,
     } as Row,
     submissions: [] as StoredSubmission[],
@@ -77,6 +78,11 @@ async function setup(options: { status?: ConsultationStatus; existingTypes?: Con
         async findSubmission(id, replay) {
           const pool = replay ? [...draft.receipts, ...draft.submissions] : draft.submissions;
           return pool.find(item => item.consultationId === id && (!replay || item.linkId === replay.linkId && item.submissionKey === replay.submissionKey)) ?? null;
+        },
+        async findLatestEarlierSubmission(organizationId, customerId, beforeSequence) {
+          state.calls.push("findLatestEarlierSubmission");
+          expect([organizationId, customerId, beforeSequence]).toEqual([org, patientId, draft.row.consultation.sequence]);
+          return options.prior ?? null;
         },
         async insertSubmission(input) {
           state.calls.push("insertSubmission");
@@ -141,6 +147,52 @@ describe("공개 질문지 열기(T07)", () => {
     expect(publicQuestionnaireOpenResponseSchema.parse(data)).toEqual({ state: "OPEN", definitionVersion: questionnaireV1.version, expiresAt: "2026-10-10T00:00:00.000Z", submittedAt: null, revokeReason: null });
     expect(JSON.stringify(data)).not.toMatch(/consultation|patient|organization|00000000-/);
     expect(logDetail).not.toContain(token);
+  });
+
+  it("prefills only visible, valid answers for a later visit and submits a separate first revision", async () => {
+    const prior = { definitionVersion: questionnaireV1.version, answers: {
+      ...answers, C04: 0, C09: ["폐기된 선택지"], P05: 6, C07_DETAIL: "숨은 칸", consent: true, mediaIds: [key(5)], receiptId: key(6),
+    } };
+    const original = structuredClone(prior);
+    const { service, state, token } = await setup({ sequence: 3, prior });
+    const { data } = await service.open({ token });
+    expect(data).toEqual({
+      state: "OPEN", definitionVersion: questionnaireV1.version, expiresAt: "2026-10-10T00:00:00.000Z",
+      submittedAt: null, revokeReason: null, initialAnswers: { ...answers, C04: 0 },
+    });
+    expect(state.submissions).toHaveLength(0);
+    const edited = { ...data.initialAnswers, C02: "이번 회차 입력" };
+    const saved = await service.submit(submitBody(token, { answers: edited }), "new-round");
+    expect(saved.status).toBe(201);
+    const reopened = (await service.open({ token })).data;
+    expect(reopened.revision).toMatchObject({ version: 1, answers: edited });
+    expect(reopened.initialAnswers).toBeUndefined();
+    // A newly issued link can be OPEN when the current consultation already has a submission.
+    state.row.link.submittedAt = null;
+    const reissued = (await service.open({ token })).data;
+    expect(reissued).toMatchObject({ state: "OPEN", revision: { version: 1, answers: edited } });
+    expect(reissued.initialAnswers).toBeUndefined();
+    expect(state.calls.filter(call => call === "findLatestEarlierSubmission")).toHaveLength(1);
+    expect(prior).toEqual(original);
+  });
+
+  it("skips earlier answers for a first visit, incompatible definition, or closed, expired and revoked link", async () => {
+    const prior = { definitionVersion: questionnaireV1.version, answers };
+    const first = await setup({ prior });
+    expect((await first.service.open({ token: first.token })).data.initialAnswers).toBeUndefined();
+    expect(first.state.calls).not.toContain("findLatestEarlierSubmission");
+    const otherVersion = await setup({ sequence: 2, prior: { ...prior, definitionVersion: "obsolete" } });
+    expect((await otherVersion.service.open({ token: otherVersion.token })).data.initialAnswers).toBeUndefined();
+
+    const { service, state, token } = await setup({ sequence: 2, prior, status: "IN_VISIT" });
+    expect((await service.open({ token })).data.initialAnswers).toBeUndefined();
+    state.row.consultation.status = "QUESTIONNAIRE";
+    state.row.link.revokedAt = "2026-10-08T00:00:00.000Z";
+    expect((await service.open({ token })).data.initialAnswers).toBeUndefined();
+    state.row.link.revokedAt = null;
+    state.row.link.expiresAt = state.clock;
+    expect((await service.open({ token })).data.initialAnswers).toBeUndefined();
+    expect(state.calls).not.toContain("findLatestEarlierSubmission");
   });
 
   it("answers 404 alike for malformed, unknown and deleted-consultation tokens, and 400 for unknown body keys", async () => {

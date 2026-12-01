@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { currentQuestionnaire, validateAnswers } from "@outfoot/questionnaire-definitions";
+import { currentQuestionnaire, validateAnswers, type AnswerValue } from "@outfoot/questionnaire-definitions";
 import type { ApiErrorCode, PublicQuestionnaireState } from "@outfoot/contracts";
 import { testApiBaseUrl } from "./session";
 
@@ -11,7 +11,7 @@ export const syntheticQuestionnaireToken = "SyntheticQuestionnaireToken000000000
 type Override = { status: number; code?: ApiErrorCode; network?: boolean; fieldErrors?: Record<string, string>; apply?: () => void };
 export interface RecordedPublicRequest { path: string; url: string; body: Record<string, unknown> | null; authorization: string | null }
 
-export function installFakePublicQuestionnaireApi(options: { token?: string; expiresAt?: string; state?: PublicQuestionnaireState; definitionVersion?: string; revokeReason?: "REISSUED" | "REVOKED_BY_STAFF" | null } = {}) {
+export function installFakePublicQuestionnaireApi(options: { token?: string; expiresAt?: string; state?: PublicQuestionnaireState; definitionVersion?: string; initialAnswers?: Record<string, AnswerValue>; revokeReason?: "REISSUED" | "REVOKED_BY_STAFF" | null } = {}) {
   vi.stubEnv("VITE_API_BASE_URL", testApiBaseUrl);
   const state = {
     linkState: options.state ?? ("OPEN" as PublicQuestionnaireState),
@@ -34,6 +34,7 @@ export function installFakePublicQuestionnaireApi(options: { token?: string; exp
         state: state.linkState, definitionVersion: open ? state.definitionVersion : null, expiresAt: open ? (options.expiresAt ?? "2026-10-10T00:00:00.000Z") : null,
         submittedAt: state.linkState === "SUBMITTED" ? state.submittedAt ?? "2026-10-07T01:00:00.000Z" : null, revokeReason: state.linkState === "REVOKED" ? state.revokeReason : null,
         ...(open && state.submission ? { revision: { version: state.submission.version ?? 1, answers: state.submission.answers, mediaIds: state.submission.mediaIds } } : {}),
+        ...(state.linkState === "OPEN" && !state.submission && options.initialAnswers ? { initialAnswers: options.initialAnswers } : {}),
       });
     }
     if (path === "/public/questionnaire/submit") {

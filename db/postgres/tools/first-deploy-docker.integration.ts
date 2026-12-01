@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { root } from './mapping.ts';
+import { createApiDatabase, type DatabaseConfig } from '../../../packages/server-adapters/src/postgres/pool.ts';
+import { requiredMigrations } from '../../../packages/server-adapters/src/postgres/required-migrations.ts';
 import { connectBootstrap, loginNames, parseBootstrapInput, type BootstrapInput } from './first-deploy-input.ts';
 
 const exec = promisify(execFile);
@@ -94,7 +96,7 @@ test('first deployment to a fresh TLS PostgreSQL 17, crash rollback and retry', 
           assert.equal((await cli('apply',c)).error, 'BOOTSTRAP_BUSY');
         });
       });
-      await t.test('abrupt client death after role DDL and again after all 20 migrations rolls everything back', async () => {
+      await t.test('abrupt client death after role DDL and again after all business migrations rolls everything back', async () => {
         for (const stage of ['BUSINESS_MIGRATIONS','STORAGE_AND_ADMIN']) {
           const stopped = await cli('apply',c,stage);
           assert.equal(stopped.signal, 'SIGKILL', stopped.error);
@@ -107,13 +109,43 @@ test('first deployment to a fresh TLS PostgreSQL 17, crash rollback and retry', 
       await t.test('normal CLI provisions both ledgers, storage, temporary administrator and six restricted logins', async () => {
         const r = await cli('apply',c);
         assert.equal(r.code, 0, r.error + ' ' + r.output);
-        assert.match(r.output, /"status":"CREATED","roleMigrations":7,"businessMigrations":20,"verifiedLogins":6/);
+        assert.match(r.output, /"status":"CREATED","roleMigrations":7,"businessMigrations":21,"verifiedLogins":6/);
         const [a] = await sql`select u.role,u.password_change_required,p.password from public.app_users u
           join staff_auth.account p on p."userId"=u.auth_user_id and p."providerId"='credential'`;
         assert.equal(a.role,'ADMIN');
         assert.equal(a.password_change_required,true);
         assert.ok(await verifyPassword({password:c.admin.password,hash:a.password}));
         assert.equal(await psql("select count(*) from file_storage.configurations where id='primary-s3' and final_bucket='synthetic-final'"),'1');
+      });
+      await t.test('care analysis uses restricted roles and preserves each generated result', async () => {
+        const [table] = await sql`select to_regclass('public.care_analysis_runs') is not null as present`;
+        assert.equal(table.present, true, 'care analysis migration must create the table');
+        const { checkCareAnalysisStore } = await import('./care-analysis-scenario.ts');
+        const api = connectBootstrap(c, 'outfoot_api_connection');
+        try { await checkCareAnalysisStore(sql, api); }
+        finally { await api.end({timeout: 2}); }
+      });
+      await t.test('public questionnaire prefills the latest earlier submission for this customer and preserves its source', async () => {
+        const { checkQuestionnairePrefill } = await import('./questionnaire-prefill-scenario.ts');
+        const api = connectBootstrap(c, 'outfoot_api_connection');
+        try { await checkQuestionnairePrefill(sql, api); }
+        finally { await api.end({timeout: 2}); }
+      });
+      await t.test('readiness probes the care analysis table only for migrated configurations', async () => {
+        const config: DatabaseConfig = {host:c.host,port:c.port,database:c.database,username:'outfoot_api_connection',
+          password:c.passwords.outfoot_api_connection,tls:'verify-full',ca:c.ca,identityToken:c.identityToken,
+          systemId:c.systemId,expectedMigrations:[...requiredMigrations]};
+        const current = createApiDatabase(config);
+        const legacy = createApiDatabase({...config, expectedMigrations:config.expectedMigrations.slice(0,-1)});
+        try {
+          assert.equal((await current.probe()).state,'CONNECTED');
+          await sql`revoke select(result) on public.care_analysis_runs from outfoot_api`;
+          assert.equal((await current.probe()).state,'PERMISSION_DENIED');
+          assert.equal((await legacy.probe()).state,'CONNECTED');
+        } finally {
+          await sql`grant select(result) on public.care_analysis_runs to outfoot_api`;
+          await Promise.all([current.close(),legacy.close()]);
+        }
       });
       await t.test('a lost success response or retry preserves changed credentials, customer data and migration timestamps', async () => {
         await sql`update staff_auth.account set password=${await hashPassword('a-new-synthetic-password')}`;

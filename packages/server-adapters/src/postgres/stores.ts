@@ -9,3 +9,4 @@ export { createPostgresAiJobStore } from '../../../../supabase/functions/api/aiD
 export { createPostgresFinalReportStore } from '../../../../supabase/functions/api/finalReportDatabase.ts';
 export { createPostgresAdminRecordsStore } from '../../../../supabase/functions/api/adminRecordsDatabase.ts';
 // No Worker/invocation factory, Supabase AuthAdmin/Storage or old privileged pool export.
+export { createPostgresCareAnalysisStore } from './care-analysis.ts';

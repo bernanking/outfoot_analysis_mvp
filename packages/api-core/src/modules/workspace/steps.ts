@@ -20,14 +20,15 @@ function jobState(jobs: Array<{ status: string; currentness?: string | null }> |
   return "UNKNOWN";
 }
 export async function summarizeWorkSteps(principal: StaffPrincipal, consultationId: string, services: RouteServices): Promise<WorkStepSummary> {
-  const [media, footprint, ai, reports] = await Promise.all([
+  const [media, footprint, ai, reports, care] = await Promise.all([
     optional(services.media ? () => services.media!.list(principal, consultationId) : null),
     optional(services.footprintJobs ? () => services.footprintJobs!.list(principal, consultationId) : null),
     optional(services.aiJobs ? () => services.aiJobs!.list(principal, consultationId) : null),
     optional(services.finalReports ? () => services.finalReports!.list(principal, consultationId) : null),
+    optional(services.careAnalysis ? () => services.careAnalysis!.get(principal, consultationId) : null),
   ]);
-  if (!media && !footprint && !ai && !reports) {
-    const configured = services.media || services.footprintJobs || services.aiJobs || services.finalReports;
+  if (!media && !footprint && !ai && !reports && !care) {
+    const configured = services.media || services.footprintJobs || services.aiJobs || services.finalReports || services.careAnalysis;
     throw new RouteError(503, configured ? "INTERNAL_ERROR" : "CONFIG_INVALID", {
       detail: configured ? "workspace:steps_unavailable" : "workspace:steps_unconfigured",
     });
@@ -39,7 +40,7 @@ export async function summarizeWorkSteps(principal: StaffPrincipal, consultation
     capture: media ? { left: side("LEFT"), right: side("RIGHT"), photoCount: staffReady.filter((asset) => asset.mediaType !== "FOOTPRINT").length,
       needsQualityCheck: staffReady.filter((asset) => asset.assessment.quality === "NEEDS_REVIEW").length } : null,
     footprint: footprint ? jobState(footprint.jobs) : null,
-    ai: ai ? jobState(ai.jobs) : null,
+    ai: care?.run ? jobState([{ status: care.run.status, currentness: care.run.current ? "CURRENT" : "STALE" }]) : ai || care ? jobState(ai?.jobs) : null,
     result: reports ? (reports.currentRevisionId ? (revision ? { state: "FINALIZED", revision: revision.revision,
       inputCurrentness: revision.basis.inputHash === reports.currentInputHash ? "CURRENT" : "STALE" } : null)
       : { state: reports.draft ? "DRAFT" : "NONE", revision: null, inputCurrentness: null }) : null,

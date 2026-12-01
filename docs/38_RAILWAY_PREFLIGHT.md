@@ -13,6 +13,10 @@
 | 주소 | Railway 기본 HTTPS 도메인 | 공개 도메인 없이 실행 |
 | 기동 확인 | Railway 헬스체크 `/api/v1/live`, 이후 서비스 도메인에서 `/api/v1/ready` 200 확인 | 로그에서 `worker_started`, `databaseChecked: true` 확인 |
 
+**2026-11-30 원격 적용 결과.** Railway가 서비스별 Config File Path 지정을 거부해, 서비스 설정에 Dockerfile 경로와 API 헬스체크를 직접 적용했다. Worker는 전용 이미지 타깃을 사용하며 공개 주소가 없다. 두 서비스 모두 GitHub `main`의 `4207151`로 빌드됐다. 공개 도메인의 `/api/v1/live`와 `/api/v1/ready`에서 HTTP 200, Worker 로그에서 `worker_started`와 `databaseChecked: true`를 확인했다. [원격 배포 기록](15_TASKS.md#railway-첫-배포--2026-11-30-2335-kst)
+
+**브라우저 사진 읽기 설정 · 2026-12-01.** 원본 버킷의 CORS 규칙에 웹의 정확한 HTTPS 출처(`https://outfoot-api-production.up.railway.app`), 메서드 `GET`, 사전 요청 캐시 `MaxAgeSeconds: 300`을 지정한다. 새 버킷을 준비하거나 웹 도메인을 바꾸면 해당 출처의 Chrome에서 합성 파일의 서명 URL을 받아 이미지 디코딩까지 확인한다. 이번 설정은 원본 버킷에 적용했고 업로드 검증용 버킷은 별도다.
+
 **로컬에서 확인한 범위.** 두 서비스 설정을 Railway 공식 JSON 스키마로 검증했다. Git에 추적된 소스와 운영용 웹 빌드 기본값으로 `linux/amd64` 이미지를 빌드했다. 두 이미지 모두 UID/GID 1000으로 실행한다. 외부 네트워크를 끈 API 이미지에 로컬 점검용 환경값을 주고 로그인 페이지·웹 진입 번들·live의 HTTP 200과 DB 미연결 시 ready의 HTTP 503을 확인했다. 운영 환경에서 필수 설정을 비운 두 이미지는 각각 `PRODUCTION_CONFIG_INVALID`, `WORKER_CONFIG_INVALID`로 시작을 차단했다. 웹 번들 비밀값 검사 59파일 통과, 메인 청크 500kB 초과 경고가 있다. [Railway 헬스체크](https://docs.railway.com/deployments/healthchecks)
 
 **원격 첫 실행 순서**

@@ -9,6 +9,7 @@ import { consultationErrorText, outcomeUnknown, practitionerText, sessionEnded }
 import { ApiError } from "../../services/http";
 import { getConsultation, getQuestionnaireLinkToken, issueQuestionnaireLink, listAssignees, questionnaireLinkUrl, reassignConsultation } from "../../services/consultations";
 import { useUnsavedGuard } from "../../composables/useUnsavedGuard";
+import { useSessionStore } from "../../stores/session";
 import { useConsultationListStore } from "../../stores/consultationList";
 
 // 접수 상세(S05, T06 실제 API 연결, 구현 제안 P38·P39). 같은 기관 직원은 조회하고, 담당 시술자·관리자만 질문지 링크를 다루며, 관리자만 담당자를 바꿉니다.
@@ -19,6 +20,7 @@ type Message = { tone: "info" | "warning" | "danger" | "success"; title: string;
 const props = defineProps<{ consultationId: string }>();
 const emit = defineEmits<{ changed: [] }>();
 const consultationList = useConsultationListStore();
+const session = useSessionStore();
 const consultation = ref<ConsultationDetail | null>(null);
 const loadState = ref<"loading" | "ready" | "not-found" | "error">("loading");
 const loadError = ref("");
@@ -54,22 +56,30 @@ const guard = useUnsavedGuard({ isDirty: () => false, isBusy: () => busy.value !
 
 const link = computed(() => consultation.value?.questionnaireLink ?? null);
 const permissions = computed(() => consultation.value?.permissions ?? { canEdit: false, canManageLink: false, canReassign: false });
-const showIssueButton = computed(() => permissions.value.canManageLink || (
-  permissions.value.canEdit && consultation.value?.status === "QUESTIONNAIRE" && link.value?.state === "SUBMITTED"
+const afterQuestionnaire = computed(() => !!consultation.value && !["INTAKE", "QUESTIONNAIRE"].includes(consultation.value.status));
+const showLinkCard = computed(() => permissions.value.canEdit || (
+  consultation.value?.status === "FINALIZED" && (session.isAdmin || session.userId === consultation.value.practitioner.id)
 ));
 const canIssueLink = computed(() => permissions.value.canManageLink && currentness.value === "CURRENT" && busy.value === null &&
   (!link.value || link.value.state === "REVOKED" || link.value.state === "EXPIRED"));
 /** 화면이 본 열린 링크(사용 가능·만료). 발급 요청의 확인값으로 보냅니다. */
 const openLinkId = computed(() => (link.value && !link.value.submittedAt && (link.value.state === "ACTIVE" || link.value.state === "EXPIRED") ? link.value.id : null));
-const copyableLink = computed(() => showIssueButton.value && (link.value?.state === "ACTIVE" || link.value?.state === "SUBMITTED") ? link.value : null);
+const recoverableLink = computed(() => showLinkCard.value && (link.value?.state === "SUBMITTED" ||
+  (!afterQuestionnaire.value && link.value?.state === "ACTIVE")) ? link.value : null);
 const issuedLink = computed(() => {
   const saved = consultationList.getIssuedLink(props.consultationId);
-  return currentness.value === "CURRENT" && saved?.linkId === copyableLink.value?.id ? saved : undefined;
+  return currentness.value === "CURRENT" && saved?.linkId === recoverableLink.value?.id ? saved : undefined;
+});
+const canCopyLink = computed(() => !!issuedLink.value && !afterQuestionnaire.value);
+const inactiveLinkText = computed(() => {
+  if (link.value?.state === "EXPIRED") return "만료된 링크";
+  if (link.value?.state === "REVOKED") return "폐기된 링크";
+  return "발급된 링크";
 });
 watch(consultation, (current, previous) => {
   if (!current) return;
   const saved = consultationList.getIssuedLink(current.id);
-  if (saved && saved.linkId !== copyableLink.value?.id) {
+  if (saved && saved.linkId !== recoverableLink.value?.id) {
     consultationList.forgetIssuedLink(current.id);
   }
   if (previous) emit("changed");
@@ -78,7 +88,7 @@ watch(consultation, (current, previous) => {
 // 1개월은 브라우저 타이머 한도보다 길 수 있습니다. 발급 가능 여부는 만료 시각에 서버에서 다시 확인합니다.
 const maxTimeoutMs = 2_147_483_647;
 const expiryRetryMs = 60_000;
-watch([link, showIssueButton, busy, currentness], ([currentLink, visible, pending, state], _previous, onCleanup) => {
+watch([link, showLinkCard, busy, currentness], ([currentLink, visible, pending, state], _previous, onCleanup) => {
   if (!visible || pending || state !== "CURRENT" || !currentLink || (currentLink.state !== "ACTIVE" && currentLink.state !== "SUBMITTED")) return;
   const expiresAt = Date.parse(currentLink.expiresAt);
   let timer: ReturnType<typeof setTimeout>;
@@ -105,7 +115,7 @@ async function load(): Promise<boolean> {
     if (assigneeChoice.value === "" || assigneeChoice.value === result.consultation.practitioner.id) assigneeChoice.value = result.consultation.practitioner.id;
     // 담당자 변경 권한이 있으면 후보 목록을 처음 한 번 불러옵니다(첫 조회가 실패한 뒤 "다시 시도"로 회복한 경우도 여기서 불러옴).
     if (result.consultation.permissions.canReassign && assigneeState.value === "idle") void loadAssignees();
-    if (copyableLink.value && !issuedLink.value) void restoreIssuedLink(result.consultation.id, copyableLink.value.id, current);
+    if (recoverableLink.value && !issuedLink.value) void restoreIssuedLink(result.consultation.id, recoverableLink.value.id, current);
     return true;
   } catch (error) {
     if (disposed || current !== loadSequence || sessionEnded(error)) return false;
@@ -122,7 +132,7 @@ async function load(): Promise<boolean> {
 async function restoreIssuedLink(consultationId: string, linkId: string, sequence: number): Promise<void> {
   const sessionGeneration = consultationList.issuedLinkGeneration;
   const isCurrent = () => !disposed && sequence === loadSequence && currentness.value === "CURRENT" &&
-    consultationList.issuedLinkGeneration === sessionGeneration && consultation.value?.id === consultationId && copyableLink.value?.id === linkId;
+    consultationList.issuedLinkGeneration === sessionGeneration && consultation.value?.id === consultationId && recoverableLink.value?.id === linkId;
   try {
     const { token } = await getQuestionnaireLinkToken(consultationId, linkId);
     if (token && isCurrent()) consultationList.rememberIssuedLink(consultationId, { linkId, url: questionnaireLinkUrl(token) });
@@ -222,7 +232,7 @@ async function reassign(): Promise<void> {
 }
 
 async function copyLink(): Promise<void> {
-  if (!issuedLink.value) return;
+  if (!canCopyLink.value || !issuedLink.value) return;
   try {
     await navigator.clipboard.writeText(issuedLink.value.url);
     copyState.value = "copied";
@@ -263,18 +273,18 @@ onMounted(async () => {
       <UiNotice v-if="!permissions.canEdit" tone="info" title="조회 전용">담당 시술자와 관리자만 이 상담을 바꿀 수 있습니다(서버가 매 요청 다시 확인).</UiNotice>
 
       <UiNotice v-if="linkMessage" live :title="linkMessage.title" :tone="linkMessage.tone">{{ linkMessage.body }}</UiNotice>
-      <div v-if="showIssueButton || permissions.canReassign" class="intake-cards">
-        <section v-if="showIssueButton" class="surface-card form-stack link-card" aria-labelledby="link-title">
+      <div v-if="showLinkCard || permissions.canReassign" class="intake-cards">
+        <section v-if="showLinkCard" class="surface-card form-stack link-card" aria-labelledby="link-title">
           <h2 id="link-title">사전 질문지 생성</h2>
           <p v-if="!link">사전 질문지 링크를 생성 후 고객에게 전달하세요.</p>
           <p class="muted">링크 유효기간은 1달입니다. 유효기간 만료 후 새로 생성 가능합니다.</p>
           <div class="action-row">
             <button class="primary-button" type="button" :disabled="!canIssueLink" @click="issue">질문지 링크 발급</button>
           </div>
-          <div v-if="issuedLink" class="form-stack issued-link">
+          <div v-if="issuedLink || (afterQuestionnaire && link)" class="form-stack issued-link">
             <div class="issued-link-row">
-              <input id="issued-link-url" :value="issuedLink.url" type="text" readonly aria-label="사전 질문지 링크" @focus="($event.target as HTMLInputElement).select()">
-              <button class="primary-button" type="button" @click="copyLink">복사</button>
+              <input id="issued-link-url" :value="issuedLink?.url" :placeholder="inactiveLinkText" :disabled="!canCopyLink" type="text" readonly aria-label="사전 질문지 링크" @focus="($event.target as HTMLInputElement).select()">
+              <button class="primary-button" type="button" :disabled="!canCopyLink" @click="copyLink">복사</button>
             </div>
             <span class="sr-only" role="status">{{ copyState === 'copied' ? '복사했습니다.' : '' }}</span>
             <span v-if="copyState === 'failed'" class="field-error" role="alert">자동으로 복사하지 못했습니다. 주소를 직접 복사해 주세요.</span>

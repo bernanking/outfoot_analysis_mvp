@@ -1,3 +1,4 @@
+import {createCareOpenAiProvider} from "./care-openai.ts";
 import {createIngressPolicy,readIngressMode} from './ingress.ts';
 import {prepareRuntimeConfiguration} from '../../../packages/server-adapters/src/runtime-private/runtime.ts';
 import {startupFailureCode} from '../../../packages/server-adapters/src/startup.ts';
@@ -10,10 +11,10 @@ import {withNodeAuth} from './auth.ts';
 import {open,constants} from 'node:fs/promises';
 import {
  createMediaService,createPublicQuestionnaireService,createPatientService,createConsultationService,createVisitService,createFootprintJobService,createAiJobService,
- createFinalReportService,createAdminRecordsService,createRecoverableQuestionnaireTokens,createWebCryptoPhoneProtector,parsePhoneKey,type EnvReader,
+ createCareAnalysisService,createFinalReportService,createAdminRecordsService,createRecoverableQuestionnaireTokens,createWebCryptoPhoneProtector,parsePhoneKey,type EnvReader,
 } from '@outfoot/api-core';
 import {createApiDatabase,parseDatabaseConfig,createPostgresStaffDirectory,withApiRole,createPostgresPatientStore,createPostgresConsultationStore,createPostgresVisitStore,
- createPostgresPublicQuestionnaireStore,createPostgresFootprintJobStore,createPostgresAiJobStore,createPostgresFinalReportStore} from '@outfoot/server-adapters';
+ createPostgresPublicQuestionnaireStore,createPostgresFootprintJobStore,createPostgresAiJobStore,createPostgresFinalReportStore,createPostgresCareAnalysisStore} from '@outfoot/server-adapters';
 import type {RuntimeChecks} from '@outfoot/contracts';
 import {createNodeHandler,type NodeLog,type NodeServices} from './server.ts';
 import {createStaticHandler} from './static.ts';
@@ -115,6 +116,12 @@ async function composeConfiguredApplication(readEnv:EnvReader,log:NodeLog) {
    const config={appEnv:appEnv as 'local'|'staging'|'production',mockEnabled:readEnv('FOOTPRINT_MOCK_ENABLED')==='true'};
    const aiConfig={...config,mockEnabled:readEnv('AI_MOCK_ENABLED')==='true'};
    services.footprintJobService=createFootprintJobService(createPostgresFootprintJobStore(db.sql),config);
+   const careSchemaInstalled=databaseIdentity?.expectedMigrations.some(m=>m.name==="0021_care_analysis_runs.sql") ?? false;
+   services.careAnalysisService=createCareAnalysisService(
+     createPostgresCareAnalysisStore(db.sql,{schemaInstalled:careSchemaInstalled}),
+     careSchemaInstalled ? createCareOpenAiProvider(readEnv) : null,
+     readEnv("OUTFOOT_CARE_EXTERNAL_DATA_APPROVED")==="true",
+   );
    services.aiJobService=createAiJobService(createPostgresAiJobStore(db.sql),aiConfig);
    services.finalReportService=createFinalReportService(createPostgresFinalReportStore(db.sql),aiConfig);
    services.adminRecordsService=createAdminRecordsService(createNodeAdminRecordsStore(db.sql));
@@ -125,7 +132,7 @@ async function composeConfiguredApplication(readEnv:EnvReader,log:NodeLog) {
     const phone=createWebCryptoPhoneProtector({encryptionKey,lookupKey});
     const addressUpdates=databaseIdentity?.expectedMigrations.some(m=>m.name==='0017_patient_address_update.sql');
     services.patientService=createPatientService({store:createPostgresPatientStore(db.sql,{addresses:true,addressUpdates}),phone});
-    services.consultationService=createConsultationService({store:createPostgresConsultationStore(db.sql),phone,deriveToken:deriveQuestionnaireToken});
+    services.consultationService=createConsultationService({store:createPostgresConsultationStore(db.sql,{careAnalysis:careSchemaInstalled}),phone,deriveToken:deriveQuestionnaireToken});
     services.visitService=createVisitService({store:createPostgresVisitStore(db.sql),phone});
    }
   }

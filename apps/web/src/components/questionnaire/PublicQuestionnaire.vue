@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute } from "vue-router";
 import { mediaLimits, questionnaireTokenPattern, type PublicQuestionnaireOpenResponse } from "@outfoot/contracts";
 import {
-  cleanAnswers, concernTypesOf, definitionByVersion, effectiveOptions, isAnswered, isFieldVisible, stepsFor, validateAnswers,
+  cleanAnswers, concernTypesOf, definitionByVersion, effectiveOptions, isFieldVisible, stepsFor, validateAnswers,
   type AnswerValue, type ConcernType, type QuestionnaireDefinition, type QuestionnaireField, type QuestionnaireQuestion, type QuestionnaireStep,
 } from "@outfoot/questionnaire-definitions";
 import UiChoiceGroup from "../ui/UiChoiceGroup.vue";
@@ -28,7 +28,7 @@ import { hasQuestionnaireDrafts, openQuestionnaireDraftStore, type Questionnaire
 type Phase =
   | { kind: "invalid" } | { kind: "loading" } | { kind: "load-error"; message: string } | { kind: "not-found" }
   | { kind: "closed"; state: "EXPIRED" | "REVOKED" | "CLOSED"; reissued: boolean } | { kind: "submitted"; submittedAt: string | null }
-  | { kind: "version-mismatch" } | { kind: "form"; definition: QuestionnaireDefinition } | { kind: "done"; submittedAt: string; created: boolean };
+  | { kind: "version-mismatch" } | { kind: "form"; definition: QuestionnaireDefinition; prefilled?: boolean } | { kind: "done"; submittedAt: string; created: boolean };
 
 const route = useRoute();
 const phase = ref<Phase>({ kind: "loading" });
@@ -72,7 +72,7 @@ const isLast = computed(() => step.value >= steps.value.length - 1);
 const progressKnown = computed(() => concernTypes.value.length > 0);
 const addedStepCount = computed(() => steps.value.filter((item) => item.scope === "nail" || item.scope === "pain").length);
 const locked = computed(() => submitting.value || unresolved.value !== null);
-const dirty = computed(() => phase.value.kind === "form" && (editingVersion.value === null ? Object.values(answers).some(isAnswered) : edited.value));
+const dirty = computed(() => phase.value.kind === "form" && edited.value);
 // 사진 단계를 연 뒤에는 기존 첨부 목록도 확인해야 합니다. 첫 조회 실패를 사진 없음으로 제출하지 않습니다.
 const tooManyPhotos = computed(() => canAttachPhotos.value && mediaState.value.readyIds.length > mediaLimits.perQuestionnaire);
 const mediaBlocksSubmit = computed(() => canAttachPhotos.value && mediaOpened.value
@@ -183,13 +183,17 @@ function firstMissing(): void {
 }
 const errorCount = computed(() => reviewSections.value.flatMap((section) => section.rows).filter((row) => row.error).length);
 
-function applyOpen(result: PublicQuestionnaireOpenResponse): void {
+function applyOpen(result: PublicQuestionnaireOpenResponse, hasCurrentDraft: boolean): void {
   const found = result.definitionVersion ? definitionByVersion(result.definitionVersion) : undefined;
   linkExpiresAt.value = result.expiresAt;
   canRetryEdit.value = false;
   savedRevision.value = found && result.revision ? { definition: found, ...result.revision } : null;
   if (result.state === "SUBMITTED" || savedRevision.value) phase.value = { kind: "submitted", submittedAt: result.submittedAt };
-  else if (result.state === "OPEN") phase.value = found ? { kind: "form", definition: found } : { kind: "version-mismatch" };
+  else if (result.state === "OPEN" && found) {
+    const defaults = hasCurrentDraft || !result.initialAnswers ? {} : cleanAnswers(found, result.initialAnswers);
+    Object.assign(answers, defaults);
+    phase.value = { kind: "form", definition: found, prefilled: Object.keys(defaults).length > 0 };
+  } else if (result.state === "OPEN") phase.value = { kind: "version-mismatch" };
   else phase.value = { kind: "closed", state: result.state, reissued: result.revokeReason === "REISSUED" };
 }
 
@@ -286,7 +290,7 @@ async function load(focusResult = false, edit = false): Promise<void> {
     const matchingDraft = draft?.definitionVersion === result.definitionVersion
       && draft.submissionVersion === (result.revision?.version ?? null) ? draft : null;
     if (draft && !matchingDraft) discardDraft();
-    applyOpen(result);
+    applyOpen(result, matchingDraft !== null);
     if (savedRevision.value && (edit || matchingDraft)) startEditing(matchingDraft ?? undefined);
     else if (matchingDraft && definition.value) {
       restoreDraft(matchingDraft);
@@ -452,6 +456,9 @@ const closedText = {
       <h1 ref="stepHeading" tabindex="-1">{{ current.title }}</h1>
       <p v-if="current.questionIds.includes('C01') && linkExpiresAt" class="field-help questionnaire-expiry">
         유효기간 <time :datetime="linkExpiresAt">{{ formatTime(linkExpiresAt, "h23") }}</time>까지 · 수정 가능
+      </p>
+      <p v-if="phase.kind === 'form' && phase.prefilled && current.questionIds.includes('C01')" class="field-help">
+        이전 회차 답변을 불러왔습니다. 달라진 내용은 수정해 주세요.
       </p>
       <UiNotice v-if="submitMessage" live :title="submitMessage.title" :tone="submitMessage.tone">{{ submitMessage.body }}<template v-if="errorCount && submitMessage.tone === 'warning'"> (확인할 질문 {{ errorCount }}개)</template></UiNotice>
       <p v-else-if="draftStatus === 'failed' && dirty" class="field-help" role="status">이 브라우저에 임시 저장하지 못했습니다.</p>

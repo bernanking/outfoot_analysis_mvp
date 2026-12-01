@@ -43,8 +43,28 @@ describe("T10 발도장 상태 표시", () => {
     const wrapper = mount(FootprintAnalysisStatus, { props: { result: value } });
     expect(wrapper.text()).toContain("합성 mock 분석 · 실제 측정 아님");
     expect(wrapper.text()).toContain("최신 입력과 비교하기 전");
-    expect(wrapper.get("dl").text()).toContain("왼쪽처리 완료");
-    expect(wrapper.get("dl").text()).toContain("오른쪽미제공");
+    expect(wrapper.get("dl").text()).toContain("왼발처리 완료");
+    expect(wrapper.get("dl").text()).toContain("오른발미제공");
     expect(wrapper.text()).not.toContain(value.feet.LEFT.mediaId);
   });
+});
+
+it("실제 결과의 관찰·측정값·추정값을 해당 발에만 표시한다", () => {
+  const side = (id: string, text: string, width: number) => ({
+    status: "SUCCEEDED", mediaId: id, quality: "USABLE", reason: null,
+    observations: [{ text, sourceMediaId: id }],
+    measurements: {
+      footLengthMm: { status: "NOT_MEASURABLE", value: null, unit: "mm", method: null, reason: "합성 자료" },
+      footWidthMm: { status: "MEASURED", value: width, unit: "mm", method: "테스트", reason: null },
+      contactAreaMm2: { status: "ESTIMATED", value: 123, unit: "mm2", method: "테스트", reason: null },
+    },
+  });
+  const wrapper = mount(FootprintAnalysisStatus, { props: { currentness: "CURRENT", result: {
+    ...result("FAILED", "PROVIDER_FAILED"), status: "SUCCEEDED", error: null,
+    provenance: { kind: "REAL", provider: "MANUAL_REVIEW", providerVersion: "test" },
+    feet: { LEFT: side(crypto.randomUUID(), "왼발 관찰 예시", 91), RIGHT: side(crypto.randomUUID(), "오른발 관찰 예시", 97) },
+  } } });
+  const [left, right] = wrapper.findAll("dl > div").map(card => card.text());
+  expect(left).toContain("왼발 관찰 예시"); expect(left).toContain("91 mm"); expect(left).not.toContain("오른발 관찰 예시");
+  expect(right).toContain("오른발 관찰 예시"); expect(right).toContain("97 mm"); expect(right).toContain("123 mm² (추정)");
 });

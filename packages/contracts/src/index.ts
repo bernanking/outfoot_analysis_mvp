@@ -633,7 +633,7 @@ export type ConsultationSearchResponse = z.infer<typeof consultationSearchRespon
 
 // ── 공개 질문지(T07, 구현 제안 P40·P41) ─────────────────────────────────────────────
 // 환자는 직원 인증 없이 링크의 토큰으로만 접근합니다. 토큰은 경로·쿼리에 넣지 않고 JSON 본문(POST)으로 보내 게이트웨이 경로 기록에 남지 않게 합니다.
-// 유효한 수정 링크는 해당 상담의 현재 답변과 개정 번호를 반환합니다. 고객 식별 정보와 다른 상담 정보는 반환하지 않습니다.
+// 유효한 링크로 새 회차를 작성할 때는 이전 회차의 문항별 기본값을, 제출한 회차를 수정할 때는 현재 답변과 개정 번호를 반환합니다.
 
 export const publicQuestionnairePaths = {
   /** 링크 상태 확인(작성 시작·다시 열기). */
@@ -650,6 +650,7 @@ export const publicQuestionnaireOpenRequestSchema = z.strictObject({ token: ques
 export type PublicQuestionnaireOpenRequest = z.input<typeof publicQuestionnaireOpenRequestSchema>;
 const questionnaireMediaIdsSchema = z.array(z.uuid().transform(id => id.toLowerCase()))
   .max(mediaLimits.perQuestionnaire).refine(ids => new Set(ids).size === ids.length);
+const questionnaireAnswersSchema = z.record(z.string(), z.union([z.string(), z.array(z.string()), z.number(), z.boolean()]));
 export const publicQuestionnaireOpenResponseSchema = z.object({
   state: publicQuestionnaireStateSchema,
   /** 작성 또는 수정 단계에 사용하는 질문지 정의 버전입니다. */
@@ -660,9 +661,12 @@ export const publicQuestionnaireOpenResponseSchema = z.object({
   submittedAt: z.iso.datetime({ offset: true }).nullable(),
   /** REVOKED일 때 사유(재발급이면 새 링크가 있음). */
   revokeReason: questionnaireLinkRevokeReasonSchema.nullable(),
+  /** 이전 회차의 답변에서 가져온 새 질문지의 수정 가능한 기본값입니다. */
+  initialAnswers: questionnaireAnswersSchema.optional(),
   /** 유효한 링크에서만 그 상담의 최신 제출을 수정할 수 있습니다. */
-  revision: z.object({ version: z.int().positive(), answers: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.number(), z.boolean()])), mediaIds: questionnaireMediaIdsSchema.optional() }).optional(),
-});
+  revision: z.object({ version: z.int().positive(), answers: questionnaireAnswersSchema, mediaIds: questionnaireMediaIdsSchema.optional() }).optional(),
+}).refine(view => view.initialAnswers === undefined ||
+  (view.state === "OPEN" && view.submittedAt === null && view.revision === undefined), { path: ["initialAnswers"] });
 export type PublicQuestionnaireOpenResponse = z.infer<typeof publicQuestionnaireOpenResponseSchema>;
 
 /** 제출 본문 최대 크기(장문 답변을 받으므로 다른 경로의 16KB보다 큼). */
@@ -747,3 +751,4 @@ export * from './authArchive.ts';
 
 export { mediaTransferRequestSchema, mediaTransferMaxBodyBytes } from "./media.ts";
 export * from "./workSteps.ts";
+export * from "./careAnalysis.ts";

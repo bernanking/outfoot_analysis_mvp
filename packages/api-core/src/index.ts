@@ -50,3 +50,4 @@ export { createAdminRecordsService } from "./modules/adminRecords/records.ts";
 export type { AdminRecordsStore, AdminRecordsService, AdminOperation } from "./modules/adminRecords/records.ts";
 
 export { mediaTransferRoutes } from "./modules/media/routes.ts";
+export * from "./modules/careAnalysis/service.ts";

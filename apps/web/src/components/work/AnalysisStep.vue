@@ -1,42 +1,118 @@
 <script setup lang="ts">
-import { computed, inject } from "vue";
+import { inject } from "vue";
 import { RouterLink } from "vue-router";
-import { workspaceKey, visitEditorKey } from "../workspace/context";
+import { workspaceKey } from "../workspace/context";
+import { formatDateTime } from "../patients/patientFormat";
+import UiNotice from "../ui/UiNotice.vue";
+import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
 import AiJobsPanel from "./AiJobsPanel.vue";
+import CareAnalysisResult from "./CareAnalysisResult.vue";
+import { useCareAnalysis } from "./useCareAnalysis";
+
 const props = defineProps<{ consultationId: string }>();
 const workspace = inject(workspaceKey);
-if (!workspace) throw new Error("Workspace is required");
-const editor = inject(visitEditorKey);
-const { work, steps, stepsLoading } = workspace;
-const base = computed(() => `/consultations/${props.consultationId}`);
-const visitText = computed(() => {
-  if (!work.value) return editor?.reloading.value || editor?.phase.value === "loading" ? "방문 확인 조회 중" : "방문 확인 상태를 확인할 수 없음";
-  if (editor?.currentness.value === "STALE") return "방문 확인 최신 여부 확인 필요";
-  return work.value.visit?.completionState === "COMPLETE" ? "방문 확인 완료" : work.value.visit ? "방문 확인 작성 중" : "방문 확인 저장 기록 없음";
-});
-const visitComplete = computed(() => work.value?.visit?.completionState === "COMPLETE" && editor?.currentness.value !== "STALE");
-const footText = (side: "left" | "right") => stepsLoading.value ? "조회 중" : !steps.value?.capture ? "확인 불가"
-  : ({ FILE: "등록됨", NOT_PROVIDED: "미제공", CAPTURE_UNAVAILABLE: "촬영 불가" })[steps.value.capture[side]];
+const { view, run, opinion, displaced, pending, action, running, error, message, fresh, dirty, printCopy, guard,
+  canAnalyze, canEdit, canSave, canPrint, analyze, save, print, load, restoreOpinion } =
+  useCareAnalysis(() => props.consultationId, () => { void workspace?.reloadSteps(); });
 </script>
+
 <template>
-  <div class="form-stack analysis-step">
-    <section class="surface-card form-stack" data-test="analysis-preflight" aria-label="요청 전 확인">
-      <h2>요청 전 확인</h2>
-      <ul>
-        <li>{{ visitText }} <RouterLink v-if="!visitComplete" :to="`${base}/visit`">③ 방문상담에서 확인 →</RouterLink></li>
-        <li v-for="(label, side) in { left: '왼쪽', right: '오른쪽' }" :key="side">
-          {{ label }} 발도장 {{ footText(side) }}
-          <RouterLink v-if="stepsLoading || !steps?.capture || steps.capture[side] !== 'FILE'" :to="`${base}/media`">④ 족문분석에서 확인 →</RouterLink>
-        </li>
-      </ul>
-      <p v-if="!stepsLoading && steps?.capture?.needsQualityCheck" class="field-help">품질 확인 필요 {{ steps.capture.needsQualityCheck }}건 · <RouterLink :to="`${base}/media`">④ 족문분석에서 확인 →</RouterLink></p>
-      <p class="field-help">표시 기준이며 요청 가능 여부는 서버가 판단합니다. 방문 확인 완료·파일 등록은 분석 허가·품질 합격·임상 승인이 아닙니다.</p>
+  <div class="analysis-step form-stack">
+    <section class="surface-card form-stack care-panel" aria-labelledby="care-analysis-heading">
+      <header class="care-heading">
+        <div>
+          <h2 id="care-analysis-heading">AI 종합분석</h2>
+          <p v-if="run" class="field-help">분석 일시 {{ formatDateTime(run.createdAt) }}</p>
+          <p v-else-if="view" class="field-help">저장된 상담 자료로 시술 방향과 관리 방향, 주의사항을 정리합니다.</p>
+        </div>
+        <button v-if="view" type="button" :class="run ? 'secondary-button' : 'primary-button'" :disabled="!canAnalyze" @click="analyze">{{ running ? '분석 중…' : pending ? '같은 요청 다시 확인' : run ? '재분석' : 'AI 종합분석' }}</button>
+      </header>
+      <p v-if="!view && action === 'load'" role="status">분석 기록을 불러오는 중입니다.</p>
+      <UiNotice v-if="error" live tone="warning" title="요청을 확인해 주세요">
+        {{ error }} <button type="button" class="secondary-button" :disabled="!!action" @click="load">상태 다시 확인</button>
+      </UiNotice>
+      <p v-if="pending && !running && fresh" class="field-help">분석 요청의 처리 여부를 확인해 주세요.</p>
+      <template v-if="view">
+        <template v-if="view.available">
+          <p v-if="!view.canEdit" class="field-help">조회 전용입니다.</p>
+          <p v-else-if="!view.ready" class="field-help">사전질문 제출 후 <RouterLink :to="`/consultations/${consultationId}/visit`">방문상담 기록을 저장해 주세요</RouterLink>.</p>
+        </template>
+        <p v-if="running" role="status">상담 자료를 분석하고 있습니다.</p>
+        <UiNotice v-else-if="run?.status === 'OUTCOME_UNKNOWN'" live tone="warning" title="분석 결과를 확인하지 못했습니다">재분석하면 새 요청이 전송되어 비용이 중복될 수 있습니다.</UiNotice>
+        <UiNotice v-else-if="run?.status === 'FAILED'" live tone="warning" title="분석을 완료하지 못했습니다">재분석으로 다시 요청할 수 있습니다.</UiNotice>
+        <UiNotice v-if="run?.status === 'SUCCEEDED' && !run.current" tone="warning" title="상담 자료가 변경되었습니다">현재 자료를 반영하려면 재분석해 주세요.</UiNotice>
+        <template v-if="run?.result">
+          <CareAnalysisResult :result="run.result" />
+          <div class="care-opinion">
+            <label for="care-opinion">시술자 추가 의견</label>
+            <textarea id="care-opinion" v-model="opinion" rows="4" maxlength="4000" :disabled="!canEdit" placeholder="상담에서 확인한 내용이나 추가 안내를 입력해 주세요." />
+          </div>
+        </template>
+        <UiNotice v-if="displaced" tone="warning" title="저장된 기록이 변경되었습니다">
+          <p>아래 의견은 저장되지 않았습니다.</p>
+          <blockquote class="retained-opinion">{{ displaced.opinion }}</blockquote>
+          <div class="action-row">
+            <button v-if="displaced.runId === run?.id && run?.current && view.canEdit" type="button" class="secondary-button" @click="restoreOpinion">내 의견 다시 편집</button>
+            <button type="button" class="secondary-button" @click="displaced = null">현재 저장본 사용</button>
+          </div>
+        </UiNotice>
+        <footer v-if="run?.result" class="care-footer">
+          <div class="field-help" aria-live="polite">
+            <p v-if="dirty">저장하지 않은 의견이 있습니다.</p>
+            <p v-else-if="message">{{ message }}</p>
+            <p v-else-if="run.savedAt">마지막 저장 {{ formatDateTime(run.savedAt) }}</p>
+            <p v-else>저장 후 PDF로 출력할 수 있습니다.</p>
+          </div>
+          <div class="action-row">
+            <button v-if="view.canEdit" type="button" class="primary-button" :disabled="!canSave" @click="save">{{ action === 'save' ? '저장 중…' : '저장' }}</button>
+            <button type="button" class="secondary-button" :disabled="!canPrint" @click="print">PDF 출력</button>
+          </div>
+        </footer>
+      </template>
     </section>
-    <AiJobsPanel :consultation-id="consultationId" data-test="ai-card" @changed="workspace.reloadSteps" />
+    <AiJobsPanel :consultation-id="consultationId" history-only @changed="workspace?.reloadSteps()" />
+    <LeaveGuardDialog v-if="guard.pending.value" :pending="guard.pending.value" unsaved-title="저장하지 않은 의견이 있습니다" unsaved-text="이동하면 작성 중인 의견이 사라집니다." busy-text="같은 상담에서 저장된 의견을 확인할 수 있습니다." @stay="guard.stay" @leave="guard.leave()" />
+    <Teleport to="body">
+      <article v-if="printCopy?.run?.result && printCopy.run.savedAt" class="care-print-document" lang="ko">
+        <header><p>OUTFOOT</p><h1>AI 종합분석 보고서</h1><p>{{ printCopy.patientName }} · {{ printCopy.sequence }}회차 · 저장 {{ formatDateTime(printCopy.run.savedAt) }}</p></header>
+        <CareAnalysisResult :result="printCopy.run.result" />
+        <section class="printed-opinion"><h3>시술자 추가 의견</h3><p>{{ printCopy.run.opinion || '추가 의견이 없습니다.' }}</p></section>
+      </article>
+    </Teleport>
   </div>
 </template>
+
 <style scoped>
 .analysis-step { min-width: 0; overflow-wrap: anywhere; }
-ul { margin: 0; padding-inline-start: 1.5rem; }
-li + li { margin-block-start: .5rem; }
+.care-heading, .care-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.care-heading h2, .care-heading p, .care-footer p { margin: 0; }
+.care-heading .field-help { margin-top: .4rem; }
+.care-panel :deep(.care-result) { padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+.care-opinion { display: grid; gap: var(--space-2); }
+.care-opinion label { font-weight: 650; }
+.care-opinion textarea { width: 100%; resize: vertical; }
+.retained-opinion { margin-inline: 0; white-space: pre-wrap; }
+.care-history { color: var(--color-ink); }
+.care-history > summary { cursor: pointer; }
+.care-print-document { display: none; }
+@media print {
+  .care-print-document { display: block; page: care-report; color: #151a20; font: 11pt/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
+  .care-print-document header { border-bottom: 2px solid #254361; padding-bottom: 4mm; margin-bottom: 6mm; }
+  .care-print-document header p { margin: 0; }
+  .care-print-document h1 { margin: 1mm 0 2mm; font-size: 20pt; }
+  .printed-opinion { border-top: 1px solid #aeb8c2; margin-top: 4mm; padding-top: 3mm; }
+  .printed-opinion h3 { break-after: avoid; margin: 0 0 2mm; font-size: 12pt; }
+  .printed-opinion p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; orphans: 2; widows: 2; }
+}
+</style>
+
+<style>
+@media print {
+  @page care-report {
+    size: A4; margin: 16mm;
+    @bottom-right { content: counter(page) " / " counter(pages); font: 9pt sans-serif; color: #516175; }
+  }
+  html:has(.analysis-step), body:has(.analysis-step) { background: #fff !important; }
+  body:has(.analysis-step) > :not(.care-print-document) { display: none !important; }
+}
 </style>

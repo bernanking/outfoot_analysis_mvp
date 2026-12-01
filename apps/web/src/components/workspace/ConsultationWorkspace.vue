@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, provide, ref, watch } from "vue";
-import { RouterLink, useRoute } from "vue-router";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import type { WorkStepSummary } from "@outfoot/contracts";
-import { stepFromRouteName, workProgressSteps, workSteps } from "../../app/workSteps";
+import { stepFromRouteName } from "../../app/workSteps";
 import { getWorkSteps } from "../../services/workSteps";
 import { useSessionStore } from "../../stores/session";
 import { useConsultationWork } from "./useConsultationWork";
@@ -14,15 +14,16 @@ import UiStatusBadge from "../ui/UiStatusBadge.vue";
 import LeaveGuardDialog from "../patients/LeaveGuardDialog.vue";
 
 const props = defineProps<{ consultationId: string }>();
-const route = useRoute(); const session = useSessionStore();
+const route = useRoute();
+const router = useRouter();
+const workspacePath = route.path;
+const session = useSessionStore();
 const editor = useConsultationWork(props.consultationId);
 const { work, phase, loadError, currentness } = editor;
 const steps = ref<WorkStepSummary | null>(null);
 const stepsFailed = ref(false);
 const stepsLoading = ref(false);
 const current = computed(() => stepFromRouteName(String(route.name)));
-const detailGroup = computed(() => workProgressSteps.find(step => step.status !== "VISIT" && step.routes.length > 1 && step.routes.some(key => key === current.value)));
-const detailSteps = computed(() => workSteps.filter(step => detailGroup.value?.routes.includes(step.key)));
 const intakeStep = computed(() => current.value === "intake");
 const questionnaireStep = computed(() => current.value === "questionnaire");
 const visitStep = computed(() => current.value === "visit" || questionnaireStep.value);
@@ -37,7 +38,7 @@ let disposed = false; let stepRequest = 0;
 async function reloadSteps(): Promise<void> {
   const request = ++stepRequest;
   steps.value = null; stepsFailed.value = false; stepsLoading.value = false;
-  if (!work.value || session.status !== "authenticated") return;
+  if (!work.value?.submission || session.status !== "authenticated") return;
   stepsLoading.value = true;
   try {
     const result = await getWorkSteps(props.consultationId);
@@ -59,19 +60,28 @@ async function flushRefresh(): Promise<void> {
   finally { refreshing = false; if (refreshQueued) void flushRefresh(); }
 }
 watch([editor.reloading, editor.saving], () => { void flushRefresh(); });
-watch(current, step => {
-  if (step === "visit" && work.value && !work.value.visit && !editor.dirty.value) refreshWork();
+watch(work, latest => {
+  if (latest && !latest.submission && current.value && !intakeStep.value && route.path === workspacePath) {
+    void router.replace({ name: "consultation-intake", params: { consultationId: props.consultationId } });
+  }
+  void reloadSteps();
 });
-const awaitingQuestionnaire = computed(() => visitStep.value && !editor.gone.value && !work.value?.submission
-  && work.value?.consultation.questionnaireLink?.state === "ACTIVE");
+const awaitingQuestionnaire = computed(() => session.status === "authenticated" && intakeStep.value
+  && phase.value !== "loading" && !work.value?.submission && !editor.gone.value && !editor.denied.value);
 watch(awaitingQuestionnaire, (waiting, _previous, onCleanup) => {
   if (!waiting) return;
-  const timer = window.setInterval(() => {
+  const checkSubmission = () => {
     if (!document.hidden && !editor.reloading.value) refreshWork();
-  }, 5000);
-  onCleanup(() => window.clearInterval(timer));
+  };
+  const timer = window.setInterval(checkSubmission, 5000);
+  window.addEventListener("focus", checkSubmission);
+  document.addEventListener("visibilitychange", checkSubmission);
+  onCleanup(() => {
+    window.clearInterval(timer);
+    window.removeEventListener("focus", checkSubmission);
+    document.removeEventListener("visibilitychange", checkSubmission);
+  });
 });
-watch(work, () => { void reloadSteps(); });
 watch(() => session.status, status => { if (status !== "authenticated") { refreshQueued = false; stepRequest++; steps.value = null; stepsFailed.value = false; stepsLoading.value = false; } }, { flush: "sync" });
 provide(visitEditorKey, editor);
 provide(workspaceKey, { work, steps, stepsLoading, definitionSupported, reloadSteps, refreshWork });
@@ -125,9 +135,6 @@ onUnmounted(() => { disposed = true; refreshQueued = false; stepRequest++; obser
       <div class="workspace-grid">
         <StepRail :consultation-id="consultationId" :current="current" :work="work" :steps="steps" :definition-supported="definitionSupported" :loading="stepsLoading || (!work && (editor.reloading.value || phase === 'loading'))" />
         <div class="workspace-body" data-test="step-body">
-          <nav v-if="detailGroup" class="workspace-step-details" data-test="step-details" :aria-label="`${detailGroup.label} 세부 화면`">
-            <RouterLink v-for="step in detailSteps" :key="step.key" class="text-link" :to="step.path(consultationId)">{{ step.label }}</RouterLink>
-          </nav>
           <div v-if="work" class="workspace-tools" data-test="workspace-tools">
             <UiStatusBadge v-if="readOnly && !questionnaireStep" label="조회 전용" tone="neutral" />
             <span ref="status" tabindex="-1" class="save-status" :class="{ 'sr-only': visitStep || !statusText }" role="status">{{ statusText }}</span>
@@ -138,7 +145,7 @@ onUnmounted(() => { disposed = true; refreshQueued = false; stepRequest++; obser
             {{ loadError }} <button class="secondary-button" type="button" :disabled="editor.saving.value" :aria-disabled="editor.reloading.value || undefined" :aria-busy="editor.reloading.value || undefined" @click="reloadFromUI($event)">{{ visitStep ? '다시 시도' : '공통 정보 다시 불러오기' }}</button>
           </UiNotice>
           <UiNotice v-if="stepsFailed" tone="warning" title="단계 상태를 확인하지 못했습니다">파일·분석·최종결과 상태를 없음으로 표시하지 않습니다. <button class="secondary-button" type="button" :disabled="stepsLoading" @click="reloadSteps">단계 상태 다시 확인</button></UiNotice>
-          <slot :work="work" :steps="steps" :refresh-work="refreshWork" />
+          <slot v-if="intakeStep || work?.submission" :work="work" :steps="steps" :refresh-work="refreshWork" />
         </div>
       </div>
     </template>
@@ -157,14 +164,4 @@ onUnmounted(() => { disposed = true; refreshQueued = false; stepRequest++; obser
   gap: var(--space-2);
 }
 .workspace-tools:not(:has(> :not(.sr-only))) { display: contents; }
-.workspace-step-details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  margin-bottom: var(--space-3);
-}
-.workspace-step-details a[aria-current="page"] {
-  color: var(--color-ink);
-  font-weight: 700;
-}
 </style>

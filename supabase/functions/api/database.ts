@@ -412,7 +412,7 @@ const workQueueSql = (tx: Transaction) => tx`case
   when c.status = 'QUESTIONNAIRE' and (${linkStateSql(tx)}) = 'ACTIVE' then 'AWAITING_QUESTIONNAIRE'
   else 'LINK_NEEDED' end`;
 
-export function consultationOperations() {
+export function consultationOperations({ careAnalysis = false } = {}) {
   // 모든 쿼리에서 상담 테이블 별칭은 c입니다.
   const columns = (tx: Transaction) => tx`
     c.id::text as "id", c.organization_id::text as "organizationId", c.patient_id::text as "patientId", c.practitioner_id::text as "practitionerId",
@@ -453,6 +453,7 @@ export function consultationOperations() {
       when c.status in ('ANALYSIS_REVIEW', 'FINALIZED') then 'ANALYSIS'
       when c.status <> 'IN_VISIT' then c.status
       when latest_visit.completion_state is distinct from 'COMPLETE' then 'VISIT'
+      ${careAnalysis ? tx`when exists (select 1 from public.care_analysis_runs a where a.organization_id = c.organization_id and a.consultation_id = c.id) then 'ANALYSIS'` : tx``}
       when exists (select 1 from public.ai_jobs j where j.organization_id = c.organization_id and j.consultation_id = c.id) then 'ANALYSIS'
       else 'FOOTPRINT' end as stage) progress` : tx``}
     where c.deleted_at is null and ${where}
@@ -583,8 +584,8 @@ export function consultationOperations() {
   return { transactionFor, viewQuery, viewById };
 }
 
-export function createPostgresConsultationStore(sql: Sql): ConsultationStore {
-  const { transactionFor, viewQuery, viewById } = consultationOperations();
+export function createPostgresConsultationStore(sql: Sql, options: { careAnalysis?: boolean } = {}): ConsultationStore {
+  const { transactionFor, viewQuery, viewById } = consultationOperations(options);
   return {
     async queueCounts(organizationId, practitionerId) {
       const rows = await withApiRole(sql, tx => tx<{ queue: WorkQueueKey; count: number }[]>`
@@ -740,11 +741,11 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
   const transactionFor = (tx: Transaction): PublicQuestionnaireTransaction => ({
     async lockConsultation(organizationId, consultationId) {
       // T09: 제출 파일 binding과 업로드 완료도 상담부터 배타 잠금하여 잠금 승격 교착을 막습니다.
-      const [row] = await tx<{ status: PublicQuestionnaireLink["consultationStatus"] }[]>`
-        select c.status as "status" from public.consultations c
+      const [row] = await tx<{ patientId: string; sequence: number; status: PublicQuestionnaireLink["consultationStatus"] }[]>`
+        select c.patient_id::text as "patientId", c.sequence, c.status from public.consultations c
         where c.organization_id = ${organizationId}::uuid and c.id = ${consultationId}::uuid and c.deleted_at is null
         for update`;
-      return row ? { status: row.status, deleted: false } : null;
+      return row ? { ...row, deleted: false } : null;
     },
     async readLink(linkId) {
       const [row] = await tx<PublicLinkRow[]>`select ${linkColumns(tx)} ${linkFrom(tx)} where l.id = ${linkId}::uuid`;
@@ -770,6 +771,16 @@ export function createPostgresPublicQuestionnaireStore(sql: Sql): PublicQuestion
           s.definition_version as "definitionVersion", s.submitted_at as "submittedAt", s.answers as "answers", s.revision, ${submissionMedia(tx, true)} as "mediaIds"
         from public.questionnaire_submissions s where s.consultation_id = ${consultationId}::uuid`;
       return row ? toSubmission(row) : null;
+    },
+    async findLatestEarlierSubmission(organizationId, patientId, beforeSequence) {
+      const [row] = await tx<{ definitionVersion: string; answers: Record<string, unknown> }[]>`
+        select s.definition_version as "definitionVersion", s.answers
+        from public.consultations c
+        join public.questionnaire_submissions s on s.organization_id = c.organization_id and s.consultation_id = c.id
+        where c.organization_id = ${organizationId}::uuid and c.patient_id = ${patientId}::uuid
+          and c.sequence < ${beforeSequence} and c.deleted_at is null
+        order by c.sequence desc limit 1`;
+      return row ?? null;
     },
     async insertSubmission(input) {
       const answers = tx.json(input.answers as postgres.JSONValue);

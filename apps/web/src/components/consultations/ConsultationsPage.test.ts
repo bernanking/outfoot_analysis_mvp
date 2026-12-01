@@ -8,6 +8,7 @@ import { createAppRouter, installSessionRedirect } from "../../router";
 import { useConsultationListStore } from "../../stores/consultationList";
 import { useSessionStore } from "../../stores/session";
 import { fakeApiEpoch, fakeStaff, installFakePatientApi } from "../../test/patientApi";
+import { workFixture } from "../../test/workFixtures";
 import { signInForTest, syntheticMe } from "../../test/session";
 import { appRoot, bodyFind, bodyGet, chooseOption, closeOptionList, openOptions, topModalLayer } from "../../test/dom";
 import { stubMatchMedia } from "../../test/media";
@@ -208,8 +209,10 @@ describe("상담 목록(S02): 실제 API 연결", () => {
   });
 
   it("상담 데이터 없음과 검색 결과 없음을 구분한다", async () => {
-    const empty = await openApp("/consultations", { role: "ADMIN", patients: [] });
+    const empty = await openApp("/consultations", { role: "PRACTITIONER", patients: [] });
     expect(empty.wrapper.get(".empty-panel").text()).toContain("접수된 상담이 없습니다");
+    expect(empty.wrapper.get(".empty-panel").find("a, button").exists()).toBe(false);
+    expect(empty.wrapper.findAll('a[href="/consultations/new"]').map(link => link.text())).toEqual(["신규 상담"]);
     const { wrapper } = await openApp("/consultations", { role: "ADMIN" });
     await wrapper.get("#consultation-search").setValue("없는 이름");
     await wrapper.get('form[role="search"]').trigger("submit"); await flushPromises();
@@ -875,10 +878,33 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
     expect(card.findAll("dl, .status-badge, a, .notice")).toHaveLength(0);
     expect(wrapper.findAll("h1")).toHaveLength(1);
     if (state === "SUBMITTED") {
-      expect(wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"]').attributes("href")).toBe(`/consultations/${ids.c101}/questionnaire`);
+      expect(wrapper.find('[data-test="step-rail"] a[href$="/questionnaire"]').exists()).toBe(false);  // 합성 링크의 상태만 제출됨이고 원답은 없다.
       expect(api.consultationRequests().filter(item => item.method === "POST" && item.path.endsWith("/questionnaire-links"))).toHaveLength(0);
     }
   });
+  it.each(["IN_VISIT", "ANALYSIS_REVIEW", "FINALIZED"] as const)("%s 단계에서 접수를 다시 열면 제출한 주소와 안내가 남고 버튼은 비활성이다", async status => {
+    const first = await openApp(intake);
+    await button(first.wrapper, "질문지 링크 발급")!.trigger("click"); await flushPromises();
+    const original = first.wrapper.get<HTMLInputElement>("#issued-link-url").element.value;
+    const extra = first.api.state.consultationExtras.get(ids.c101)!;
+    const link = extra.links[0]!;
+    link.submittedAt = link.issuedAt;
+    const tokenPath = `/consultations/${ids.c101}/questionnaire-links/${link.id}/token`;
+    const { wrapper, api } = await openApp(intake, {}, fake => {
+      fake.find(ids.a1)!.consultations.find(round => round.id === ids.c101)!.status = status;
+      fake.state.consultationExtras.set(ids.c101, extra);
+      fake.failNext("GET", tokenPath, { status: 200, data: { token: first.api.state.tokens[0] } });
+    });
+    const card = wrapper.get(".link-card");
+    expect(card.text()).toContain(expiryGuide);
+    const field = card.get<HTMLInputElement>("#issued-link-url").element;
+    expect(field.value === original).toBe(true);
+    expect(field.disabled).toBe(true);
+    expect(button(wrapper, "질문지 링크 발급")?.element.disabled).toBe(true);
+    expect(button(wrapper, "복사")?.element.disabled).toBe(true);
+    expect(api.consultationRequests().some(request => request.method === "POST" && request.path.endsWith("/questionnaire-links"))).toBe(false);
+  });
+
   it("같은 탭에서 상담을 다시 열면 이 상담의 유효한 링크를 다시 표시한다", async () => {
     const { wrapper, router, api } = await openApp(intake);
     await button(wrapper, "질문지 링크 발급")!.trigger("click"); await flushPromises();
@@ -926,6 +952,46 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
     expect(wrapper.get('[data-test="step-rail"] a[href$="/intake"] small').text()).toBe("발급됨");
     expect(wrapper.text()).not.toContain("공통 상담 정보를 확인하지 못했습니다");
   });
+  it.each([false, true])("발급·재발급 뒤 제출 조회가 일시 실패해도 화면을 다시 열지 않고 네 단계가 열린다 · 재발급 %s", async reissue => {
+    const path = `/consultations/${ids.c101}/work`;
+    const { wrapper, api } = await openApp(intake, {}, fake => {
+      if (!reissue) return;
+      fake.state.consultationExtras.set(ids.c101, { version: 1, updatedAt: new Date(fakeApiEpoch).toISOString(), requestKey: null, initialPractitionerId: null, links: [{
+        id: "00000000-0000-4000-8000-0000000d0001", issuedAt: new Date(fakeApiEpoch - hours(100)).toISOString(),
+        expiresAt: new Date(fakeApiEpoch - hours(1)).toISOString(), revokedAt: null, revokeReason: null, submittedAt: null,
+        issuedById: syntheticMe().user.id,
+      }] });
+    });
+    const rail = wrapper.get('[data-test="step-rail"]');
+    expect(rail.findAll("a")).toHaveLength(1);
+    await button(wrapper, "질문지 링크 발급")!.trigger("click"); await flushPromises();
+    expect(api.consultationRequests().filter(request => request.path === path)).toHaveLength(2);
+    expect(rail.findAll("a")).toHaveLength(1);
+    api.failNext("GET", path, { status: 503, code: "INTERNAL_ERROR" });
+    window.dispatchEvent(new Event("focus")); await flushPromises();
+    expect(rail.findAll("a")).toHaveLength(1);
+    expect(wrapper.find('[data-test="stale-work"]').exists()).toBe(true);
+    const submitted = workFixture();
+    submitted.consultation.id = ids.c101;
+    api.failNext("GET", path, { status: 200, data: submitted });
+    document.dispatchEvent(new Event("visibilitychange")); await flushPromises();
+    expect(rail.findAll("a")).toHaveLength(5);
+    expect(wrapper.find('[data-test="stale-work"]').exists()).toBe(false);
+  });
+  it.each([503, 403, 404])("접수의 첫 제출 조회가 %s이면 일시 오류만 포커스 복귀 때 자동 재시도한다", async status => {
+    const path = `/consultations/${ids.c101}/work`;
+    const { wrapper, api } = await openApp(intake, {}, fake => fake.failNext("GET", path, {
+      status, code: status === 403 ? "FORBIDDEN" : status === 404 ? "NOT_FOUND" : "INTERNAL_ERROR",
+    }));
+    const rail = wrapper.get('[data-test="step-rail"]');
+    expect(rail.findAll("a")).toHaveLength(1);
+    const submitted = workFixture();
+    submitted.consultation.id = ids.c101;
+    api.failNext("GET", path, { status: 200, data: submitted });
+    window.dispatchEvent(new Event("focus")); await flushPromises();
+    expect(rail.findAll("a")).toHaveLength(status === 503 ? 5 : 1);
+    expect(api.consultationRequests().filter(request => request.path === path)).toHaveLength(status === 503 ? 2 : 1);
+  });
   it("처음 work 조회가 지연되어도 접수를 렌더하며 변경 후 재조회를 버리지 않는다", async () => {
     const path = `/consultations/${ids.c101}/work`;
     const { wrapper, api } = await openApp(intake, {}, fake => fake.holdNext("GET", path));
@@ -946,7 +1012,7 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
     api.release("GET", path); await flushPromises();
     expect(statuses()).toEqual(Array(5).fill("확인 불가"));
     await button(wrapper, "공통 정보 다시 불러오기")!.trigger("click"); await flushPromises();
-    expect(statuses().slice(0, 3)).toEqual(["발급 필요", "제출 대기", "시작 전"]);
+    expect(statuses().slice(0, 3)).toEqual(["발급 필요", "제출 대기", "제출 대기"]);
     expect(button(wrapper, "질문지 링크 발급")).toBeDefined();
   });
   it("work가 실패해도 접수 상세의 조회 전용 권한을 넓히지 않는다", async () => {
@@ -1152,8 +1218,8 @@ describe("접수 상세(S05): 담당자·질문지 링크", () => {
 
   it("발급 가능 단계에서 제출된 링크가 만료되면 다시 발급할 수 있다", async () => {
     const later = await openApp(`/consultations/00000000-0000-4000-8000-000000000104/intake`);
-    expect(later.wrapper.find(".link-card").exists()).toBe(false);
-    expect(button(later.wrapper, "질문지 링크 발급")).toBeUndefined();
+    expect(later.wrapper.find(".link-card").exists()).toBe(true);
+    expect(button(later.wrapper, "질문지 링크 발급")?.element.disabled).toBe(true);
     const { wrapper, api } = await openApp(intake);
     await button(wrapper, "질문지 링크 발급")!.trigger("click");
     await flushPromises();

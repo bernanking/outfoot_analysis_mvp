@@ -398,12 +398,14 @@ export interface QuestionnaireSubmissionRecord {
  */
 export interface PublicQuestionnaireTransaction {
   /** 상담 행 배타 잠금. 없으면 null이며, 논리삭제 여부와 단계를 함께 돌려줍니다. */
-  lockConsultation(organizationId: string, consultationId: string): Promise<{ status: ConsultationStatus; deleted: boolean } | null>;
+  lockConsultation(organizationId: string, consultationId: string): Promise<{ patientId: string; sequence: number; status: ConsultationStatus; deleted: boolean } | null>;
   /** 링크의 현재 상태(만료는 DB 벽시계 기준). */
   readLink(linkId: string): Promise<PublicQuestionnaireLink | null>;
   /** 열린 링크(폐기·제출 전) 배타 잠금. 그사이 폐기·제출돼 열린 링크가 아니면 false(서버 역할 정책이 그런 행을 잠금 대상에서 뺌). */
   lockOpenLink(linkId: string): Promise<boolean>;
   findSubmission(consultationId: string, replay?: { linkId: string; submissionKey: string }): Promise<QuestionnaireSubmissionRecord | null>;
+  /** 같은 기관·고객의 이전 미삭제 회차 중 제출이 있는 가장 최근 회차. 답변과 정의 버전만 읽습니다. */
+  findLatestEarlierSubmission(organizationId: string, patientId: string, beforeSequence: number): Promise<{ definitionVersion: string; answers: Record<string, unknown> } | null>;
   insertSubmission(input: {
     id: string; organizationId: string; consultationId: string; linkId: string; definitionVersion: string; submissionKey: string; answers: Record<string, unknown>; expectedRevision?: number;
   }): Promise<QuestionnaireSubmissionRecord>;

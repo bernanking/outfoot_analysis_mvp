@@ -154,7 +154,7 @@ export function installFakePatientApi(options: { patients?: FakePatient[]; me?: 
   const consultationDetail = (found: NonNullable<ReturnType<typeof locate>>): ConsultationDetail => {
     const { patient, round, extra } = found;
     const link = latestLink(extra);
-    const editable = canEdit(round.practitioner.id);
+    const editable = round.status !== "FINALIZED" && canEdit(round.practitioner.id);
     return {
       id: round.id, sequence: round.sequence, status: round.status, finalDecision: round.finalDecision, version: extra.version, createdAt: round.createdAt, updatedAt: extra.updatedAt,
       patient: { id: patient.id, name: patient.name, phone: patientPhone(patient) }, practitioner: practitionerOf(round.practitioner.id), concernTypes: round.concernTypes,

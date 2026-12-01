@@ -112,6 +112,7 @@ export function useConsultationWork(consultationId: string) {
     try {
       const result = await getConsultationWork(consultationId);
       if (disposed || request !== sequence || session.status !== "authenticated") return;
+      if (result.consultation.id !== consultationId) throw new Error("다른 상담의 조회 결과입니다.");
       work.value = result;
       phase.value = "ready";
       currentness.value = "CURRENT";
@@ -135,6 +136,7 @@ export function useConsultationWork(consultationId: string) {
       if (disposed || request !== sequence || accessError()) return;
       if (announce) loadState.value = "failure";
       loadError.value = workErrorText(error);
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) denied.value = true;
       if (error instanceof ApiError && error.code === "NOT_FOUND") {
         gone.value = true;
         if (!work.value) phase.value = "not-found";

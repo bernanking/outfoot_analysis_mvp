@@ -53,7 +53,7 @@ export function createWebCryptoPhoneProtector(keys: { encryptionKey: Uint8Array;
   const encryptionKey = crypto.subtle.importKey("raw", keys.encryptionKey.slice(), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
   const lookupKey = crypto.subtle.importKey("raw", keys.lookupKey.slice(), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
 
-  async function seal(value: string, additionalData: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  async function seal(value: string, additionalData: BufferSource): Promise<Uint8Array> {
     const iv = crypto.getRandomValues(new Uint8Array(ivLength));
     const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, await encryptionKey, encoder.encode(value)));
     const out = new Uint8Array(1 + ivLength + sealed.length);
@@ -63,7 +63,7 @@ export function createWebCryptoPhoneProtector(keys: { encryptionKey: Uint8Array;
     return out;
   }
 
-  async function open(encrypted: Uint8Array, additionalData: Uint8Array<ArrayBuffer>): Promise<string> {
+  async function open(encrypted: Uint8Array, additionalData: BufferSource): Promise<string> {
     if (encrypted.length < 1 + ivLength + 16 || encrypted[0] !== phoneCipherFormatVersion) throw new Error("INVALID_CIPHER_FORMAT");
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: encrypted.slice(1, 1 + ivLength), additionalData }, await encryptionKey, encrypted.slice(1 + ivLength),

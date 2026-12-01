@@ -74,6 +74,26 @@ async function fillAll(wrapper: VueWrapper, type: "NAIL" | "PAIN_INSOLE" | "BOTH
 }
 const submits = (api: ReturnType<typeof installFakePublicQuestionnaireApi>) => api.state.requests.filter((item) => item.path === "/public/questionnaire/submit");
 
+it("이전 회차 답변을 채우고 수정한 내용을 이번 회차의 첫 제출로 보낸다", async () => {
+  const initialAnswers = { C01: ["PAIN_INSOLE"], C02: "이전 회차의 합성 답변", C04: 0 };
+  const api = installFakePublicQuestionnaireApi({ initialAnswers });
+  const wrapper = await open();
+  expect(wrapper.get<HTMLInputElement>('#answer-C01 input[value="PAIN_INSOLE"]').element.checked).toBe(true);
+  expect(wrapper.get<HTMLTextAreaElement>("#answer-C02").element.value).toBe(initialAnswers.C02);
+  expect(wrapper.text()).toContain("이전 회차 답변을 불러왔습니다");
+  const leave = new Event("beforeunload", { cancelable: true });
+  window.dispatchEvent(leave);
+  expect(leave.defaultPrevented).toBe(false);
+  expect(submits(api)).toHaveLength(0);
+  await wrapper.get("#answer-C02").setValue("이번 회차의 합성 답변");
+  await fillAll(wrapper, "PAIN_INSOLE");
+  await click(wrapper, "제출하기");
+  expect(wrapper.get("h1").text()).toBe("답변이 접수되었습니다");
+  expect(submits(api)[0]?.body).toMatchObject({ answers: { C02: "이번 회차의 합성 답변", C04: 0 }, mediaIds: [] });
+  expect(submits(api)[0]?.body).not.toHaveProperty("expectedSubmissionVersion");
+  expect(initialAnswers.C02).toBe("이전 회차의 합성 답변");
+});
+
 it("reopens saved answers and replaces them on a deliberate second submission", async () => {
   const api = installFakePublicQuestionnaireApi();
   const first = await open();
@@ -108,6 +128,20 @@ describe("공개 질문지 임시저장", () => {
   const waitForSave = async (previous = "{}") => {
     await vi.waitFor(() => expect(data()).not.toBe(previous));
   };
+  it("이번 회차 임시본에서 지운 답을 이전 회차 값으로 다시 채우지 않는다", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    installFakePublicQuestionnaireApi({ expiresAt, initialAnswers: { C01: ["NAIL"], C02: "이전 회차의 합성 답변" } });
+    const store = await openQuestionnaireDraftStore(syntheticQuestionnaireToken);
+    expect(await store?.save({
+      definitionVersion: currentQuestionnaire.version, submissionVersion: null, answers: { C01: ["PAIN_INSOLE"] },
+      step: "C01", returnToReview: false, mediaOpened: false, excludedPhotoIds: [],
+    }, expiresAt, () => true)).toBe(true);
+    const wrapper = await open();
+    await vi.waitFor(() => expect(wrapper.get("h1").text()).toBe("상담 내용"));
+    expect(wrapper.get<HTMLInputElement>('#answer-C01 input[value="PAIN_INSOLE"]').element.checked).toBe(true);
+    expect(wrapper.get<HTMLTextAreaElement>("#answer-C02").element.value).toBe("");
+    expect(wrapper.text()).not.toContain("이전 회차 답변을 불러왔습니다");
+  });
   it("restores answers and the last step after closing and opening the same link, without storing plaintext", async () => {
     vi.stubGlobal("crypto", webcrypto);
     const api = installFakePublicQuestionnaireApi({ expiresAt });

@@ -71,6 +71,13 @@ it("방문 기록 저장 권한과 별개로 파일 API의 관리자 편집 권�
   workApi.getConsultationWork.mockResolvedValue(workFixture({ canSave: false }));
   const { wrapper } = await open({ role: "ADMIN" }); expect(wrapper.findAll('[data-test="upload-input"]')).toHaveLength(4);
 });
+it("질문지 제출 전 촬영 주소는 파일을 불러오지 않고 접수로 돌아간다", async () => {
+  workApi.getConsultationWork.mockResolvedValue(workFixture({ submission: null }));
+  const { wrapper, router } = await open();
+  await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("consultation-intake"));
+  expect(wrapper.find('[data-test="capture-title"]').exists()).toBe(false);
+  expect(api.listMedia).not.toHaveBeenCalled();
+});
 it("로그인 전에는 정보를 요청하지 않고 로그인 제출 후 같은 촬영 화면으로 돌아온다", async () => {
   const { wrapper, router } = await open({ authenticated: false });
   expect(router.currentRoute.value.name).toBe("login"); expect(router.currentRoute.value.query.redirect).toBe(`/capture/${workId}`);

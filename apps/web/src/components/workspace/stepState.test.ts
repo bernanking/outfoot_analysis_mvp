@@ -7,7 +7,7 @@ describe("단계 요약의 제공 상태와 최신성", () => {
   it("공통 정보가 없을 때만 첫 세 단계도 조회 중이며, 요약 조회 중 저장값은 숨기지 않는다", () => {
     for (const key of ["intake", "questionnaire", "visit"] as const) expect(stepStatusText(key, null, null, true, true)).toBe("확인 중");
     const work = workFixture();
-    expect(stepStatusText("intake", work, null, true, true)).toBe("발급 필요");
+    expect(stepStatusText("intake", work, null, true, true)).toBe("제출됨");
     expect(stepStatusText("questionnaire", work, null, true, true)).toBe("제출됨");
     expect(stepStatusText("visit", work, null, true, true)).toBe("입력 가능");
   });

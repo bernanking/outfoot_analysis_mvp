@@ -41,6 +41,13 @@ describe("목록 커서의 마이크로초 바인딩(실제 DB 아님)", () => {
 });
 
 describe("작업함 SQL 생성/응답 매핑(실제 DB 아님)", () => {
+  it("새 마이그레이션이 적용된 상담 목록만 종합분석 실행을 단계 필터에 사용한다", async () => {
+    for (const careAnalysis of [true, false]) {
+      const { sql, queries } = recordingSql();
+      await createPostgresConsultationStore(sql, { careAnalysis }).search({ organizationId: org, status: "ANALYSIS", limit: 3 });
+      expect(queries[0]!.text.includes("public.care_analysis_runs")).toBe(careAnalysis);
+    }
+  });
   it.each([me, null])("건수의 %s 담당 범위와 최근 링크/상태 우선순위는 검색과 같고 빈 묶음은 0", async assignee => {
     const { sql, queries, roles } = recordingSql([{ queue: "IN_VISIT", count: 2 }]);
     const store = createPostgresConsultationStore(sql);

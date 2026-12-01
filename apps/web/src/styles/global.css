@@ -568,3 +568,8 @@ button.secondary-button[aria-disabled="true"] { border-color: var(--color-disabl
 .answer-list dd { grid-column: 2; margin: 0; }
 .answer-list .original-value { padding-top: .75rem; }
 @media (width < 768px) { .answer-list { grid-template-columns: minmax(0, 1fr); } .answer-list dd { grid-column: 1; } }
+
+.footprint-result-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin: 0; }
+.footprint-result-grid > div { padding: var(--space-3); border-radius: var(--radius-control); background: var(--color-surface-subtle); }
+.footprint-result-grid dt { font-weight: 700; }
+.footprint-result-grid dd { margin: var(--space-2) 0 0; overflow-wrap: anywhere; }

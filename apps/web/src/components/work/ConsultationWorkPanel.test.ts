@@ -1,3 +1,5 @@
+import { listMedia } from "../../services/media";
+import { syntheticMediaAsset, syntheticMediaList } from "../media/mediaTest";
 import { refreshVisitWorkspace } from "../../test/refreshVisitWorkspace";
 import { createPinia, setActivePinia } from "pinia";
 import { flushPromises, mount, DOMWrapper } from "@vue/test-utils";
@@ -16,6 +18,10 @@ import { getConsultationWork, saveConsultationVisit } from "../../services/consu
 import { appRoot, bodyFind, bodyGet, chooseOption, topModalLayer } from "../../test/dom";
 
 vi.mock("../../services/consultationWork", () => ({ getConsultationWork: vi.fn(), saveConsultationVisit: vi.fn() }));
+vi.mock("../../services/careAnalysis", () => ({
+  getCareAnalysis: vi.fn(async (consultationId: string) => ({ consultationId, patientName: "합성 방문 고객", sequence: 2, canEdit: true, available: false, ready: false, run: null })),
+  startCareAnalysis: vi.fn(), saveCareOpinion: vi.fn(),
+}));
 vi.mock("../../services/aiJobs", () => ({ listAiJobs: vi.fn(async () => ({ version: 4, canRequest: true, mockEligible: false, jobs: [] })), requestAiJob: vi.fn() }));
 vi.mock("../../services/footprintJobs", () => ({ listFootprintJobs: vi.fn(async () => ({ version: 4, canRequest: true, mockEligible: false, jobs: [] })), requestFootprintJob: vi.fn() }));
 vi.mock("../../services/media", async (original) => ({ ...await original<typeof import("../../services/media")>(), listMedia: vi.fn(async () => ({ assets: [], slots: [], canEdit: false })) }));
@@ -66,24 +72,28 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     { patientSelected: [], confirmed: null, label: "유형 확인 후 결정" },
     { patientSelected: ["NAIL"], confirmed: null, label: "선택 항목" },
     { patientSelected: ["NAIL"], confirmed: ["NAIL", "PAIN_INSOLE"], label: "기본 필요" },
-  ])("shows footprint need from current consultation types: $label", async ({ patientSelected, confirmed, label }) => {
+  ])("상담 유형별 필요 표시 없이 좌우 발도장 등록 화면을 연다 · $label", async ({ patientSelected, confirmed, label }) => {
     const work = confirmed ? withVisit(fixture()) : fixture();
     work.consultation.concernTypes.patientSelected = patientSelected;
-    if (!patientSelected.length) work.submission = null;
     if (work.visit && confirmed) work.visit.confirmedTypes = confirmed;
     getWork.mockResolvedValue(work);
     const { wrapper } = await open("media");
-    expect(wrapper.get(".media-panel h2").text()).toBe(`좌우 발도장 · ${label}`);
+    expect(wrapper.get(".media-panel h2").text()).toBe("발도장 이미지");
+    expect(wrapper.get(".media-panel").text()).not.toContain(label);
     expect(wrapper.find('[data-test="footprint-card"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="ai-card"]').exists()).toBe(false);
     expect(wrapper.get(".media-panel").text()).not.toContain("전체 발·발톱 사진");
   });
   it("같은 화면에서 발도장을 바꾼 뒤 최신 상담 버전으로 분석을 요청한다", async () => {
+    const left = syntheticMediaAsset({ mediaType: "FOOTPRINT", laterality: "LEFT" });
+    const images = syntheticMediaList([left]);
+    Object.assign(images.slots[0]!, { state: "FILE", mediaId: left.id });
+    vi.mocked(listMedia).mockResolvedValueOnce(images);
     const { wrapper } = await open("media");
-    vi.mocked(listFootprintJobs).mockResolvedValueOnce({ version: 9, canRequest: true, mockEligible: false, jobs: [] });
+    vi.mocked(listFootprintJobs).mockResolvedValueOnce({ version: 9, canRequest: true, mockEligible: true, jobs: [] });
     wrapper.getComponent(MediaPanel).vm.$emit("changed");
     await flushPromises();
-    await button(wrapper, "미구성 기록 남기기").trigger("click");
+    await button(wrapper, "족문분석").trigger("click");
     expect(requestFootprintJob).toHaveBeenCalledWith(id, expect.objectContaining({ version: 9 }));
   });
   it("네 방문 탭의 하단에는 임시저장과 상담 기록 저장만 보인다", async () => {
@@ -171,10 +181,13 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(wrapper.find(".preview-badge").exists()).toBe(false);
   });
   it("opens the visit form from the existing stage after the customer submits, with no start button", async () => {
-    getWork.mockResolvedValueOnce({ ...fixture(), submission: null, safetyFlags: [], permissions: { canSave: false } });
-    const { wrapper, router } = await open("questionnaire");
-    expect(wrapper.text()).not.toContain("방문상담 시작");
+    const waiting = { ...fixture(), submission: null, safetyFlags: [], permissions: { canSave: false } };
+    getWork.mockResolvedValue(waiting);
+    const { wrapper, router } = await open("intake");
+    expect(wrapper.find('[data-test="step-rail"] a[href$="/visit"]').exists()).toBe(false);
     expect(wrapper.find("#visit-V02").exists()).toBe(false);
+    getWork.mockResolvedValue(fixture());
+    window.dispatchEvent(new Event("focus")); await flushPromises();
 
     await wrapper.get('[data-test="step-rail"] a[href$="/visit"]').trigger("click");
     await flushPromises();
@@ -188,7 +201,7 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     expect(saveVisit).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ version: 4, completionState: "DRAFT" }));
     expect(wrapper.get('[data-test="step-rail"] a[href$="/visit"] small').text()).toBe("작성 중");
   });
-  it("unlocks an open visit tab after a customer submits in another window", async () => {
+  it("접수를 열어 둔 상태에서 미제출 링크가 제출되면 단계가 자동으로 열린다", async () => {
     const waiting = fixture();
     waiting.submission = null;
     waiting.permissions.canSave = false;
@@ -201,10 +214,11 @@ describe("T08 실제 상담 원답·방문 화면", () => {
     const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      const { wrapper } = await open();
-      expect(wrapper.find("#visit-V02").exists()).toBe(false);
+      const { wrapper, router } = await open("intake");
+      expect(wrapper.find('[data-test="step-rail"] a[href$="/visit"]').exists()).toBe(false);
       await vi.advanceTimersByTimeAsync(5000); await flushPromises();
-      expect(wrapper.get("#visit-V02").attributes("disabled")).toBeUndefined();
+      expect(wrapper.get('[data-test="step-rail"] a[href$="/visit"] small').text()).toBe("입력 가능");
+      expect(router.currentRoute.value.name).toBe("consultation-intake");
       await vi.advanceTimersByTimeAsync(10000);
       expect(getWork).toHaveBeenCalledTimes(2);
       expect(saveVisit).not.toHaveBeenCalled();
@@ -214,16 +228,33 @@ describe("T08 실제 상담 원답·방문 화면", () => {
       visibility.mockRestore();
     }
   });
-  it("blocks unknown definition and unsubmitted visits, and makes actual later steps explicitly unavailable", async () => {
+  it.each(["questionnaire", "visit", "media", "analysis", "result", "photos"])("재방문의 실제 제출 전 %s 직접 주소는 접수로 돌아가고 해당 화면을 열지 않는다", async tab => {
+    vi.mocked(listMedia).mockClear();
+    getWork.mockResolvedValue({ ...fixture(), submission: null });
+    const { wrapper, router } = await open(tab);
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe("consultation-intake"));
+    expect(wrapper.find(".work-page, .media-panel, #visit-V02").exists()).toBe(false);
+    expect(vi.mocked(listMedia)).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-test="step-rail"] [aria-current="step"] .step-label').text()).toBe("접수");
+  });
+  it("다른 상담에 제출된 원답은 현재 접수의 단계를 열지 않는다", async () => {
+    const previous = fixture(); previous.consultation.id = other;
+    getWork.mockResolvedValue(previous);
+    const { wrapper } = await open("intake");
+    expect(wrapper.find('[data-test="step-rail"] a[href$="/visit"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("공통 상담 정보를 확인하지 못했습니다");
+  });
+  it("blocks unknown definitions and keeps unavailable analysis disabled", async () => {
     const work = fixture(); work.submission!.definitionVersion = "future-version"; work.safetyFlags = []; work.permissions.canSave = false; getWork.mockResolvedValue(work);
     const unsupported = await open(); expect(unsupported.wrapper.text()).toContain("제출 당시 정의를 찾을 수 없어");
     expect(unsupported.wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("판정 불가");
     expect(button(unsupported.wrapper, "임시저장")).toBeUndefined();
-    getWork.mockResolvedValue({ ...fixture(), submission: null });
-    const missing = await open(); expect(missing.wrapper.text()).toContain("사전질문지가 아직 제출되지 않았습니다"); expect(missing.wrapper.find("textarea").exists()).toBe(false);
-    expect(missing.wrapper.get('[data-test="step-rail"] a[href$="/questionnaire"] small').text()).toBe("제출 대기");
     getWork.mockResolvedValue(fixture());
-    const later = await open("analysis"); expect(later.wrapper.text()).toContain("분석 공급자 미구성"); expect(later.wrapper.find("textarea").exists()).toBe(false); expect(later.wrapper.text()).not.toContain("분석 원본 · 합성");
+    const later = await open("analysis");
+    expect(later.wrapper.text()).not.toContain("AI 종합분석 연결을 확인해 주세요");
+    expect(button(later.wrapper, "AI 종합분석").attributes("disabled")).toBeDefined();
+    expect(later.wrapper.find("textarea").exists()).toBe(false);
+    expect(later.wrapper.text()).not.toContain("분석 원본 · 합성");
     expect(later.wrapper.find(`a[href="/consultations/${id}/analysis"][aria-current="step"]`).exists()).toBe(true);
     expect(saveVisit).not.toHaveBeenCalled();
   });

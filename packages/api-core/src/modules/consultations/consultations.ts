@@ -350,7 +350,11 @@ export function createConsultationService(deps: ConsultationServiceDeps): Consul
       const organizationId = principal.organizationId;
       return deps.store.transaction(async (tx) => {
         const { current } = await lockEditable(tx, principal, consultationId);
-        if (current.status !== "QUESTIONNAIRE") return { token: null };
+        if (current.status === "INTAKE") return { token: null };
+        if (current.status !== "QUESTIONNAIRE") {
+          const link = await tx.lockLink(organizationId, current.id, linkId);
+          if (!link?.submittedAt) return { token: null };
+        }
         const { token, tokenHash } = await deriveToken(organizationId, current.id, linkId);
         const matches = await tx.matchesCurrentLinkToken(organizationId, current.id, linkId, tokenHash);
         return { token: matches ? token : null };

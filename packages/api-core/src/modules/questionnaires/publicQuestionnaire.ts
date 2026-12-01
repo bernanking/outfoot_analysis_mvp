@@ -49,6 +49,18 @@ function hasTokenShape(body: unknown): boolean {
   return body !== null && typeof body === "object" && typeof (body as { token?: unknown }).token === "string" && questionnaireTokenPattern.test((body as { token: string }).token);
 }
 
+/** 이전 회차의 유효한 공개 문항만 사용합니다. 조건이나 선택 기준이 빠지면 종속 답변도 다시 확인합니다. */
+function initialAnswersFor(definition: QuestionnaireDefinition, raw: Record<string, unknown>) {
+  const optional = { ...definition, fields: definition.fields.map(field => ({ ...field, required: false })) };
+  const answers = Object.fromEntries(definition.fields.filter(field => Object.hasOwn(raw, field.id)).map(field => [field.id, raw[field.id]]));
+  while (Object.keys(answers).length > 0) {
+    const result = validateAnswers(optional, answers);
+    if (result.ok) return Object.keys(result.answers).length > 0 ? result.answers : undefined;
+    for (const field of Object.keys(result.fieldErrors)) delete answers[field];
+  }
+  return undefined;
+}
+
 export function createPublicQuestionnaireService(deps: PublicQuestionnaireServiceDeps): PublicQuestionnaireService {
   const definition = deps.definition ?? currentQuestionnaire;
   const newId = deps.newId ?? (() => crypto.randomUUID());
@@ -69,12 +81,16 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
       const found = await findLink(input.token);
       return deps.store.transaction(async tx => {
         const consultation = await tx.lockConsultation(found.organizationId, found.consultationId);
-        const link = consultation && !consultation.deleted ? await tx.readLink(found.linkId) : null;
+        if (!consultation || consultation.deleted) throw notFound("questionnaire:not_found");
+        const link = await tx.readLink(found.linkId);
         const state = link && publicQuestionnaireStateOf(link);
         if (!link || !state) throw notFound("questionnaire:not_found");
         const editable = state === "OPEN" || state === "SUBMITTED";
         const previous = editable ? await tx.findSubmission(link.consultationId) : null;
         const editDefinition = editable ? editableDefinition(previous?.definitionVersion) : undefined;
+        const priorVisit = state === "OPEN" && !previous && consultation.sequence > 1
+          ? await tx.findLatestEarlierSubmission(link.organizationId, consultation.patientId, consultation.sequence) : null;
+        const initialAnswers = priorVisit?.definitionVersion === definition.version ? initialAnswersFor(definition, priorVisit.answers) : undefined;
         return {
           data: publicQuestionnaireOpenResponseSchema.parse({
             state,
@@ -82,6 +98,7 @@ export function createPublicQuestionnaireService(deps: PublicQuestionnaireServic
             expiresAt: editable ? link.expiresAt : null,
             submittedAt: editable ? previous?.submittedAt ?? link.submittedAt : null,
             revokeReason: state === "REVOKED" ? link.revokeReason : null,
+            ...(initialAnswers ? { initialAnswers } : {}),
             ...(previous?.answers && editDefinition ? { revision: { version: previous.revision ?? 1, answers: previous.answers, mediaIds: previous.mediaIds } } : {}),
           }),
           logDetail: `questionnaire:open:${state.toLowerCase()}`,

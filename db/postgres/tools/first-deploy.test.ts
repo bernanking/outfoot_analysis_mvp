@@ -29,6 +29,6 @@ test('requires an independent target identity, TLS and distinct credentials', ()
 test('uses the pinned role and business SQL history', async () => {
   const migrations = await loadBootstrapMigrations();
   assert.equal(migrations.roles.length, 7);
-  assert.equal(migrations.business.length, 20);
-  assert.equal(migrations.business.at(-1)?.name, '0020_questionnaire_photo_revisions.sql');
+  assert.equal(migrations.business.length, 21);
+  assert.equal(migrations.business.at(-1)?.name, '0021_care_analysis_runs.sql');
 });

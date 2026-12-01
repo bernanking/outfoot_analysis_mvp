@@ -11,6 +11,11 @@ const media = { list: vi.fn(async () => ({ canEdit: true, slots: [{ laterality: 
 const job = (status: string, currentness: string) => ({ jobs: [{ status, currentness }] });
 
 describe("단계 진행 요약", () => {
+  it("새 종합분석 결과와 입력 변경을 상담 진행 상태에 반영한다", async () => {
+    const summary = await summarizeWorkSteps(principal, "c", { aiJobs: { list: async () => job("NOT_CONFIGURED", "CURRENT") },
+      careAnalysis: { get: async () => ({ run: { status: "SUCCEEDED", current: false } }) } } as never);
+    expect(summary.ai).toBe("SUCCEEDED_CHANGED");
+  });
   it.each([true, false])("현재 확정본의 입력 일치 여부(%s)를 기존 해시 비교로만 전달한다", async matches => {
     const summary = await summarizeWorkSteps(principal, "c", { finalReports: { list: async () => ({
       currentInputHash: "current-hash", currentRevisionId: "r2", draft: null,

@@ -8,6 +8,7 @@ import type { MediaAsset, MediaListResponse, StaffRole } from "@outfoot/contract
 import MediaPanel from "./MediaPanel.vue";
 import { syntheticMediaAsset, syntheticMediaConsultationId, syntheticMediaList, syntheticUploadBody } from "./mediaTest";
 import * as media from "../../services/media";
+import * as scan from "../../services/footprintScan";
 import { ApiError } from "../../services/http";
 import { signInForTest } from "../../test/session";
 import { useSessionStore } from "../../stores/session";
@@ -21,6 +22,20 @@ vi.mock("../../services/questionnairePhoto", async importOriginal => ({
   ...await importOriginal<typeof import("../../services/questionnairePhoto")>(),
   prepareQuestionnairePhoto: async (file: File) => file,
 }));
+// jsdom에는 모바일 브라우저의 HTML Media Capture 속성이 없다.
+function stubCaptureSupport() {
+  const capture = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "capture");
+  Object.defineProperty(HTMLInputElement.prototype, "capture", {
+    configurable: true,
+    get(this: HTMLInputElement) { return this.getAttribute("capture"); },
+    set(this: HTMLInputElement, value: string) { this.setAttribute("capture", value); },
+  });
+  return () => {
+    if (capture) Object.defineProperty(HTMLInputElement.prototype, "capture", capture);
+    else Reflect.deleteProperty(HTMLInputElement.prototype, "capture");
+  };
+}
+
 const api = vi.mocked(media);
 const mounted: VueWrapper[] = [];
 it.each([false, true])("같은 쪽·종류 사진의 행동 이름을 구분한다(제출 목록=%s); 쓰기 호출 없음", async (submitted) => {
@@ -364,13 +379,7 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
       enumerateDevices: vi.fn(async () => [{ kind: video ? "videoinput" : "audioinput" }]),
     });
     vi.stubGlobal("navigator", { userAgent: ua, platform, maxTouchPoints: touch, mediaDevices: devices });
-    // jsdom에는 모바일 브라우저의 HTML Media Capture 속성이 없다.
-    const capture = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "capture");
-    Object.defineProperty(HTMLInputElement.prototype, "capture", {
-      configurable: true,
-      get(this: HTMLInputElement) { return this.getAttribute("capture"); },
-      set(this: HTMLInputElement, value: string) { this.setAttribute("capture", value); },
-    });
+    const restoreCapture = stubCaptureSupport();
     try {
       const gallery = await openPublicGallery(wrapper);
       await flushPromises();
@@ -379,8 +388,7 @@ describe("T09 파일 화면 · 가짜 업무 API", () => {
       expect((gallery.element as HTMLInputElement).disabled).toBe(false);
       expect(bodyButton("사진 보관함·파일").attributes("disabled")).toBeUndefined();
     } finally {
-      if (capture) Object.defineProperty(HTMLInputElement.prototype, "capture", capture);
-      else Reflect.deleteProperty(HTMLInputElement.prototype, "capture");
+      restoreCapture();
     }
   });
   it.each(["public", "staff"] as const)("사진 가져오기에서 여러 장을 등록하고 넘겨본다 · %s", async kind => {
@@ -838,4 +846,119 @@ it("품질 허용 연결에서도 재조회한 서버 canEdit=false는 편집을
   api.listMedia.mockResolvedValue(syntheticMediaList([original],false));await button(wrapper,'파일 목록 다시 확인').trigger('click');await flushPromises();
   expect(button(wrapper,'품질 확인 기록 저장')).toBeUndefined();expect(api.assessMedia).not.toHaveBeenCalled();
   expect(wrapper.findAll('input,[role="combobox"],textarea')).toHaveLength(0);expect(JSON.stringify(original)).toBe(before);
+});
+
+it.each(["LEFT", "RIGHT"] as const)("족문 화면은 등록된 %s 이미지를 해당 발에만 표시한다", async side => {
+  const asset = syntheticMediaAsset({ laterality: side, mediaType: "FOOTPRINT" });
+  const data = syntheticMediaList([asset]);
+  Object.assign(data.slots.find(slot => slot.laterality === side)!, { state: "FILE", mediaId: asset.id, reason: null });
+  api.listMedia.mockResolvedValue(data);
+  api.fetchMediaBlob.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+  const { wrapper } = await open({ staffView: "footprints" });
+  expect(wrapper.get("h2").text()).toBe("발도장 이미지");
+  expect(wrapper.get(`[data-slot="FOOTPRINT-${side}"] img`).attributes("src")).toBe("blob:synthetic-preview");
+  expect(wrapper.findAll("img")).toHaveLength(1);
+  expect(wrapper.text()).not.toContain("품질 확인");
+  expect(wrapper.text()).not.toContain("파일 목록 다시 확인");
+});
+
+it("족문 등록은 빈 쪽에만 가능하고 품질은 시술자가 확인할 때 기록한다", async () => {
+  const asset = syntheticMediaAsset({ mediaType: "FOOTPRINT", laterality: "RIGHT" });
+  const data = syntheticMediaList([asset]);
+  Object.assign(data.slots[1]!, { state: "FILE", mediaId: asset.id, reason: null });
+  api.listMedia.mockResolvedValue(data);
+  const { wrapper } = await open({ staffView: "footprints", allowFootprintAssessment: true });
+  await chooseFile(wrapper.get('[data-slot="FOOTPRINT-LEFT"] input'));
+  await flushPromises();
+  expect(api.prepareMediaUpload).toHaveBeenLastCalledWith(expect.any(File), { mediaType: "FOOTPRINT", laterality: "LEFT", toeNumber: null, replaceAssetId: null });
+  expect(wrapper.find('[data-slot="FOOTPRINT-RIGHT"] input').exists()).toBe(false);
+  expect(wrapper.get('[data-slot="FOOTPRINT-RIGHT"]').text()).not.toContain("변경");
+  expect(api.assessMedia).not.toHaveBeenCalled();
+  await button(wrapper, "사용 가능 확인").trigger("click");
+  expect(api.assessMedia).toHaveBeenCalledWith(asset.id, { quality: "USABLE", version: asset.assessment.version, reason: null });
+});
+
+it("미완료 교체 후에도 기존 이미지와 교체 복구 동작을 같은 발에 표시한다", async () => {
+  const asset = syntheticMediaAsset({ id: footprintIds.LEFT, mediaType: "FOOTPRINT", laterality: "LEFT" });
+  const replacement = syntheticMediaAsset({ id: footprintIds.RIGHT, status: "PENDING", mediaType: "FOOTPRINT", laterality: "LEFT" });
+  const data = syntheticMediaList([asset, replacement]);
+  Object.assign(data.slots[0]!, { state: "FILE", mediaId: asset.id, reason: null });
+  api.listMedia.mockResolvedValue(data);
+  api.fetchMediaBlob.mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+  const { wrapper } = await open({ staffView: "footprints" });
+  const left = wrapper.get('[data-slot="FOOTPRINT-LEFT"]');
+  expect(left.find("img").exists()).toBe(true);
+  expect(left.text()).toContain("등록 확인");
+  expect(left.find("input").exists()).toBe(false);
+  expect(left.find('[aria-label="왼발 이미지 삭제"]').exists()).toBe(false);
+  expect(wrapper.get('[data-slot="FOOTPRINT-RIGHT"] input').attributes("disabled")).toBeUndefined();
+});
+
+it.each(["LEFT", "RIGHT"] as const)("족문 이미지의 ×로 누른 %s 쪽만 삭제하고 다시 등록할 수 있다", async side => {
+  const assets = (["LEFT", "RIGHT"] as const).map(laterality => syntheticMediaAsset({
+    id: footprintIds[laterality], mediaType: "FOOTPRINT", laterality,
+  }));
+  const data = syntheticMediaList(assets);
+  data.slots.forEach(slot => Object.assign(slot, { state: "FILE", mediaId: footprintIds[slot.laterality] }));
+  api.listMedia.mockResolvedValue(data); api.fetchMediaBlob.mockResolvedValue(new Blob(["png"]));
+  const { wrapper } = await open({ staffView: "footprints" });
+  const label = side === "LEFT" ? "왼발" : "오른발";
+  const card = wrapper.get(`[data-slot="FOOTPRINT-${side}"]`);
+  expect(card.get("header h3").text()).toBe(label);
+  const deleteButton = card.get(`header [aria-label="${label} 이미지 삭제"]`);
+  expect(card.get(".image-area").find("button").exists()).toBe(false);
+  expect(deleteButton.text()).toContain("×");
+  const after = syntheticMediaList(assets.filter(a => a.laterality !== side));
+  after.slots = data.slots.map(slot => slot.laterality === side ? { ...slot, state: "NOT_PROVIDED", mediaId: null } : slot);
+  api.removeMedia.mockResolvedValue({ ...assets.find(a => a.laterality === side)!, status: "REMOVED" });
+  api.listMedia.mockResolvedValue(after);
+  await deleteButton.trigger("click"); await flushPromises();
+  expect(api.removeMedia).toHaveBeenCalledExactlyOnceWith(access, { id: footprintIds[side], version: 2 });
+  expect(card.get("header h3").text()).toBe(label);
+  expect(card.get(".footprint-register").attributes("aria-label")).toBe(label + " 등록");
+  expect(wrapper.findAll("img")).toHaveLength(1);
+  expect(openModalCount()).toBe(0);
+});
+
+it.each(["camera", "gallery"] as const)("모바일 족문 등록은 선택한 오른발 한 칸에만 사진을 올린다 · %s", async source => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android Mobile");
+  const corrected = new File(["corrected"], "footprint-scan.jpg", { type: "image/jpeg" });
+  vi.stubGlobal("Image", class { naturalWidth = 400; naturalHeight = 600; async decode() {} removeAttribute() {} });
+  vi.spyOn(scan, "findImagePaper").mockReturnValue(source === "camera" ? [{x:.1,y:.1},{x:.9,y:.1},{x:.9,y:.9},{x:.1,y:.9}] : null);
+  const rectify = vi.spyOn(scan, "scanImagePaper").mockResolvedValue(corrected);
+  const restoreCapture = stubCaptureSupport();
+  const devices = Object.assign(new EventTarget(), { enumerateDevices: async () => [{ kind: "videoinput" }] });
+  const nav = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: devices });
+  try {
+    const { wrapper } = await open({ staffView: "footprints" });
+    await wrapper.get('[aria-label="왼발 등록"]').trigger("click");
+    await bodyButton("취소").trigger("click");
+    expect(api.prepareMediaUpload).not.toHaveBeenCalled();
+    await wrapper.get('[aria-label="오른발 등록"]').trigger("click"); await flushPromises();
+    expect(bodyButton("카메라로 촬영").attributes("disabled")).toBeUndefined();
+    expect(bodyGet('[data-test="public-camera-input"]').attributes("capture")).toBe("environment");
+    expect(bodyGet('[data-test="public-gallery-input"]').attributes("multiple")).toBeUndefined();
+    const file = await chooseFile(bodyGet(`[data-test="public-${source}-input"]`));
+    expect(api.prepareMediaUpload).not.toHaveBeenCalled();
+    if (source === "gallery") {
+      expect(rectify).not.toHaveBeenCalled();
+      expect(bodyGet('[role="dialog"]').text()).toContain("테두리를 찾지 못했습니다");
+      await bodyButton("보정 결과 보기").trigger("click"); await flushPromises();
+    }
+    await bodyButton("모서리 조정").trigger("click");
+    await bodyGet(".scan-handle").trigger("keydown", {key:"ArrowRight"});
+    await bodyButton("보정 결과 보기").trigger("click"); await flushPromises();
+    expect(api.prepareMediaUpload).not.toHaveBeenCalled();
+    await bodyButton("이 사진 등록").trigger("click"); await flushPromises();
+    expect(api.prepareMediaUpload.mock.calls[0]?.[0]).toBe(corrected);
+    expect(api.prepareMediaUpload.mock.calls[0]?.[0]).not.toBe(file);
+    expect(api.prepareMediaUpload).toHaveBeenCalledExactlyOnceWith(corrected, { mediaType: "FOOTPRINT", laterality: "RIGHT", toeNumber: null, replaceAssetId: null });
+    expect(api.completeMediaUpload).toHaveBeenCalledOnce();
+  } finally {
+    restoreCapture();
+    if (nav) Object.defineProperty(navigator, "mediaDevices", nav);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+    vi.restoreAllMocks();
+  }
 });

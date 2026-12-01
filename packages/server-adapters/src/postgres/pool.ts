@@ -74,6 +74,10 @@ export function createApiDatabase(config: DatabaseConfig) {
       await tx`select id from public.ai_jobs limit 0`;
       await tx`select id from public.footprint_jobs limit 0`;
       await tx`select report from public.final_report_revisions limit 0`;
+      if(config.expectedMigrations.some(m=>m.name==='0021_care_analysis_runs.sql')){
+       await tx`select id,organization_id,consultation_id,actor_id,request_key,previous_run_id,input_hash,model,run_order,
+        created_at,status,result,opinion,save_version,saved_at from public.care_analysis_runs limit 0`;
+      }
       const [functions]=await tx`select has_function_privilege(current_user,'public.admin_records(uuid,uuid,text,jsonb,uuid,text)','EXECUTE')
        and has_function_privilege(current_user,'public.lock_final_identity(uuid,uuid)','EXECUTE') as allowed`;
       return functions!.allowed?'CONNECTED' as const:'PERMISSION_DENIED' as const;

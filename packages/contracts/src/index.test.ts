@@ -223,7 +223,7 @@ describe("consultation contracts (T06)", () => {
     expect(apiErrorCodeSchema.options).toEqual(expect.arrayContaining(["SEQUENCE_CONFLICT", "REQUEST_KEY_REUSED"]));
   });
 
-  it("keeps public questionnaire tokens in the JSON body only and returns no patient data (T07)", () => {
+  it("keeps public questionnaire tokens in the JSON body only and omits patient identifiers (T07)", () => {
     const token = "A".repeat(43);
     for (const path of Object.values(publicQuestionnairePaths)) {
       expect(path.startsWith("/public/")).toBe(true);
@@ -234,6 +234,12 @@ describe("consultation contracts (T06)", () => {
     expect(publicQuestionnaireOpenRequestSchema.safeParse({ token: "short" }).success).toBe(false);
     const opened = publicQuestionnaireOpenResponseSchema.parse({ state: "OPEN", definitionVersion: "v1", expiresAt: "2026-10-10T00:00:00.000Z", submittedAt: null, revokeReason: null, patient: { name: "합성" } });
     expect(Object.keys(opened).sort()).toEqual(["definitionVersion", "expiresAt", "revokeReason", "state", "submittedAt"]);
+    const prefilled = { ...opened, initialAnswers: { C02: "이전 답변" } };
+    expect(publicQuestionnaireOpenResponseSchema.safeParse(prefilled).success).toBe(true);
+    for (const state of ["CLOSED", "EXPIRED", "REVOKED", "SUBMITTED"]) {
+      expect(publicQuestionnaireOpenResponseSchema.safeParse({ ...prefilled, state }).success).toBe(false);
+    }
+    expect(publicQuestionnaireOpenResponseSchema.safeParse({ ...prefilled, revision: { version: 1, answers: {} } }).success).toBe(false);
     const body = { token, submissionKey: uuid, definitionVersion: "v1", answers: { C01: ["NAIL"] } };
     expect(publicQuestionnaireSubmitRequestSchema.safeParse(body).success).toBe(true);
     expect(publicQuestionnaireSubmitRequestSchema.safeParse({ ...body, submissionKey: "x" }).success).toBe(false);

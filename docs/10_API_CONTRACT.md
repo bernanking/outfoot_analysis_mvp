@@ -1,10 +1,18 @@
 # API 계약 초안
 
+## AI 종합분석 · 2026-12-01
+
+같은 기관의 사용 중 직원은 `GET /consultations/:id/care-analysis`로 최신 실행과 저장 상태를 조회한다. 응답은 저장된 시술자 의견, 개정 번호, 저장 시각, 입력 일치 여부와 요청 가능 여부를 제공한다. 담당 시술자의 `POST /consultations/:id/care-analysis`는 `requestKey`와 `previousRunId`를 받는다. 사전질문 제출·방문 기록 완료·접근 권한을 검사하고 실행을 예약한 뒤 DB 트랜잭션 밖에서 OpenAI를 호출한다. 같은 요청 키 재전송은 새 호출을 만들지 않는다. 다른 탭에서 시작한 실행이 있거나 기준 실행이 달라졌으면 409를 반환한다. 전송 후 응답 유실 또는 서버 중단으로 실행 예약 후 3분이 지난 경우 결과 불명(OUTCOME_UNKNOWN)을 표시하며 시술자의 재분석 요청으로만 다음 실행을 시작한다.
+
+`PUT /consultations/:id/care-analysis/opinion`은 최신 실행의 `runId`, `saveVersion`, `opinion`(최대 4,000자)을 받는다. 입력이나 실행이 바뀌었으면 409를 반환한다. 같은 개정·같은 의견의 직전 저장을 재전송하면 저장된 결과를 돌려준다. 인쇄 직전 웹이 현재 실행 ID·저장 개정·입력 일치 여부를 다시 조회한다. 저장소는 Node PostgreSQL 마이그레이션 `0021_care_analysis_runs.sql`을 사용한다.
+
 ## 방문상담 저장 · 2026-11-30
 
 `PUT /consultations/:id/visit`은 방문 유형별 필수 기록으로 완료할 수 있다. 주의 응답이 있거나 방문에서 상담 유형을 추가해도 사전질문 재작성·문항별 확인·메모를 완료 조건에 넣지 않는다. 새 방문 기록은 `additionalAnswers`와 `confirmations`를 빈 객체로 보내며, 기존 기록을 편집할 때는 해당 유형의 저장된 이력을 유지한다. 주의 응답의 표시와 방문 기록 완료 여부는 독립적이다. 의료기관 우선·보류 선택 시 완료에 필요한 추가 필드는 진행 이유(`V10_REASON`)와 안전 안내(`V10_SAFETY`)다.
 
 ## 공개 질문지 수정 제출
+
+이번 상담이 미제출 상태인 유효한 링크를 열었을 때, `initialAnswers`는 같은 기관·같은 고객의 이전 회차에서 가져온 편집 가능한 답변이다. 서버가 회차 번호와 질문지 버전을 확인한다. 이전 회차의 식별자·사진·동의·제출 개정은 전달하지 않는다. 이 값을 사용해 처음 제출할 때도 일반 첫 제출과 같은 본문을 보낸다.
 
 `POST /public/questionnaire/open`은 사전질문 단계의 유효한 링크에 최신 제출이 있을 때 `revision: { version, answers }`를 추가한다. 수정 제출은 `POST /public/questionnaire/submit`에 새 `submissionKey`와 조회한 `expectedSubmissionVersion`을 보낸다. 저장된 버전이 달라지면 `409 VERSION_CONFLICT`, 동일 링크·키 재전송은 유효기간 내 기존 처리 결과와 `created=false`다. 고객 식별 정보는 응답에 포함하지 않는다. 새 링크의 유효 기간은 한국시간 발급 시각부터 달력 기준 1개월이다.
 
@@ -196,7 +204,7 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 
 | 메서드·경로 | 본문 | 성공 | 주요 오류 |
 | --- | --- | --- | --- |
-| POST `/public/questionnaire/open` | `{ token }` | `{ state, definitionVersion, expiresAt, submittedAt, revokeReason, revision? }`. `OPEN`과 `SUBMITTED`에서 유효 기간과 정의 버전을 제공한다. 저장된 답변을 수정할 수 있으면 `revision: { version, answers }`를 포함한다. `EXPIRED`, `REVOKED`, `CLOSED`에는 답변을 포함하지 않는다. | 404(잘못된 토큰 또는 삭제 상담), 400(본문 형식) |
+| POST `/public/questionnaire/open` | `{ token }` | `{ state, definitionVersion, expiresAt, submittedAt, revokeReason, initialAnswers?, revision? }`. `OPEN`과 `SUBMITTED`에서 유효 기간과 정의 버전을 제공한다. 저장된 답변을 수정할 수 있으면 `revision: { version, answers }`를 포함한다. `EXPIRED`, `REVOKED`, `CLOSED`에는 답변을 포함하지 않는다. | 404(잘못된 토큰 또는 삭제 상담), 400(본문 형식) |
 | POST `/public/questionnaire/submit` | `{ token, submissionKey, definitionVersion, answers, mediaIds?, expectedSubmissionVersion?, revisionMediaIds? }`, 최대 64KB | 새 요청은 201 `{ submittedAt, created: true }`, 같은 링크와 키의 재전송은 200 `{ submittedAt, created: false }` | 400 `VALIDATION_ERROR`, 404, 409 `VERSION_CONFLICT`·`QUESTIONNAIRE_ALREADY_SUBMITTED`(기존 제출의 버전 없이 제출)·`QUESTIONNAIRE_EXPIRED`·`QUESTIONNAIRE_REVOKED`·`QUESTIONNAIRE_CLOSED`·`QUESTIONNAIRE_VERSION_MISMATCH`·`QUESTIONNAIRE_CONCERN_CONFLICT` |
 
 - 상담 행을 배타 잠금한 뒤 유효기간·폐기·단계·활성 기관을 확인하고, 같은 링크와 요청 키의 처리 기록을 조회한다. 새 수정 요청은 답변 개정 번호가 맞을 때 저장된 답변을 갱신한다. 최초 제출은 기존 고객 선택 유형과 C01 집합을 비교하고, 사진을 제출에 연결할 수 있다. 유효한 링크에서 현재 개정 번호와 함께 `revisionMediaIds`를 보내면 첨부 목록을 갱신한다. 목록을 생략한 이전 클라이언트는 기존 첨부를 유지하고, 빈 배열은 첨부를 모두 제외한다. 새 첨부는 현 링크의 등록 완료 사진, 기존 첨부는 같은 상담의 현재 제출 사진만 허용한다. 답변·첨부·요청 기록·링크 제출 상태·감사는 같은 트랜잭션에서 저장한다.
@@ -218,7 +226,7 @@ T15 로컬 API(2026-10-16): `GET /consultations/:id/final-reports`, `PUT /consul
 | GET `/consultations/:consultationId` | 없음 | `{ consultation }` | 404 |
 | PATCH `/consultations/:consultationId` | `{ version, practitionerId }` (관리자) | `{ consultation, changed }` — 같은 담당자면 버전과 관계없이 `changed=false` | 400(사용 중 시술자 아님), 403, 404, 409 `VERSION_CONFLICT`, 409 `INVALID_STATE`(종결) |
 | POST `/consultations/:consultationId/questionnaire-links` | `{ expectedOpenLinkId }` — 화면이 본 열린 링크(사용 가능·만료) ID 또는 null | 201 `{ consultation, token }` — 웹은 43자 토큰으로 `현재 출처 + /q#<토큰>`을 만듦 | 403, 404, 409 `VERSION_CONFLICT`(열린 링크가 화면과 다름: 다른 직원이 먼저 발급·폐기했거나 이전 요청이 응답을 잃고 처리됨 → 아무것도 바꾸지 않음), 409 `INVALID_STATE`(접수·사전질문 단계가 아님, 제출된 링크 있음) |
-| GET `/consultations/:consultationId/questionnaire-links/:linkId/token` | 없음 | Node API에서 담당 시술자 또는 같은 기관 관리자가 사전질문 단계의 최신 유효 링크를 조회하면 `{ token }`. 일치하지 않거나 이전 방식의 토큰이면 `{ token: null }`. `cache-control: no-store` | 403, 404 |
+| GET `/consultations/:consultationId/questionnaire-links/:linkId/token` | 없음 | Node API에서 담당 시술자 또는 같은 기관 관리자가 최신 유효 링크를 조회하면 `{ token }`. 사전질문 단계에서는 전달용으로, 방문상담 이후에는 이미 제출한 링크만 접수 기록 표시용으로 복원한다. 만료·폐기됐거나 일치하지 않는 링크, 이전 방식의 토큰은 `{ token: null }`. `cache-control: no-store` | 403, 404 |
 | POST `/consultations/:consultationId/questionnaire-links/:linkId/revoke` | `{}` | `{ consultation, changed }` — 이미 폐기된 링크는 `changed=false` | 403, 404, 409 `INVALID_STATE`(제출된 링크) |
 | GET `/consultation-assignees` | 없음 | `{ assignees: [{ id, displayName }] }` 기관 내 사용 중 시술자(이름순) | 401·403 |
 
@@ -273,7 +281,7 @@ ADMIN/PRACTITIONER 모두 기존 인증의 **현재 활성 사용자·활성 기
 | GET·PATCH `/consultations/:id` | 상담 조회·담당자 변경(구현됨, T06). 상담 작업 입력 저장은 T08에서 별도 정함 | 조회 권한/담당자 변경은 관리자 |
 | DELETE `/consultations/:id` | 사유 있는 논리삭제 | 관리자, 진행 중 상담의 현재 담당 시술자 |
 | POST `/consultations/:id/questionnaire-links`, POST `/consultations/:id/questionnaire-links/:linkId/revoke` | 링크 발급·재발급·폐기(구현됨, T06) | 담당자·관리자 |
-| POST `/public/questionnaire/open` | 링크 상태·작성할 질문지 버전(구현됨, T07, 토큰은 본문). 기존 답변·환자 상세는 반환하지 않음 | 링크 |
+| POST `/public/questionnaire/open` | 링크 상태·질문지 버전·작성 가능한 이전 회차 초깃값 또는 이번 제출 개정. 토큰은 본문으로 전달 | 링크 |
 | POST `/public/questionnaire/submit` | 원자적 제출(구현됨, T07, 같은 제출 키 재전송은 처음 결과) | 링크 |
 | POST `/consultations/:id/media/upload-request` | 권한·형식·크기 확인 후 서버가 정한 객체 경로의 서명 업로드 URL 발급 | 허용된 주체 |
 | POST `/consultations/:id/media/complete` | 객체 존재·크기·형식·해시 확인 후 `READY` | 허용된 주체 |

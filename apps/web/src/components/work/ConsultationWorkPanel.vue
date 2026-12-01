@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { watch } from "vue";
-import { isNavigationFailure, NavigationFailureType, RouterLink, useRoute, useRouter } from "vue-router";
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from "vue-router";
 import { visitFields } from "@outfoot/questionnaire-definitions";
 import { errorAnchor, errorLabel } from "./visitErrors";
 import { visitSections } from "./visitLayout";
@@ -12,11 +12,9 @@ import ConnectedVisitForm from "./ConnectedVisitForm.vue";
 import OriginalAnswers from "./OriginalAnswers.vue";
 import MediaPanel from "../media/MediaPanel.vue";
 import FinalReportsPanel from "./FinalReportsPanel.vue";
-import CaptureSummaryCard from "./CaptureSummaryCard.vue";
 import FootprintJobsPanel from "./FootprintJobsPanel.vue";
 import AnalysisStep from "./AnalysisStep.vue";
 import { formatDateTime } from "../patients/patientFormat";
-import { linkBadge } from "../consultations/consultationFormat";
 const props = defineProps<{ consultationId: string }>();
 const editor = inject(visitEditorKey);
 if (!editor) throw new Error("Visit editor is required");
@@ -66,10 +64,6 @@ const completionHint = computed(() => {
 });
 let disposed = false;
 let pendingHashNavigation: string | null = null;
-const footprintRequired = computed(() => {
-  const types = work.value?.visit?.confirmedTypes ?? work.value?.consultation.concernTypes.patientSelected;
-  return types?.length ? types.includes("PAIN_INSOLE") : undefined;
-});
 const storedVisitText = computed(() => work.value?.visit ? `${work.value.visit.completionState === "COMPLETE" ? "확인 완료" : "작성 중"} · 개정 ${work.value.visit.version} · ${formatDateTime(work.value.visit.recordedAt)} · 개정 저장자 ${work.value.visit.recordedBy.displayName}` : "저장 기록 없음");
 const valueText = (value: unknown) => Array.isArray(value) ? value.join(", ") : typeof value === "boolean" ? value ? "예" : "아니오" : String(value ?? "미입력");
 async function focusHashTarget(): Promise<void> {
@@ -133,7 +127,7 @@ onUnmounted(() => { clearTimeout(successTimer); });
 </script>
 
 <template>
-  <div v-if="work" ref="root" class="page-stack work-page">
+  <div v-if="work?.submission" ref="root" class="page-stack work-page">
     <UiNotice v-if="message && message.tone !== 'success'" ref="messageNotice" tabindex="-1" live :tone="message.tone" :title="message.title">
       {{ message.body }}
       <button v-if="canCompareAfterError" class="secondary-button" type="button" :disabled="saving" :aria-disabled="reloading || undefined" :aria-busy="reloading || undefined" @click="reloadFromUI($event)">저장 기록 비교</button>
@@ -143,11 +137,15 @@ onUnmounted(() => { clearTimeout(successTimer); });
     <AnalysisStep v-if="tab === 'analysis'" :consultation-id="consultationId" />
     <FinalReportsPanel v-else-if="tab === 'result'" :consultation-id="consultationId" @changed="workspace.refreshWork" />
     <template v-else-if="tab === 'media'">
-      <CaptureSummaryCard :capture="workspace.steps.value?.capture ?? null" :loading="workspace.stepsLoading.value" :consultation-id="consultationId" />
-      <MediaPanel staff-view="footprints" :show-qr="false" :access="{ kind: 'staff', consultationId }" :footprint-required="footprintRequired" :target-label="`${work.consultation.patient.name} · ${work.consultation.sequence}회`" @changed="onFootprintsChanged" />
-      <FootprintJobsPanel ref="footprintJobs" :consultation-id="consultationId" data-test="footprint-card" @changed="workspace.reloadSteps" />
+      <MediaPanel staff-view="footprints" :allow-footprint-assessment="footprintJobs?.acceptsReviewedImages" :access="{ kind: 'staff', consultationId }" @changed="onFootprintsChanged">
+        <template #analysis="{ readySides, mediaBusy }">
+          <FootprintJobsPanel
+            ref="footprintJobs" :consultation-id="consultationId" :ready-sides="readySides" :media-busy="mediaBusy"
+            data-test="footprint-card" @changed="workspace.reloadSteps"
+          />
+        </template>
+      </MediaPanel>
     </template>
-    <template v-else-if="!work.submission"><UiNotice title="사전질문지가 아직 제출되지 않았습니다">질문지 상태: {{ linkBadge(work.consultation.questionnaireLink).label }}. 제출된 원답이 있어야 방문 기록을 시작합니다.</UiNotice><RouterLink class="text-link" :to="`${base}/intake`">질문지 링크 관리</RouterLink></template>
     <OriginalAnswers v-else-if="tab === 'questionnaire'" :submission="work.submission" :visit="work.visit" :base="base" :show-summary="false" />
     <UiDialog v-else-if="offerSavedDraft && work.permissions.canSave" title="임시저장 데이터를 불러올까요?" persistent>
       <p>‘아니오’를 선택하면 사전질문 답변을 기본값으로 새 방문 기록을 시작합니다. 새로 저장할 때 기존 임시저장 기록에 반영됩니다.</p>

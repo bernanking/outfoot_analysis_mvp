@@ -1,3 +1,5 @@
+import { careAnalysisRoutes } from "./modules/careAnalysis/routes.ts";
+import type { CareAnalysisService } from "./modules/careAnalysis/service.ts";
 import { readBoundedJson } from "./modules/shared/boundedJson.ts";
 import { runtimeChecksSchema, type RuntimeChecks } from "@outfoot/contracts";
 import { adminRecordRoutes } from "./modules/adminRecords/routes.ts";
@@ -62,6 +64,7 @@ export interface ApiDeps {
   visitService?: VisitService;
   mediaService?: MediaService;
   finalReportService?: FinalReportService;
+  careAnalysisService?: CareAnalysisService;
   aiJobService?: AiJobService;
   runAiJobs?: () => Promise<{ processed: number }>;
   authenticateAiInternal?: (request: Request) => Promise<boolean>;
@@ -143,6 +146,7 @@ export interface RouteServices {
   visits?: VisitService;
   media?: MediaService;
   finalReports?: FinalReportService;
+  careAnalysis?: CareAnalysisService;
   aiJobs?: AiJobService;
   runAiJobs?: () => Promise<{ processed: number }>;
   footprintJobs?: FootprintJobService;
@@ -215,7 +219,7 @@ export const apiRoutes: readonly ApiRoute[] = [
   ...consultationRoutes,
   ...visitRoutes,
   ...workspaceRoutes,
-  ...aiJobRoutes, ...finalReportRoutes,
+  ...aiJobRoutes, ...careAnalysisRoutes, ...finalReportRoutes,
   ...footprintJobRoutes,
   ...mediaRoutes,
   ...publicQuestionnaireRoutes,
@@ -252,6 +256,7 @@ export function createApiHandler(deps: ApiDeps): (request: Request) => Promise<R
   const services: RouteServices = {
     adminRecords: deps.adminRecordsService,
     accountAdmin: deps.accountAdmin, patients: deps.patientService, consultations: deps.consultationService, publicQuestionnaire: deps.publicQuestionnaireService, visits: deps.visitService, media: deps.mediaService,
+    careAnalysis: deps.careAnalysisService,
     aiJobs: deps.aiJobService, finalReports: deps.finalReportService, runAiJobs: deps.runAiJobs, footprintJobs: deps.footprintJobService, runFootprintJobs: deps.runFootprintJobs,
   };
   // 설정은 시작 시 한 번 검사합니다. 오류면 모든 요청에 CONFIG_INVALID를 답하고, 누락·형식 오류 변수 이름만 로그에 남깁니다.

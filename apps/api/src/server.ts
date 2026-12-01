@@ -23,7 +23,7 @@ function logRequest(log: NodeLog, entry: ApiLogEntry) {
   log({ event: "request", level, requestId, method, route, status, ...(code ? { code } : {}), ...(safeDetail ? { detail: entry.detail } : {}) });
 }
 
-export type NodeServices = Pick<ApiDeps, "mediaService" | "publicQuestionnaireService" | "accountAdmin" | "staffAuthenticator" | "checkHealth" | "patientService" | "consultationService" | "visitService" | "footprintJobService" | "aiJobService" | "finalReportService" | "adminRecordsService">;
+export type NodeServices = Pick<ApiDeps, "mediaService" | "publicQuestionnaireService" | "accountAdmin" | "staffAuthenticator" | "checkHealth" | "patientService" | "consultationService" | "visitService" | "footprintJobService" | "aiJobService" | "careAnalysisService" | "finalReportService" | "adminRecordsService">;
 export function createNodeHandler(readEnv: EnvReader, log: NodeLog, services: NodeServices = {}): Handler {
   // Production services are supplied by composition; internal Worker routes remain disconnected.
   const baseRoutes = [{name:"liveness",method:"GET",path:"/live",access:"public" as const,handle:async()=>({status:200,body:{data:{alive:true,runtime:"node"}}})}, ...apiRoutes, ...(services.mediaService ? mediaTransferRoutes : [])];
